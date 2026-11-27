@@ -806,6 +806,7 @@ export const en: DeepPartialStrings<TranslationKeys> = {
       payments: 'Payment',
       bank_transactions: 'Bank Transaction',
       service_order_parts: 'SO Part',
+      collections: 'Collection',
     },
   },
 

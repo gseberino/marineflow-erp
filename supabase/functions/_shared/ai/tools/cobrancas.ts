@@ -129,6 +129,8 @@ export interface NovaCobranca {
   os: string | null;
   recebivel: Recebivel | null;
   contato: string;
+  /** O valor ou vencimento dito que não vale porque a cobrança segue a conta (dito antes de gravar, não calado). */
+  aviso: string | null;
 }
 
 /** Resolve a cobrança nova como a pessoa falou. Nada grava; devolve a pergunta quando falta algo. */
@@ -144,6 +146,7 @@ export async function resolverNovaCobranca(cliente: ToolCtx["sb"], args: Record<
   let valorFinal = valor;
   let vencFinal = vencimento;
   let descricao: string | null = null;
+  let aviso: string | null = null;
 
   if (args.os) {
     const o = await ordemDita(cliente, args.os);
@@ -181,8 +184,18 @@ export async function resolverNovaCobranca(cliente: ToolCtx["sb"], args: Record<
       if ((ja ?? []).length) {
         return { error: `Já existe cobrança aberta para essa parcela: ${rotuloDaCobranca((ja as CobrancaLida[])[0])}. Para mudar, use alterar_cobranca.` };
       }
-      valorFinal = valor ?? saldoDe(recebivel);
-      vencFinal = vencimento ?? recebivel.due_date;
+      // Cobrança ligada à conta segue a conta (27/11/2026, CB-2 A; gatilho trg_collections_nasce_com_a_conta):
+      // vale o saldo e o vencimento dela. O que foi dito diferente é avisado antes de gravar.
+      valorFinal = saldoDe(recebivel);
+      vencFinal = recebivel.due_date ?? vencimento;
+      const ignorados = [
+        valor != null && !mesmoValor(valor, valorFinal) ? `o valor ${brl.format(valor)}` : null,
+        vencimento && recebivel.due_date && vencimento !== recebivel.due_date ? `o vencimento ${ddmm(vencimento)}` : null,
+      ].filter(Boolean);
+      if (ignorados.length) {
+        aviso = `${ignorados.join(" e ")} não ${ignorados.length > 1 ? "valem" : "vale"}: valor e vencimento vêm da conta a receber ` +
+          `(saldo ${brl.format(valorFinal)}, vence ${ddmm(recebivel.due_date)}); para mudar, mude a conta.`;
+      }
     } else {
       valorFinal = valor ?? (o.ordem.grand_total != null ? Number(o.ordem.grand_total) : null);
     }
@@ -246,6 +259,7 @@ export async function resolverNovaCobranca(cliente: ToolCtx["sb"], args: Record<
     os: os?.numero ?? null,
     recebivel,
     contato: `${contatoNome}${whatsapp ? ` (WhatsApp ${whatsapp})` : " — ⚠️ sem WhatsApp"}`,
+    aviso,
   };
 }
 
@@ -257,7 +271,8 @@ export async function resumirCobranca(ctx: ToolCtx, nome: string, args: Record<s
     if (ehErro(r)) return `⚠️ ${r.error}`;
     return [
       `Criar cobrança: *${r.cliente}* · ${r.os ?? String(r.linha.description)} · *${brl.format(Number(r.linha.amount))}* · vence *${ddmm(String(r.linha.due_date))}*`,
-      r.recebivel ? `- Ligada à conta a receber «${r.recebivel.description ?? "parcela"}» (saldo ${brl.format(saldoDe(r.recebivel))}): quando ela for paga, a cobrança fica paga sozinha.` : null,
+      r.recebivel ? `- Ligada à conta a receber «${r.recebivel.description ?? "parcela"}» (saldo ${brl.format(saldoDe(r.recebivel))}): segue o saldo e o vencimento dela e, quando ela for paga, fica paga sozinha.` : null,
+      r.aviso ? `- ⚠️ ${r.aviso.charAt(0).toUpperCase()}${r.aviso.slice(1)}` : null,
       r.os && !r.recebivel ? "- A OS não tem conta a receber em aberto: a cobrança fica sem vínculo (marque como paga pela tela quando receber)." : null,
       `- Contato: ${r.contato}`,
       "- Não manda nada ao cliente: para enviar, peça o envio depois.",
@@ -345,8 +360,9 @@ export const cobrancaTools: ToolDef[] = [
     description:
       "Cria uma COBRANÇA formal (a tela Cobranças): 'cria uma cobrança de 2.900 da OS-00112 com vencimento dia 20' (os, valor, " +
       "vencimento) ou avulsa ('cobrança de 500 do Flávio, conserto do guincho, vence sexta': cliente, descricao, valor, vencimento). " +
-      "Da OS, ela nasce ligada à conta a receber em aberto (sem valor/vencimento, usa o saldo e o vencimento dela; com várias parcelas, " +
-      "o sistema pergunta qual). O contato vem do cadastro do cliente. NÃO envia nada: para mandar, send_collection_reminder depois. " +
+      "Da OS, ela nasce ligada à conta a receber em aberto e SEGUE a conta: valor e vencimento são o saldo e o vencimento dela (o dito " +
+      "diferente não vale — para mudar, mude a conta; com várias parcelas, o valor dito ajuda a achar qual, senão o sistema pergunta). " +
+      "O contato vem do cadastro do cliente. NÃO envia nada: para mandar, send_collection_reminder depois. " +
       "Pede confirmação.",
     input_schema: {
       type: "object",
@@ -356,7 +372,7 @@ export const cobrancaTools: ToolDef[] = [
         cliente: { type: "string", description: "Avulsa: o cliente, pelo nome." },
         descricao: { type: "string", description: "Avulsa: o que está sendo cobrado." },
         valor: { type: "number" },
-        vencimento: { type: "string", description: "Como foi dito: 'dia 20', 'sexta', dd/mm. Da OS, pode faltar (vale o da parcela)." },
+        vencimento: { type: "string", description: "Como foi dito: 'dia 20', 'sexta', dd/mm. Da OS ligada a conta, não precisa (vale o da conta)." },
         contato_nome: { type: "string", description: "Só se a pessoa disser outro contato que não o do cadastro." },
         telefone: { type: "string" },
         whatsapp: { type: "string" },
@@ -374,12 +390,14 @@ export const cobrancaTools: ToolDef[] = [
       const r = await resolverNovaCobranca(ctx.sb, args);
       if (ehErro(r)) return r;
       const { data, error } = await ctx.sb.from("collections")
-        .insert({ ...r.linha, created_by: ctx.userId || null }).select("id").single();
+        .insert({ ...r.linha, created_by: ctx.userId || null }).select("id, amount, due_date").single();
       if (error) return { error: `Não consegui criar a cobrança: ${mensagemDoBanco(error)}` };
+      // O que o banco gravou (a cobrança ligada nasce com o saldo e o vencimento da conta), não o que foi pedido.
+      const gravada = data as { id: string; amount?: number | string | null; due_date?: string | null };
       return {
-        ok: true, cobranca_id: (data as { id: string }).id,
-        message: `Cobrança criada: ${r.cliente} · ${r.os ?? String(r.linha.description)} · ${brl.format(Number(r.linha.amount))} · vence ${ddmm(String(r.linha.due_date))}.` +
-          (r.recebivel ? " Ligada à conta a receber da OS." : ""),
+        ok: true, cobranca_id: gravada.id,
+        message: `Cobrança criada: ${r.cliente} · ${r.os ?? String(r.linha.description)} · ${brl.format(Number(gravada.amount ?? r.linha.amount))} · vence ${ddmm(String(gravada.due_date ?? r.linha.due_date))}.` +
+          (r.recebivel ? " Ligada à conta a receber da OS." : "") + (r.aviso ? ` Atenção: ${r.aviso}` : ""),
       };
     },
   },

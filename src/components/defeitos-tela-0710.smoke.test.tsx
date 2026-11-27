@@ -139,6 +139,41 @@ describe('2 · Nova Cobrança ligada à conta a receber', () => {
     expect(await screen.findByText(/Já existe cobrança aberta para esta parcela/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Salvar' })).toBeDisabled();
   });
+
+  // 27/11/2026 (CB-2 A): a cobrança ligada à conta segue a conta — valor e vencimento só para leitura, com a frase.
+  it('ligada à conta: valor e vencimento da conta só para leitura e é o que grava', async () => {
+    m.respostas.receivables = [{ id: 'r1', description: 'Saldo', amount: 3000, balance_amount: 2110.06, due_date: '2026-10-20', status: 'partially_paid' }];
+    m.respostas.collections = [];
+    const user = userEvent.setup();
+    wrap(<CreateCollectionDialog open onOpenChange={() => {}} />);
+    await user.click(screen.getByText('Selecionar OS...').closest('button')!);
+    await user.click(await screen.findByRole('option', { name: /OS-00112/ }));
+    expect(await screen.findByText('Valor e vencimento vêm da conta a receber; para mudar, mude a conta.')).toBeInTheDocument();
+    const valor = screen.getByLabelText('Valor (R$)') as HTMLInputElement;
+    const venc = screen.getByLabelText('Vencimento') as HTMLInputElement;
+    expect(valor).toHaveAttribute('readonly');
+    expect(venc).toHaveAttribute('readonly');
+    expect(valor.value).toBe('2110.06');
+    expect(venc.value).toBe('2026-10-20');
+    await user.type(valor, '9');
+    expect(valor.value).toBe('2110.06');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Salvar' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(m.criarCobranca).toHaveBeenCalledWith(expect.objectContaining({ receivable_id: 'r1', amount: 2110.06, due_date: '2026-10-20' }));
+  });
+
+  it('OS sem conta a receber: valor e vencimento continuam editáveis, sem a frase', async () => {
+    m.respostas.receivables = [];
+    m.respostas.collections = [];
+    const user = userEvent.setup();
+    wrap(<CreateCollectionDialog open onOpenChange={() => {}} />);
+    await user.click(screen.getByText('Selecionar OS...').closest('button')!);
+    await user.click(await screen.findByRole('option', { name: /OS-00112/ }));
+    expect(await screen.findByText(/ainda não tem conta a receber/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Valor (R$)')).not.toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Vencimento')).not.toHaveAttribute('readonly');
+    expect(screen.queryByText(/para mudar, mude a conta/)).not.toBeInTheDocument();
+  });
 });
 
 describe('4 · Ordens de Compra travadas pela situação', () => {

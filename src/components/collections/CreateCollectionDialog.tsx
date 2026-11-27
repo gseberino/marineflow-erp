@@ -100,6 +100,12 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
     [origin, contasDaOS, parcelaId],
   );
   const recebivel = escolha ? recebivelDaEscolha(escolha) : null;
+  // Cobrança ligada a conta segue a conta (27/11/2026, CB-2 A): o banco grava o saldo e o vencimento dela
+  // (gatilho trg_collections_nasce_com_a_conta). A tela mostra esses valores só para leitura, em vez de
+  // aceitar um número que seria trocado calado ao salvar. Avulsa ou OS sem conta: continua editável.
+  const ligada = origin === 'os' && !!recebivel;
+  const valorFinal = ligada && recebivel ? String(saldoDoRecebivel(recebivel)) : amount;
+  const vencFinal = ligada && recebivel ? recebivel.due_date || '' : dueDate;
 
   // A mesma parcela não ganha duas cobranças abertas (criar_cobranca recusa igual).
   useEffect(() => {
@@ -159,7 +165,7 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
   const vinculoOk = origin === 'standalone' || (
     !!escolha && !erroDasContas && !jaCobrada && escolha.tipo !== 'pagas' && !(escolha.tipo === 'escolher' && !recebivel)
   );
-  const canSave = clientId && amount && dueDate && (origin === 'standalone' ? description : serviceOrderId) && vinculoOk;
+  const canSave = clientId && valorFinal && vencFinal && (origin === 'standalone' ? description : serviceOrderId) && vinculoOk;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -170,8 +176,8 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
       receivable_id: origin === 'os' ? recebivel?.id ?? null : null,
       description: origin === 'standalone' ? description : null,
       standalone_amount: origin === 'standalone' ? Number(amount) : null,
-      amount: Number(amount),
-      due_date: dueDate,
+      amount: Number(valorFinal),
+      due_date: vencFinal,
       contact_name: contactName || null,
       phone: contactPhone || null,
       contact_whatsapp: contactWhatsapp || null,
@@ -254,15 +260,24 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
             <ClientCombobox value={clientId} onChange={(id) => setClientId(id)} clients={clients} />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Valor (R$)</Label>
-              <Input type="number" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} />
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="cobranca-valor">Valor (R$)</Label>
+                <Input id="cobranca-valor" type="number" step="0.01" value={valorFinal} readOnly={ligada}
+                  className={ligada ? 'bg-muted' : undefined} onChange={e => setAmount(e.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="cobranca-vencimento">Vencimento</Label>
+                <Input id="cobranca-vencimento" type="date" value={vencFinal} readOnly={ligada}
+                  className={ligada ? 'bg-muted' : undefined} onChange={e => setDueDate(e.target.value)} />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label>Vencimento</Label>
-              <Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
-            </div>
+            {ligada && (
+              <p className="text-xs text-muted-foreground">
+                Valor e vencimento vêm da conta a receber; para mudar, mude a conta.
+              </p>
+            )}
           </div>
 
           <div className="border-t pt-3 space-y-2">

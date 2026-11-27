@@ -727,7 +727,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         trigger: 'status_change',
       });
       if (result.skipped) {
-        toast.info('Cobranças já existem para esta OS ou valor é zero.');
+        toast.info('Esta OS já tem cobrança ou conta a receber (ou o valor é zero): cobre pelo "Cobrar" da conta.');
       } else if (result.created === 0) {
         toast.error('Nenhuma cobrança foi gravada. Tente de novo.');
       } else {

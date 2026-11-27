@@ -42,6 +42,22 @@ export async function generateCollectionsFromOS(
     return { created: 0, skipped: true, failed: 0 };
   }
 
+  // 2b. OS que já tem conta a receber não ganha cobrança pelo % do preset (27/11/2026, CB-9): ela nasceria
+  // SEM vínculo com a conta, com grand_total × %, e nunca acompanharia o saldo nem ficaria paga sozinha.
+  // Cobrar essa OS é pelo "Cobrar" da conta. Leitura que falha PARA, pelo mesmo motivo do passo 2.
+  const { data: contas, error: contasErr } = await supabase
+    .from('receivables')
+    .select('id')
+    .eq('service_order_id', input.serviceOrderId)
+    .neq('status', 'cancelled')
+    .limit(1);
+  if (contasErr) {
+    throw new Error('Não consegui conferir as contas a receber desta OS — nenhuma cobrança foi gerada. Tente de novo.');
+  }
+  if (contas && contas.length > 0) {
+    return { created: 0, skipped: true, failed: 0 };
+  }
+
   const total = Number((so as any).grand_total || 0);
   if (total <= 0) return { created: 0, skipped: true, failed: 0 };
 

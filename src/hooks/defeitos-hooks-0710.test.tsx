@@ -85,11 +85,33 @@ describe('useMarkCollectionPaid (2)', () => {
 
   it('caminho feliz: pagamento na conta primeiro, depois a cobrança e o contato', async () => {
     banco.respostas['collections.select'] = ok({ receivable_id: 'r1' });
-    banco.respostas['rpc.register_payment_and_update_balance'] = ok({ ok: true });
+    banco.respostas['rpc.register_payment_and_update_balance'] = ok({ status: 'paid', balance_amount: 0 });
     const m = hook(() => useMarkCollectionPaid());
-    await m.mutateAsync(PAGO);
+    await expect(m.mutateAsync(PAGO)).resolves.toEqual({ quitou: true, saldo: 0 });
     const ordem = banco.chamadas.filter((c) => c.op !== 'select').map((c) => `${c.alvo}.${c.op}`);
     expect(ordem).toEqual(['rpc.register_payment_and_update_balance.rpc', 'collections.update', 'collection_contacts.insert']);
+    expect(ops('collection_contacts', 'insert')[0].valores).toMatchObject({ contact_type: 'paid' });
+  });
+
+  // 27/11/2026 (CB-8): a conta ainda deve → a cobrança fica aberta com o resto e ganha a anotação do que entrou.
+  it('pagamento parcial: a cobrança NÃO vira paga; anotação com o que entrou e o que falta', async () => {
+    banco.respostas['collections.select'] = ok({ receivable_id: 'r1' });
+    banco.respostas['rpc.register_payment_and_update_balance'] = ok({ status: 'partially_paid', balance_amount: 700 });
+    const m = hook(() => useMarkCollectionPaid());
+    await expect(m.mutateAsync({ ...PAGO, paid_amount: 300 })).resolves.toEqual({ quitou: false, saldo: 700 });
+    expect(ops('collections', 'update')).toEqual([]);
+    const notas = ops('collection_contacts', 'insert');
+    expect(notas).toHaveLength(1);
+    expect(notas[0].valores).toMatchObject({ collection_id: 'c1', contact_type: 'manual_note' });
+    expect(String((notas[0].valores as { notes: string }).notes)).toMatch(/^Pagamento parcial de R\$\s300,00 \(pix\)\. Falta R\$\s700,00\.$/);
+  });
+
+  it('cobrança sem conta a receber: fecha como antes (sem RPC)', async () => {
+    banco.respostas['collections.select'] = ok({ receivable_id: null });
+    const m = hook(() => useMarkCollectionPaid());
+    await expect(m.mutateAsync(PAGO)).resolves.toEqual({ quitou: true, saldo: 0 });
+    expect(banco.chamadas.filter((c) => c.alvo.startsWith('rpc.'))).toEqual([]);
+    expect(ops('collections', 'update')[0].valores).toMatchObject({ status: 'paid', paid_amount: 500 });
   });
 
   it('leitura da cobrança que falha pára antes de gravar', async () => {

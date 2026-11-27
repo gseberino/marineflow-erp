@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 
+const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
 export type CollectionStatus =
   | 'pending' | 'sent' | 'viewed' | 'paid' | 'overdue' | 'disputed' | 'cancelled';
 
@@ -338,10 +340,14 @@ export function useMarkCollectionPaid() {
       // falta de permissão deixavam a cobrança "paga" e a conta devendo. Agora, se o pagamento
       // não entra, nada muda. (O gatilho trg_sync_collection_from_receivable marca a cobrança
       // quando a conta fica paga; o update abaixo grava forma e quem confirmou.)
+      // Pagamento PARCIAL (27/11/2026, CB-8): a conta ainda deve, então a cobrança NÃO vira paga — fica
+      // aberta com o resto (o gatilho já gravou o saldo nela) e ganha uma anotação do que entrou.
+      let quitou = true;
+      let saldo = 0;
       if (col?.receivable_id) {
         // Normaliza p_payment_date para DATE (YYYY-MM-DD) — o RPC espera DATE, não TIMESTAMP.
         const paymentDateOnly = input.payment_date.split('T')[0];
-        const { error: erroPagamento } = await supabase.rpc('register_payment_and_update_balance', {
+        const { data: pagamento, error: erroPagamento } = await supabase.rpc('register_payment_and_update_balance', {
           p_receivable_id:    col.receivable_id,
           p_payable_id:       null,
           p_amount:           input.paid_amount,
@@ -353,6 +359,19 @@ export function useMarkCollectionPaid() {
           p_notes:            input.notes || `Confirmado via cobrança`,
         });
         if (erroPagamento) throw erroPagamento;
+        const p = pagamento as { status?: string; balance_amount?: number | string } | null;
+        quitou = p?.status === 'paid';
+        saldo = Number(p?.balance_amount ?? 0);
+      }
+
+      if (!quitou) {
+        const { error: erroNota } = await supabase.from('collection_contacts').insert({
+          collection_id: input.id,
+          contact_type: 'manual_note',
+          notes: `Pagamento parcial de ${brl(input.paid_amount)} (${input.paid_method}). Falta ${brl(saldo)}.`,
+        } as never);
+        if (erroNota) toast.warning(`Pagamento registrado, mas a anotação na cobrança não foi gravada (${erroNota.message}).`);
+        return { quitou, saldo };
       }
 
       const { error } = await supabase
@@ -374,16 +393,17 @@ export function useMarkCollectionPaid() {
         notes: input.notes || `Pago via ${input.paid_method}`,
       } as never);
       if (erroContato) toast.warning(`Pagamento registrado, mas o histórico de contatos não foi gravado (${erroContato.message}).`);
-      return true;
+      return { quitou, saldo };
     },
-    onSuccess: (_, vars) => {
+    onSuccess: (resultado, vars) => {
       qc.invalidateQueries({ queryKey: ['collections'] });
       qc.invalidateQueries({ queryKey: ['collection', vars.id] });
       qc.invalidateQueries({ queryKey: ['collection-contacts', vars.id] });
       // Invalida recebíveis e OS para refletir a sincronização
       qc.invalidateQueries({ queryKey: ['receivables'] });
       qc.invalidateQueries({ queryKey: ['service-orders'] });
-      toast.success('Cobrança marcada como paga');
+      if (resultado.quitou) toast.success('Cobrança marcada como paga');
+      else toast.success(`Pagamento parcial registrado: a cobrança segue aberta com ${brl(resultado.saldo)}.`);
     },
     onError: (e: any) => toast.error(e.message || 'Erro ao confirmar pagamento'),
   });

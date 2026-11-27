@@ -15,12 +15,31 @@ const entrada = { serviceOrderId: 'so-1', approvalDate: '2026-11-19', trigger: '
 beforeEach(() => {
   reiniciarBanco();
   banco.respostas['service_orders.select'] = ok(os);
+  banco.respostas['receivables.select'] = ok([]);
 });
 
 describe('generateCollectionsFromOS — leituras que falham', () => {
   it('cobranças existentes ilegíveis: lança e não cria nada', async () => {
     banco.respostas['collections.select'] = falha('timeout');
     await expect(generateCollectionsFromOS(entrada)).rejects.toThrow(/cobranças que já existem/);
+    expect(chamadasA('collections.insert')).toHaveLength(0);
+  });
+
+  // 27/11/2026 (CB-9): a cobrança pelo % do preset nasceria sem vínculo com a conta e nunca acompanharia o saldo.
+  it('OS que já tem conta a receber: pula e não cria nada', async () => {
+    banco.respostas['collections.select'] = ok([]);
+    banco.respostas['receivables.select'] = ok([{ id: 'r1' }]);
+    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0 });
+    expect(chamadasA('collections.insert')).toHaveLength(0);
+    const leitura = chamadasA('receivables.select')[0];
+    expect(leitura.filtros).toContainEqual(['eq', 'service_order_id', 'so-1']);
+    expect(leitura.filtros).toContainEqual(['neq', 'status', 'cancelled']);
+  });
+
+  it('contas a receber ilegíveis: lança e não cria nada', async () => {
+    banco.respostas['collections.select'] = ok([]);
+    banco.respostas['receivables.select'] = falha('timeout');
+    await expect(generateCollectionsFromOS(entrada)).rejects.toThrow(/contas a receber/);
     expect(chamadasA('collections.insert')).toHaveLength(0);
   });
 
