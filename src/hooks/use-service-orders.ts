@@ -254,6 +254,8 @@ export function useUpdateServiceOrder() {
         // total anterior, e propaga o erro (toast.error no chamador).
         const revertPatch: Record<string, any> = {};
         for (const key of Object.keys(values)) revertPatch[key] = (prev as any)?.[key];
+        // Com o %, o banco calculou o R$ no mesmo UPDATE: voltar só o % deixaria o R$ calculado como fixo.
+        if ('tax_pct' in values) revertPatch.tax_amount = (prev as any)?.tax_amount;
         // `as any` no update: o patch é montado dinamicamente a partir das chaves que a
         // mutation alterou, então o tipo é Record<string, any> e não casa com o Update
         // gerado do schema (que rejeita índice de string). O conteúdo vem de `prev`, que
@@ -950,6 +952,8 @@ export function useDuplicateServiceOrder() {
           priority: source.priority || 'normal',
           discount_amount: source.discount_amount || 0,
           tax_amount: source.tax_amount || 0,
+          // o % vai junto: o recálculo depois das linhas refaz o R$ sobre os itens copiados
+          tax_pct: source.tax_pct ?? null,
         })
         .select()
         .single();

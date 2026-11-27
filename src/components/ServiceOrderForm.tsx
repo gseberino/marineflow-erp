@@ -15,6 +15,8 @@ import { useProducts } from '@/hooks/use-products';
 import { useServices } from '@/hooks/use-services';
 import { useCardFees } from '@/hooks/use-card-fees';
 import { useAppSettings } from '@/hooks/use-app-settings';
+import { useAliquotaDoImposto } from '@/hooks/use-aliquota-do-imposto';
+import { impostoNoPayload } from '@/lib/imposto-da-os';
 import { useViaDoTecnico, viaHeaderFromOrder } from '@/hooks/use-via-do-tecnico';
 import { useInstrucoesSugeridas } from '@/hooks/use-instrucoes-sugeridas';
 import { faltaDeInstrucaoNaVia } from '@/lib/instrucoes-sugeridas';
@@ -198,7 +200,9 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     );
     if (!ok) toast.error('O navegador bloqueou a janela de impressão. Libere o pop-up e tente de novo.');
   };
-  const issRatePct = Number(appSettings?.iss_rate_pct ?? 5) || 0;
+  // A alíquota do "Aplicar imposto x%": a mesma da comissão (IMP-4 A, 27/11/2026); sem cadastro, sem botão.
+  const { data: aliquotaDoImposto } = useAliquotaDoImposto();
+  const impostoPct = Number(aliquotaDoImposto ?? 0) || 0;
   // Padrão da empresa para a validade (app_settings, senão 15) — pela função única do PDF,
   // a mesma do envio pela tela, do portal e do assistente.
   const defaultQuoteValidityDays = validadeDoOrcamento(null, appSettings).days;
@@ -447,6 +451,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     is_travel_billable: true,
     discount_amount: 0,
     tax_amount: 0,
+    // Imposto em %: preenchido, o banco calcula o R$ e ele acompanha o total; nulo, tax_amount é fixo.
+    tax_pct: null as number | null,
     subcontract_cost_total: 0,
     commission_rate: 0,
     commission_amount: 0,
@@ -804,6 +810,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         is_travel_billable: (d as any).is_travel_billable !== false,
         discount_amount: d.discount_amount || 0,
         tax_amount: d.tax_amount || 0,
+        // a releitura traz o % que o assistente (ou outra aba) gravou
+        tax_pct: (d as any).tax_pct != null ? Number((d as any).tax_pct) : null,
         subcontract_cost_total: d.subcontract_cost_total || 0,
         commission_rate: d.commission_rate || 0,
         commission_amount: d.commission_amount || 0,
@@ -909,7 +917,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     : (Array.isArray(customInstallments) ? customInstallments : null);
   const installmentRows = normalizeInstallmentRows(installmentSource);
   const {
-    billableTravelCost, expensesTotal, subtotal, base,
+    billableTravelCost, expensesTotal, subtotal, base, taxAmount: impostoEfetivo,
     passthroughFeePercent, passthroughCardFeeAmount, grandTotal, discountRatio,
   } = computeOsFinancials({
     laborCost,
@@ -920,6 +928,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     subcontractCost: form.subcontract_cost_total || 0,
     discountAmount: form.discount_amount || 0,
     taxAmount: form.tax_amount || 0,
+    taxPct: form.tax_pct ?? null,
     cardFeePassthroughEnabled: !!form.card_fee_passthrough_enabled,
     cardInstallments: form.card_installments,
     cardFees,
@@ -963,10 +972,15 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
    * técnicos da OS e dispara push para quem entrou. Repetir isso a cada campo
    * digitado deixaria a OS sem técnico por instantes, várias vezes por minuto.
    */
+  // Imposto (27/11/2026): só vai no payload quando a pessoa mexeu nele nesta visita; com % vai só o %, e o banco
+  // calcula o R$. Os dois montadores (salvamento automático e Salvar) passam por aqui — src/lib/imposto-da-os.ts.
+  const comImposto = <P extends Record<string, unknown>>(p: P): P =>
+    impostoNoPayload(p, form, leituraAnteriorRef.current?.id === orderId ? leituraAnteriorRef.current.form : null);
+
   const montarPayload = () => {
     const { signed_at: _signedAt, scheduled_start_at: _inicio, scheduled_end_at: _fim, ...formForSave } = form;
     const uuidOrNull = (v: string | null | undefined) => (v && v.trim() !== '' ? v : null);
-    return {
+    return comImposto({
       ...formForSave,
       // Fase 3 (P7a): com a agenda automática ligada, as datas são da agenda e não vão no payload.
       ...(datasDaAgenda ? {} : {
@@ -985,7 +999,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
       financial_notes: form.financial_notes || null,
       payment_method_preferred: form.payment_method_preferred || null,
       quote_validity_days: form.quote_validity_days || defaultQuoteValidityDays,
-    };
+    });
   };
 
   const handleSave = async () => {
@@ -998,7 +1012,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
       // Helper: convert empty string to null for UUID fields
       const uuidOrNull = (v: string | null | undefined) => (v && v.trim() !== '' ? v : null);
 
-      const payload = {
+      const payload = comImposto({
         ...formForSave,
         // Fase 3 (P7a): com a agenda automática ligada, as datas são da agenda e não vão no payload.
         ...(datasDaAgenda ? {} : {
@@ -1017,7 +1031,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         financial_notes: form.financial_notes || null,
         payment_method_preferred: form.payment_method_preferred || null,
         quote_validity_days: form.quote_validity_days || defaultQuoteValidityDays,
-      };
+      });
 
       if (isNew) {
         const result = await createSO.mutateAsync(payloadParaCargo(authUser?.role, payload));
@@ -2859,7 +2873,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         discountServicesPct={discountServicesPct}
         discountPartsPct={discountPartsPct}
         applyBulkLineDiscount={applyBulkLineDiscount}
-        issRatePct={issRatePct}
+        impostoPct={impostoPct}
+        taxAmount={impostoEfetivo}
         defaultQuoteValidityDays={defaultQuoteValidityDays}
         paymentPresets={paymentPresets}
         selectedPreset={selectedPreset}
@@ -3242,7 +3257,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
           { label: t.serviceOrders.subcontract, value: form.subcontract_cost_total || 0 },
           { label: 'Desconto por item', value: itemDiscountTotal, negative: true },
           { label: 'Desconto', value: form.discount_amount || 0, negative: true },
-          { label: 'Impostos', value: form.tax_amount || 0 },
+          { label: 'Impostos', value: impostoEfetivo },
           { label: 'Taxa de cartão', value: passthroughCardFeeAmount },
         ] as FinancialWaterfallLine[])}
       />

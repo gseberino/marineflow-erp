@@ -79,6 +79,37 @@ describe('computeOsFinancials', () => {
   });
 });
 
+describe('computeOsFinancials — imposto em % (tax_pct, 27/11/2026)', () => {
+  it('sem taxPct os pinos de hoje valem: o imposto é o valor fixo', () => {
+    const r = computeOsFinancials({ ...baseInput, discountAmount: 50, taxAmount: 100 });
+    expect(r.taxAmount).toBe(100);
+    expect(r.base).toBe(1900);
+    expect(computeOsFinancials({ ...baseInput, taxAmount: 100, taxPct: null }).taxAmount).toBe(100);
+  });
+
+  it('com taxPct o imposto é o % sobre (subtotal − desconto) e o R$ gravado é ignorado', () => {
+    // subtotal 1850, desconto 50 → base do imposto 1800; 6% = 108
+    const r = computeOsFinancials({ ...baseInput, discountAmount: 50, taxAmount: 999, taxPct: 6 });
+    expect(r.taxAmount).toBe(108);
+    expect(r.base).toBe(1908);
+    expect(r.grandTotal).toBe(1908);
+  });
+
+  it('arredonda como o Postgres: meio centavo sobe', () => {
+    // subtotal 16,75 → 6% = 1,005 → 1,01 (o round2 em ponto flutuante dava 1,00)
+    const r = computeOsFinancials({ ...baseInput, laborCost: 16.75, partsCost: 0, operationalCost: 0, travelCost: 0, subcontractCost: 0, taxPct: 6 });
+    expect(r.taxAmount).toBe(1.01);
+  });
+
+  it('gross-up do cartão sobre a base já com o imposto calculado', () => {
+    const r = computeOsFinancials({ ...baseInput, taxPct: 6, cardFeePassthroughEnabled: true, cardInstallments: 1 });
+    // base 1850 + 111 = 1961; 1961 × 3,5 / 96,5 = 71,1243 → 71,12
+    expect(r.taxAmount).toBe(111);
+    expect(r.passthroughCardFeeAmount).toBe(71.12);
+    expect(r.grandTotal).toBeCloseTo(2032.12, 2);
+  });
+});
+
 describe('normalizeInstallmentRows', () => {
   it('linhas legadas com percent único alimentam serviços E peças', () => {
     const rows = normalizeInstallmentRows([{ label: 'Sinal', percent: 40, days_after_approval: 0 }]);

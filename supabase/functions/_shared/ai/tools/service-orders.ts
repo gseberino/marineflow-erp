@@ -1512,13 +1512,13 @@ export const serviceOrderTools: ToolDef[] = [
   {
     name: "set_service_order_charges",
     description:
-      "Define IMPOSTO e COMISSÃO de um orçamento/OS e recalcula o total. Use quando o usuário pedir algo como 'aplique 6% de imposto e 3% de comissão'. O imposto pode vir em % (calculado sobre o subtotal) ou em valor fixo. Recalcula e devolve o antes/depois. Não funciona em OS cancelada ou faturada.",
+      "Define IMPOSTO e COMISSÃO de um orçamento/OS e recalcula o total. Use quando o usuário pedir algo como 'aplique 6% de imposto e 3% de comissão'. O imposto pode vir em % (sobre subtotal − desconto; fica gravado como % e ACOMPANHA o total quando itens mudam) ou em valor fixo em R$ (fica fixo). Recalcula e devolve o antes/depois. Não funciona em OS cancelada ou faturada.",
     input_schema: {
       type: "object",
       properties: {
         service_order_id: { type: "string", description: "UUID do orçamento/OS." },
-        tax_percent: { type: "number", description: "Imposto em % sobre o subtotal (ex.: 6 = 6%)." },
-        tax_amount: { type: "number", description: "Imposto em R$ (alternativa ao percentual)." },
+        tax_percent: { type: "number", description: "Imposto em % sobre subtotal − desconto (ex.: 6 = 6%). Fica gravado como % e acompanha o total." },
+        tax_amount: { type: "number", description: "Imposto em R$ fixo (alternativa ao percentual; não acompanha o total)." },
         commission_rate: { type: "number", description: "Comissão em % (ex.: 3 = 3%)." },
         commissioned_person: { type: "string", description: "Nome de quem recebe a comissão (opcional)." },
       },
@@ -1538,7 +1538,7 @@ export const serviceOrderTools: ToolDef[] = [
 
       const { data: so } = await sb
         .from("service_orders")
-        .select("id, service_order_number, grand_total, tax_amount, commission_rate, labor_cost_total, parts_cost_total, operational_cost_total, travel_cost_total, is_travel_billable, subcontract_cost_total, discount_amount")
+        .select("id, service_order_number, grand_total, tax_amount, tax_pct, commission_rate, labor_cost_total, parts_cost_total, operational_cost_total, travel_cost_total, is_travel_billable, subcontract_cost_total, discount_amount")
         .eq("id", args.service_order_id)
         .maybeSingle();
       if (!so) return { error: "Orçamento/OS não encontrado." };
@@ -1546,6 +1546,7 @@ export const serviceOrderTools: ToolDef[] = [
       const antes = {
         total: Number(so.grand_total) || 0,
         imposto: Number(so.tax_amount) || 0,
+        imposto_pct: so.tax_pct != null ? Number(so.tax_pct) : null,
         comissao_pct: so.commission_rate != null ? Number(so.commission_rate) : null,
       };
 
@@ -1556,12 +1557,17 @@ export const serviceOrderTools: ToolDef[] = [
         (Number(so.operational_cost_total) || 0) + viagem + (Number(so.subcontract_cost_total) || 0);
       const baseImposto = subtotal - (Number(so.discount_amount) || 0);
 
+      // Imposto (27/11/2026): a IA decide o %, o banco preenche o R$. Em % grava SÓ o tax_pct — o gatilho
+      // trg_calcula_imposto_pelo_pct calcula o R$ no mesmo UPDATE, sobre a base do banco (os totais lidos aqui podem
+      // estar velhos, e um R$ diferente do calculado soltaria o %). Em R$ grava o valor fixo e solta o %.
       const patch: Record<string, unknown> = {};
       if (args.tax_amount != null) {
         patch.tax_amount = Math.round(Number(args.tax_amount) * 100) / 100;
+        patch.tax_pct = null;
       } else if (args.tax_percent != null) {
         if (Number(args.tax_percent) < 0) return { error: "Imposto não pode ser negativo." };
-        patch.tax_amount = Math.round(baseImposto * (Number(args.tax_percent) / 100) * 100) / 100;
+        if (Number(args.tax_percent) > 100) return { error: "Imposto acima de 100% não existe." };
+        patch.tax_pct = Number(args.tax_percent);
       }
       if (args.commission_rate != null) {
         if (Number(args.commission_rate) < 0) return { error: "Comissão não pode ser negativa." };
@@ -1575,7 +1581,7 @@ export const serviceOrderTools: ToolDef[] = [
       if (error) throw error;
       await recalcSoTotals(sb, so.id);
 
-      const { data: depois } = await sb.from("service_orders").select("grand_total, tax_amount, commission_rate, commission_amount").eq("id", so.id).maybeSingle();
+      const { data: depois } = await sb.from("service_orders").select("grand_total, tax_amount, tax_pct, commission_rate, commission_amount").eq("id", so.id).maybeSingle();
       return {
         ok: true,
         os: so.service_order_number,
@@ -1583,6 +1589,8 @@ export const serviceOrderTools: ToolDef[] = [
         depois: {
           total: Number(depois?.grand_total) || 0,
           imposto: Number(depois?.tax_amount) || 0,
+          // com %, o imposto acompanha o total; nulo = valor fixo
+          imposto_pct: depois?.tax_pct != null ? Number(depois.tax_pct) : null,
           comissao_pct: depois?.commission_rate != null ? Number(depois.commission_rate) : null,
           comissao_valor: Number(depois?.commission_amount) || 0,
         },

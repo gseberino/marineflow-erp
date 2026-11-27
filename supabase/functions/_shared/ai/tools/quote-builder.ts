@@ -541,7 +541,14 @@ export async function montarOrcamento(
   const base = subtotal - desconto;
   const encargos: Record<string, unknown> = {};
   const patch: Record<string, unknown> = {};
-  if (args.tax_percent != null) { patch.tax_amount = r2(base * (Number(args.tax_percent) / 100)); encargos.imposto = patch.tax_amount; }
+  // Imposto (27/11/2026): grava o % — o imposto acompanha o total quando itens mudarem. O R$ vai junto só como
+  // prévia: o orçamento é novo e o % muda de nulo para o valor, então o banco (trg_calcula_imposto_pelo_pct)
+  // sobrescreve com a conta dele; encargos.imposto é relido depois do recálculo.
+  if (args.tax_percent != null) {
+    patch.tax_pct = Number(args.tax_percent);
+    patch.tax_amount = r2(base * (Number(args.tax_percent) / 100));
+    encargos.imposto = patch.tax_amount;
+  }
   if (args.commission_rate != null) {
     patch.commission_rate = Number(args.commission_rate);
     patch.commission_amount = r2(base * (Number(args.commission_rate) / 100));
@@ -563,9 +570,11 @@ export async function montarOrcamento(
   const { error: erroRecalculo } = await sb.rpc("recalc_so_totals", { so_id: so.id });
   if (comOrigem && erroRecalculo) return await desfazer(`recálculo: ${erroRecalculo.message}`);
   if (erroRecalculo) problemas.push(`o total NÃO foi recalculado (${erroRecalculo.message}); confira o total na tela da OS`);
-  const { data: soFinal, error: erroTotal } = await sb.from("service_orders").select("grand_total").eq("id", so.id).maybeSingle();
+  const { data: soFinal, error: erroTotal } = await sb.from("service_orders").select("grand_total, tax_amount").eq("id", so.id).maybeSingle();
   if (comOrigem && (erroTotal || !soFinal)) return await desfazer("não consegui ler o total");
   if (!erroRecalculo && (erroTotal || !soFinal)) problemas.push("não consegui ler o total depois de gravar; confira na tela da OS");
+  // o imposto que vale é o que o banco gravou (o R$ do % sobre a base do banco)
+  if ("imposto" in encargos && soFinal?.tax_amount != null) encargos.imposto = Number(soFinal.tax_amount);
   const custoPecas = comProduto.reduce((a, i) => a + i.custo * i.quantidade, 0);
   const totalConfiavel = !erroRecalculo && !erroTotal && !!soFinal;
   const grand = Number(soFinal?.grand_total) || 0;

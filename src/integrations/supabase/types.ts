@@ -10393,6 +10393,7 @@ export type Database = {
           subcontract_cost_total: number | null
           survey_id: string | null
           tax_amount: number | null
+          tax_pct: number | null
           technician_count_for_travel: number | null
           technician_instructions: string | null
           technician_notes: string | null
@@ -10495,6 +10496,7 @@ export type Database = {
           subcontract_cost_total?: number | null
           survey_id?: string | null
           tax_amount?: number | null
+          tax_pct?: number | null
           technician_count_for_travel?: number | null
           technician_instructions?: string | null
           technician_notes?: string | null
@@ -10597,6 +10599,7 @@ export type Database = {
           subcontract_cost_total?: number | null
           survey_id?: string | null
           tax_amount?: number | null
+          tax_pct?: number | null
           technician_count_for_travel?: number | null
           technician_instructions?: string | null
           technician_notes?: string | null
@@ -15882,6 +15885,7 @@ export type Database = {
       }
       normalize_alias: { Args: { _s: string }; Returns: string }
       normalize_product_text: { Args: { t: string }; Returns: string }
+      os_aliquota_do_imposto: { Args: never; Returns: number }
       os_para_agrupar: {
         Args: {
           p_autor?: string

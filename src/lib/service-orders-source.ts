@@ -46,6 +46,7 @@ export const COLUNAS_DE_VALOR_DA_OS = [
   'discount_services_pct',
   'discount_parts_pct',
   'tax_amount',
+  'tax_pct',
   'grand_total',
   'original_quote_amount',
   'contingency_pct',

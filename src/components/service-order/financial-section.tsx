@@ -22,6 +22,7 @@ import { MoneyInput } from '@/components/MoneyInput';
 import { useI18n } from '@/i18n';
 import { USER_ROLES } from '@/hooks/use-app-users';
 import { isSignalRow, type InstallmentRow } from '@/lib/os-financials';
+import { formatarPctDoImposto } from '@/lib/imposto-da-os';
 import { primeiraValidade, VALIDADE_MAXIMA_EM_DIAS } from '@/lib/pdf-generator';
 import { CustomInstallmentEditor } from './form-parts';
 
@@ -49,7 +50,10 @@ interface FinancialSectionProps {
   discountServicesPct: number;
   discountPartsPct: number;
   applyBulkLineDiscount: (target: 'services' | 'parts' | 'both', pct: number) => void | Promise<void>;
-  issRatePct: number;
+  /** Alíquota do botão "Aplicar imposto x%" (os_aliquota_do_imposto; 0 = sem botão). */
+  impostoPct: number;
+  /** O imposto que entra no total: o calculado pelo % (tax_pct) ou o valor fixo (tax_amount). */
+  taxAmount: number;
   defaultQuoteValidityDays: number;
   paymentPresets: any[] | undefined;
   selectedPreset: any;
@@ -91,7 +95,8 @@ export function FinancialSection(props: FinancialSectionProps) {
     discountServicesPct,
     discountPartsPct,
     applyBulkLineDiscount,
-    issRatePct,
+    impostoPct,
+    taxAmount,
     defaultQuoteValidityDays,
     paymentPresets,
     selectedPreset,
@@ -273,30 +278,36 @@ export function FinancialSection(props: FinancialSectionProps) {
                   )}
                 </div>
 
-                {/* Tax + ISS quick-apply */}
+                {/* Imposto: em % acompanha o total (o banco calcula o R$); digitado em R$ fica fixo */}
                 <div className="space-y-1.5 pt-2 border-t border-dashed">
                   <div className="flex items-center justify-between">
                     <Label className="text-sm">{t.serviceOrders.tax}</Label>
-                    <MoneyInput className="w-28 h-7 text-right text-sm" value={form.tax_amount}
-                      onValueChange={v => set('tax_amount', v)} disabled={isLocked} />
+                    <MoneyInput className="w-28 h-7 text-right text-sm" value={taxAmount}
+                      onValueChange={v => { set('tax_amount', v); set('tax_pct', null); }} disabled={isLocked} />
                   </div>
-                  {!isLocked && issRatePct > 0 && (
+                  {(taxAmount > 0 || form.tax_pct != null) && (
+                    <p className="text-[11px] text-muted-foreground text-right" data-testid="legenda-do-imposto">
+                      {form.tax_pct != null
+                        ? `${formatarPctDoImposto(Number(form.tax_pct))}% sobre ${formatCurrency(Math.max(0, subtotal - (form.discount_amount || 0)))} · acompanha o total`
+                        : 'valor fixo'}
+                    </p>
+                  )}
+                  {!isLocked && (impostoPct > 0 || taxAmount > 0 || form.tax_pct != null) && (
                     <div className="flex items-center gap-2 justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          // ISS incide sobre a base (subtotal - desconto)
-                          const base = Math.max(0, subtotal - (form.discount_amount || 0));
-                          set('tax_amount', Math.round(base * issRatePct) / 100);
-                        }}
-                        className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50 transition-colors"
-                      >
-                        Aplicar ISS {issRatePct}%
-                      </button>
-                      {form.tax_amount > 0 && (
+                      {impostoPct > 0 && (
                         <button
                           type="button"
-                          onClick={() => set('tax_amount', 0)}
+                          // Grava o % (a mesma alíquota da comissão); o banco calcula o R$ sobre (subtotal − desconto)
+                          onClick={() => set('tax_pct', impostoPct)}
+                          className="text-[11px] px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50 transition-colors"
+                        >
+                          Aplicar imposto {formatarPctDoImposto(impostoPct)}%
+                        </button>
+                      )}
+                      {(taxAmount > 0 || form.tax_pct != null) && (
+                        <button
+                          type="button"
+                          onClick={() => { set('tax_amount', 0); set('tax_pct', null); }}
                           className="text-[11px] px-2 py-0.5 rounded border border-border text-muted-foreground hover:bg-muted transition-colors"
                         >
                           Zerar
@@ -631,7 +642,7 @@ export function FinancialSection(props: FinancialSectionProps) {
               {(form.discount_amount || 0) > 0 && (
                 <span className="text-muted-foreground text-xs">
                   Subtotal {formatCurrency(subtotal)} · Desc. −{formatCurrency(form.discount_amount || 0)}
-                  {(form.tax_amount || 0) > 0 ? ` · Taxa +${formatCurrency(form.tax_amount || 0)}` : ''}
+                  {taxAmount > 0 ? ` · Imposto +${formatCurrency(taxAmount)}` : ''}
                 </span>
               )}
             </div>
