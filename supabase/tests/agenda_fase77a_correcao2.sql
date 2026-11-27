@@ -36,13 +36,16 @@ begin;
 -- de OS paga), com a linha de antes devolvida onde o bloco a trocou ("--antes:" na coluna 0, dentro dele), é a de antes; as
 -- conferências de cópia abaixo a leem assim. (F2b, 18/11/2026, 20270126100000: e os blocos "-- FICHA PAGA B: … -- FICHA PAGA B: fim",
 -- do mesmo jeito; um bloco B pode estar dentro de um da F2: a conta é por nível. F2c, 20270127100000: e os "-- FICHA PAGA C:".)
+-- (Pacote 1 do assistente, a ficha que não saiu, 27/11/2026, 20270301120510: e os "-- P1 AGENDA: … -- P1 AGENDA: fim", pela mesma convenção
+-- e com o mesmo regex do removedor de agenda_fase7f_equipe.sql; _agenda_rotina_ficha ganhou 2 deles, só de acréscimo e fora dos blocos de
+-- antes. Tirados, o Y14 continua provando "sem os blocos da Fase 7, o corpo de antes da 7a, byte a byte", sem afrouxar nada.)
 create function pg_temp.sem_ficha_paga(p text) returns text language sql immutable as $fp$
   select array_to_string(array(
            select case when dentro > 0 and l ~ '^--antes:' then substr(l, 9) else l end
-             from (select l, o, sum(case when l ~ '^\s*-- FICHA PAGA( [BC])?:' and l !~ '^\s*-- FICHA PAGA( [BC])?: fim' then 1
-                                         when l ~ '^\s*-- FICHA PAGA( [BC])?: fim' then -1 else 0 end)
+             from (select l, o, sum(case when l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA):' and l !~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' then 1
+                                         when l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' then -1 else 0 end)
                                 over (order by o rows between unbounded preceding and current row) as dentro,
-                          l ~ '^\s*-- FICHA PAGA( [BC])?: fim' as fecha
+                          l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' as fecha
                      from unnest(string_to_array(p, E'\n')) with ordinality u(l, o)) x
             where (dentro = 0 and not fecha) or (dentro > 0 and l ~ '^--antes:')
             order by o), E'\n')

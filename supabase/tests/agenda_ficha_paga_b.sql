@@ -68,6 +68,9 @@ create function pg_temp.em(p_dia date, p_hora text) returns timestamptz language
 $f$;
 -- O texto sem os blocos "-- FICHA PAGA B: … -- FICHA PAGA B: fim" (contados por nível) e, com p_f2, também sem os "-- FICHA PAGA:" da F2
 -- (a linha de antes que um bloco trocou volta: "--antes:" na coluna 0).
+-- (Pacote 1 do assistente, a ficha que não saiu, 27/11/2026, 20270301120510: e os "-- P1 AGENDA: … -- P1 AGENDA: fim", pela mesma convenção
+-- dos removedores da 7f; _agenda_rotina_ficha ganhou 2 deles, só de acréscimo e fora dos blocos de antes. Tirados, o B0c continua provando
+-- "sem os blocos B é a F2; sem esses e os da F2, a de antes da F2", byte a byte, sem trocar os md5 esperados nem a conta dos 5 blocos B.)
 create function pg_temp.sem_b(p text, p_f2 boolean default false) returns text language sql immutable as $f$
   select array_to_string(array(
            select case when dentro > 0 and l ~ '^--antes:' then substr(l, 9) else l end
@@ -75,8 +78,8 @@ create function pg_temp.sem_b(p text, p_f2 boolean default false) returns text l
                                 over (order by o rows between unbounded preceding and current row) as dentro,
                           l ~ x.fim as fecha
                      from unnest(string_to_array(replace(p, E'\r\n', E'\n'), E'\n')) with ordinality u(l, o),
-                          (select case when p_f2 then '^\s*-- FICHA PAGA( B)?:' else '^\s*-- FICHA PAGA B:' end as abre,
-                                  case when p_f2 then '^\s*-- FICHA PAGA( B)?: fim' else '^\s*-- FICHA PAGA B: fim' end as fim) x) y
+                          (select case when p_f2 then '^\s*-- (FICHA PAGA( B)?|P1 AGENDA):' else '^\s*-- (FICHA PAGA B|P1 AGENDA):' end as abre,
+                                  case when p_f2 then '^\s*-- (FICHA PAGA( B)?|P1 AGENDA): fim' else '^\s*-- (FICHA PAGA B|P1 AGENDA): fim' end as fim) x) y
             where (dentro = 0 and not fecha) or (dentro > 0 and l ~ '^--antes:')
             order by o), E'\n')
 $f$;
