@@ -5712,6 +5712,35 @@ quatro estão latentes.
   passa de 2 mensagens). Acrescentados na revisão de 27/11/2026, cada um com o controle do corpo de antes: V5 e V5c também
   com a ficha às 17:45; V5d (a sexta, com a ficha de segunda); V5e (a véspera de feriado, qui 19/11 → seg 23/11); V5f (os
   modos de produção de 27/11: o cadastro ligado, o previsto e o convite em sombra); V8b (o teto em 3 e em 1).
+- **Situação da parte 2, o aviso ao dono (27/11/2026, ramo `session/ficha-1745`, migration `20270301120510`, NÃO aplicada:
+  espera a decisão do dono sobre a cota do aviso de exceção, NOVO-agenda-p1-19):** `_agenda_rotina_ficha` recriada do corpo
+  em vigor (o da `20270126100000`, igual ao de produção: md5 sem CR `6c309431…`) com 2 blocos "-- P1 AGENDA: (FICHA NÃO SAIU,
+  27/11/2026)", só de acréscimo. No fim do passo, com a equipe ligada de verdade, a ficha do próximo dia útil — ou o "como foi"
+  que a levava — recusada por motivo que não é o veto nem o modo, de quem ainda tem plano nesse dia, não recebeu a ficha por
+  outra mensagem e ainda não tem ação de ficha segurada do dia, vira UMA ação no molde da ficha segurada (tipo equipe, origem
+  vigia, `depois.motivo = ficha_segurada`, `depois.por = recusa_<motivo>`), com o `acao_id` gravado na mensagem recusada:
+  "Não mandei a ficha de sex 04/12 a Alex (OS-00000 Cliente): em qui 03/12 Alex já tinha as 2 mensagens do dia. Fale com
+  Alex." (ou "Alex não tem telefone no cadastro"; "ela não saiu dentro do horário de mandar"; "o envio foi recusado"). O
+  bloco inteiro fica dentro de begin … exception: a falha do aviso vai para `app_error_logs` (`rotina:ficha:aviso`) e não
+  desfaz o passo. Nada vai ao técnico, a ficha não é reenviada e quem lê a ação (`_agenda_aviso_mudancas`, `_agenda_e_excecao`)
+  não muda. Os removedores de bloco do B0c (`agenda_ficha_paga_b.sql`) e do Y14 (`agenda_fase77a_correcao2.sql`) passaram a
+  tirar também os "-- P1 AGENDA:", sem trocar md5 esperado. Provas de `agenda_p1_ficha_nao_saiu.sql`, na bancada, cada cena
+  com o corpo novo e com o de antes: P0 (a forma; sem os blocos o corpo é o de antes); N1 (o aviso por teto, com 'manter' e
+  'tirar' e com a ficha às 19:30 e às 17:45: 1 ação, o texto exato, o `acao_id`, o aviso do gestor a traz como exceção, o
+  tique seguinte não cria a 2ª) e N1c (o controle: com o corpo de antes, nenhuma ação); N2 (o "como foi" que levava a ficha
+  recusado por telefone ou por teto; o limite em 1 e em 3; outro motivo); N3 (a fila velha: a ficha derrubada por janela às
+  20:00 ganha a ação no mesmo tique); N4 (a rota do dia sem pergunta dos dias, aberta na parte 1: uma quarta, com o plano de
+  amanhã nascendo depois do "como foi"); N5 (não avisa: veto com e sem ação, modo, equipe em teste, plano cancelado, outra
+  mensagem levou a ficha, a pessoa já tem a ação); N6 (com o insert da ação forçado a falhar, a ficha de outra pessoa
+  enfileirada no mesmo tique fica de pé, o passo devolve o de antes, a rotina não conta erro e nasce 1 registro em
+  `app_error_logs`; tirada a falha, o tique seguinte grava o aviso); N8 (as mensagens à equipe, a fila do WhatsApp e os avisos
+  ao dono iguais aos do corpo de antes nas 27 cenas).
+  **Quando o dono recebe** (N7, com o aviso do gestor como em produção em 27/11: o lote ligado, 1 exceção por dia, a janela
+  09:30–19:30, a pausa do fechamento 17:25–18:00): a ação nasce no tique da hora da ficha. Com a ficha às 17:45 e a cota de
+  exceção do dia livre, o aviso sai no tique das 18:00 ("Agenda — o que eu mudei sozinho:", a linha e o rodapé; provado até
+  a fila do WhatsApp do dono); com a ficha às 19:30 a janela já fechou e ele sai às 09:30 do dia seguinte. Com a cota gasta
+  pelo "Mantive o dia dele" das 9h, o aviso NÃO sai (motivo `cota`), nem às 18:00 nem às 09:30 do dia seguinte se o técnico
+  ficar calado de novo, e a ação só é contada no bloco do fechamento das 17:30 do próprio dia do serviço.
 - **Fica aberto:**
   - rotas que a conta não fecha, em que a ficha ainda pode nascer recusada por teto: o plano de amanhã que nasce depois das
     16:45 com a pergunta dos dias já enviada como a 2ª; o "mande" do dono entre o "como foi" das 17:00 e a hora da ficha;
@@ -5754,7 +5783,27 @@ quatro estão latentes.
   - a pergunta dos dias cede a vez mais vezes: nas semanas em que o técnico trabalha quinta e sexta ela sai no sábado às
     16:45 (já é assim com 'manter'; aconteceu em 14/11/2026), e numa semana com 2 mensagens em todos os dias de quinta a
     terça ela não sai. Decisão do dono, ainda sem resposta;
-  - a ficha de sex 27/11 não é recuperada (a linha recusada não reabre).
+  - a ficha de sex 27/11 não é recuperada (a linha recusada não reabre);
+  - da parte 2 (o aviso), em 27/11/2026:
+    - o aviso só chega na véspera com a cota de exceção do dia livre: em dia de silêncio do técnico ele depende da decisão
+      do NOVO-agenda-p1-19;
+    - no bloco do fechamento a frase inteira ("Mudou: Não mandei a ficha…") só aparece quando o bloco cabe sem resumir;
+      resumido, a ação é contada dentro de "Mudou: mudei 1 coisa (*o que mudou*)." (na cena do N7 o bloco coube no nível 2: o
+      dono leria o resumo);
+    - o "como foi" das 17:00 que levava a ficha e nasceu recusado só vira aviso na hora da ficha (45 min depois com a ficha
+      às 17:45; com 19:30, já fora da janela do aviso). Avisar às 17:00 pediria recriar `_agenda_rotina_como_foi` ou
+      `_agenda_equipe_enfileirar`. Não há nenhum "como foi" com a ficha recusado na história de produção;
+    - sem nenhum tique da rotina entre a hora da ficha e a meia-noite, o aviso daquele dia não nasce (o passo olha o
+      próximo dia útil). Por leitura, sem cenário;
+    - a ficha recusada continua sem nova tentativa: o aviso serve para o dono falar com a pessoa;
+    - pessoa na rotina sem telefone vira um aviso por dia útil com plano, na mesma cota (em 27/11: 1 pessoa na rotina, com
+      telefone);
+    - o bloco tem um só begin … exception: uma falha no meio desfaz os avisos daquele tique (todos), tentados de novo no
+      tique seguinte. O caso com duas pessoas recusadas e a falha de só uma não tem cenário;
+    - não provado: nada rodou em produção (só SELECT); o caminho pela edge function (task-automations, o worker da fila e o
+      fechamento das 17:30) foi simulado em SQL, com as mesmas funções do banco; "sem OS para citar, o parêntese some" é
+      prova da expressão (toda alocação tem OS). As saídas ficam em
+      `D:/IA-HBR/Trabalho/rotina-do-time/publicar-aviso/bancada/`.
 
 ### [NOVO-agenda-p1-19] O "Mantive o dia dele" das 9h gasta a única vaga do aviso de exceção do dono
 
@@ -5774,3 +5823,9 @@ quatro estão latentes.
   passaria a poder receber 2 mensagens urgentes (a das 9h e a exceção). Não corrigido aqui: é decisão do dono e é da frente
   da agenda. Sem isso, o aviso do segundo passo do NOVO-agenda-p1-18 ("Não mandei a ficha…") só chegaria no dia seguinte,
   depois de o serviço começar.
+- **Situação (27/11/2026):** o efeito agora está provado por execução na bancada (caso N7 de
+  `agenda_p1_ficha_nao_saiu.sql`, com o lote ligado e `acordes_dia_max` = 1, como em produção): com 'manter' e o técnico
+  calado, o acorde das 9h contado leva `_agenda_lote_cota` a 0 e `agenda_aviso_pecas` devolve `cota` para a exceção da ficha
+  que não saiu, às 18:00 do dia e de novo às 09:30 do dia seguinte; com o "ok" dele de manhã (nenhum acorde) a mesma exceção
+  sai às 18:00. Continua não corrigido: a decisão é do dono e o conserto é da frente da agenda. O aviso do NOVO-agenda-p1-18
+  (migration `20270301120510`) está construído e NÃO aplicado, à espera dessa decisão.
