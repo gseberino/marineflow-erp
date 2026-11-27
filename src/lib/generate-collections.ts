@@ -12,9 +12,27 @@ interface Installment {
   days_after_approval: number;
 }
 
+/** Por que a geração pulou a OS (revisão de 27/11/2026): cada motivo tem a sua frase — só 'tem_conta' manda ao "Cobrar". */
+export type MotivoDoPulo = 'tem_cobranca' | 'tem_conta' | 'valor_zero' | 'preset_desligado';
+
+export function fraseDoPulo(motivo: MotivoDoPulo | undefined): string {
+  switch (motivo) {
+    case 'tem_cobranca':
+      return 'Esta OS já tem cobrança: nenhuma nova foi gerada. Veja em Cobranças.';
+    case 'tem_conta':
+      return 'Esta OS já tem conta a receber: cobre pelo "Cobrar" da conta, em Contas a Receber.';
+    case 'valor_zero':
+      return 'Esta OS está com valor zero: não há o que cobrar.';
+    case 'preset_desligado':
+      return 'A condição de pagamento desta OS está com "gerar cobranças" desligado: nenhuma cobrança foi gerada.';
+    default:
+      return 'Nenhuma cobrança foi gerada para esta OS.';
+  }
+}
+
 export async function generateCollectionsFromOS(
   input: GenerateInput
-): Promise<{ created: number; skipped: boolean; failed: number }> {
+): Promise<{ created: number; skipped: boolean; failed: number; motivo?: MotivoDoPulo }> {
   // 1. Fetch the service order with client and payment condition
   const { data: so, error: soErr } = await supabase
     .from('service_orders')
@@ -39,7 +57,7 @@ export async function generateCollectionsFromOS(
     throw new Error('Não consegui conferir as cobranças que já existem desta OS — nenhuma cobrança foi gerada. Tente de novo.');
   }
   if (existing && existing.length > 0) {
-    return { created: 0, skipped: true, failed: 0 };
+    return { created: 0, skipped: true, failed: 0, motivo: 'tem_cobranca' };
   }
 
   // 2b. OS que já tem conta a receber não ganha cobrança pelo % do preset (27/11/2026, CB-9): ela nasceria
@@ -55,11 +73,11 @@ export async function generateCollectionsFromOS(
     throw new Error('Não consegui conferir as contas a receber desta OS — nenhuma cobrança foi gerada. Tente de novo.');
   }
   if (contas && contas.length > 0) {
-    return { created: 0, skipped: true, failed: 0 };
+    return { created: 0, skipped: true, failed: 0, motivo: 'tem_conta' };
   }
 
   const total = Number((so as any).grand_total || 0);
-  if (total <= 0) return { created: 0, skipped: true, failed: 0 };
+  if (total <= 0) return { created: 0, skipped: true, failed: 0, motivo: 'valor_zero' };
 
   // 3. Find payment condition preset
   let installments: Installment[] = [];
@@ -77,7 +95,7 @@ export async function generateCollectionsFromOS(
     }
 
     if ((preset as any)?.auto_generate_collections === false) {
-      return { created: 0, skipped: true, failed: 0 };
+      return { created: 0, skipped: true, failed: 0, motivo: 'preset_desligado' };
     }
     const ins = (preset as any)?.installments;
     if (Array.isArray(ins)) installments = ins as Installment[];

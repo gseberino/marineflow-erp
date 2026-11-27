@@ -6,18 +6,26 @@
 --   S2  pagamento parcial pela RPC: 300 de 1.000 → conta parcial, cobrança aberta com 700; mais 700 → conta paga,
 --       cobrança 'paid' com amount 700 (a última parcela), paid_amount 1.000 e confirmada 'auto'
 --   S2c amount = paid = 2.800 com 'paid' numa conta de 2.869,50 (o ajustar_ao_valor_do_banco) → a cobrança paga fica 2.800
+--   S2d conta paga SEM pagamento novo (1.000 com 800 pagos cai para 800, 'paid', o item cancelado): a cobrança fecha com
+--       o valor que tinha (200, sem "última parcela") e a nota "Fechada sem pagamento novo"
 --   S3  nasce velha: cobrança de 3.000 com vencimento qualquer para uma conta de saldo 3.300 → grava 3.300 e o vencimento
 --       da conta; para conta paga → fica como veio; trocar o receivable_id para outra conta → copia a nova
 --   S4  vencimento (o UPDATE de receivables.due_date que sync_balance_due_on_completion e _agenda_desfazer_marco fazem):
 --       'sent' e 'overdue' seguem; 'overdue' com vencimento novo ≥ hoje volta a 'sent' (houve whatsapp_sent) ou
 --       'pending' (sem envio nenhum)
---   S6  [CB-6] estornar_pagamento de conta paga: a cobrança paga reabre ('sent', saldo, paid_* nulos, nota 'Reaberta');
---       com outra cobrança aberta na conta, a paga não reabre (a aberta segue o saldo)
+--   S5  conclusão real da OS (UPDATE de status para 'completed' → trg_sync_balance_due_on_completion): a conta "vence na
+--       conclusão" passa a vencer no dia da saída, e a cobrança 'sent' dela também (o gatilho antigo só mexia na 'pending')
+--   S6  [CB-6] estornar_pagamento de conta paga: a cobrança paga reabre ('sent', com o SALDO — 700 de 1.000 pagos em 700 +
+--       300 com o 700 estornado, nem o cheio nem a última parcela —, paid_* nulos, nota 'Reaberta'); com outra cobrança
+--       aberta na conta (nascida com 550), a paga não reabre e a aberta vai ao saldo (600)
+--   S6c conta paga → 'overdue' (desvio declarado: o ramo d vale para qualquer situação aberta): a cobrança paga reabre
+--   S6d conta paga → 'cancelled': a cobrança paga continua paga
 --   S7  saldo 0 sem 'paid' (amount = paid_amount mantendo partially_paid): a cobrança não vai a R$ 0 nem muda
 --   S8  fatura: mudar a conta por fora → 55000 e nada muda; com a marca da fatura acesa, pagamento parcial → a cobrança
 --       segue o saldo sem erro da _fatura_trava_cobranca
 --   S9  grants e estrutura: anon e authenticated sem EXECUTE nas duas funções; gatilho em UPDATE OF status, amount,
 --       paid_amount, due_date; trg_historico e trg_collections_nasce_com_a_conta existem em collections
+--   S9d histórico da OS: a linha de uma cobrança sai como "Cobrança: <parcela>", não "collections"; paid_method tem rótulo
 --   S10 cobrança SEM conta e cobrança 'cancelled' da mesma conta não são tocadas
 --   S11 conta cancelada: a cobrança aberta NÃO muda (CB-3 é da F2); cancel_service_order_cascade devolve
 --       collections_cancelled com a contagem de antes
@@ -150,6 +158,22 @@ begin
   insert into _resultado values ('S2c ajuste ao valor do banco (2.869,50 → 2.800 pagos): cobrança paga com 2.800',
     c.status = 'paid' and c.amount = 2800 and c.paid_amount = 2800, format('%s amount %s paid %s', c.status, c.amount, c.paid_amount));
 
+  -- S2d (revisão de 27/11/2026)
+  a := pg_temp._conta(v_cli, v_os, 1000, 800);
+  k := pg_temp._cobranca(v_cli, v_os, a, 1000, 'sent');   -- nasce com o saldo: 200
+  update public.receivables set amount = 800, balance_amount = 0, status = 'paid' where id = a;   -- paid_amount fica 800
+  select * into c from public.collections where id = k;
+  insert into _resultado values ('S2d conta paga sem pagamento novo: cobrança fecha com o valor que tinha (200) e a nota',
+    c.status = 'paid' and c.amount = 200 and c.paid_amount = 800
+      and coalesce(c.notes, '') like '%Fechada sem pagamento novo: a conta ficou paga com o que já tinha entrado%',
+    format('%s amount %s paid %s notes %s', c.status, c.amount, c.paid_amount, c.notes));
+  a := pg_temp._conta(v_cli, v_os, 500);
+  k := pg_temp._cobranca(v_cli, v_os, a, 500);
+  r := public.register_payment_and_update_balance(a, null, 500, current_date, 'pix', 1, 0, 500, 'teste quita', v_adm)::jsonb;
+  insert into _resultado values ('S2e conta paga POR pagamento: a cobrança fecha sem a nota de "sem pagamento novo"',
+    (select status = 'paid' and coalesce(notes, '') not like '%sem pagamento novo%' from public.collections where id = k),
+    (select coalesce(notes, '(sem nota)') from public.collections where id = k));
+
   -- S3
   a := pg_temp._conta(v_cli, v_os, 3300, 0, current_date + 7);
   k := pg_temp._cobranca(v_cli, v_os, a, 3000, 'pending', date '2030-05-05');
@@ -191,29 +215,46 @@ begin
   insert into _resultado values ('S4d enviada com vencimento novo no passado: segue a data, situação fica',
     c.status = 'sent' and c.due_date = current_date - 1, format('%s %s', c.status, c.due_date));
 
-  -- S6
+  -- S6 (revisão de 27/11/2026: os valores provam o SALDO — diferente do cheio e da última parcela)
   a := pg_temp._conta(v_cli, v_os, 1000);
   k := pg_temp._cobranca(v_cli, v_os, a, 1000, 'sent');
   insert into public.collection_contacts (collection_id, contact_type, notes) values (k, 'whatsapp_sent', 'teste');
-  r := public.register_payment_and_update_balance(a, null, 1000, current_date, 'cash', 1, 0, 1000, 'teste quita', v_adm)::jsonb;
+  r := public.register_payment_and_update_balance(a, null, 700, current_date, 'cash', 1, 0, 700, 'teste parte 1', v_adm)::jsonb;
   v_pag := (r ->> 'payment_id')::uuid;
+  r := public.register_payment_and_update_balance(a, null, 300, current_date, 'cash', 1, 0, 300, 'teste parte 2', v_adm)::jsonb;
+  -- a cobrança fechou com a última parcela (300); estornar os 700 deixa a conta com 300 pagos e saldo 700
   r := public.estornar_pagamento(v_pag, 'teste estorno', v_adm);
   select * into c from public.collections where id = k;
-  insert into _resultado values ('S6a estorno: a cobrança paga reabre como enviada, com o saldo, sem paid_* e com a nota',
-    r ->> 'situacao_da_conta' = 'pending' and c.status = 'sent' and c.amount = 1000 and c.paid_at is null
-      and c.paid_amount is null and c.payment_confirmed_by is null and c.notes like '%Reaberta: o pagamento da conta foi desfeito.%',
+  insert into _resultado values ('S6a estorno de 700 (de 700 + 300): a cobrança paga reabre como enviada, com o saldo 700, sem paid_* e com a nota',
+    r ->> 'situacao_da_conta' = 'partially_paid' and c.status = 'sent' and c.amount = 700 and c.paid_at is null
+      and c.paid_amount is null and c.payment_confirmed_by is null and coalesce(c.notes, '') like '%Reaberta: o pagamento da conta foi desfeito.%',
     format('conta %s; cobrança %s %s paid_at %s notes %s', r ->> 'situacao_da_conta', c.status, c.amount, c.paid_at, c.notes));
   a := pg_temp._conta(v_cli, v_os, 600);
   k := pg_temp._cobranca(v_cli, v_os, a, 600);
   r := public.register_payment_and_update_balance(a, null, 600, current_date, 'cash', 1, 0, 600, 'teste quita', v_adm)::jsonb;
   v_pag := (r ->> 'payment_id')::uuid;
-  k2 := pg_temp._cobranca(v_cli, v_os, a, 600, 'pending');   -- nasce depois de a conta ficar paga
+  k2 := pg_temp._cobranca(v_cli, v_os, a, 550, 'pending');   -- nasce depois de a conta ficar paga: fica com os 550
   r := public.estornar_pagamento(v_pag, 'teste estorno', v_adm);
-  insert into _resultado values ('S6b conta com outra cobrança aberta: a paga não reabre; a aberta segue o saldo',
+  insert into _resultado values ('S6b conta com outra cobrança aberta (550): a paga não reabre; a aberta vai ao saldo (600)',
     (select status from public.collections where id = k) = 'paid'
       and (select amount from public.collections where id = k2) = 600
       and (select count(*) from public.collections where receivable_id = a and status in ('pending','sent','viewed','overdue','disputed')) = 1,
     format('paga %s; aberta %s', (select status from public.collections where id = k), (select amount from public.collections where id = k2)));
+
+  -- S6c / S6d: a conta paga muda de situação por UPDATE direto (como o desfazer e a reabertura da OS fazem)
+  a := pg_temp._conta(v_cli, v_os, 450, 450, current_date - 5);
+  k := pg_temp._cobranca(v_cli, v_os, a, 450, 'paid');
+  update public.receivables set status = 'overdue', paid_amount = 0, balance_amount = 450 where id = a;
+  select * into c from public.collections where id = k;
+  insert into _resultado values ('S6c conta paga → vencida: a cobrança paga reabre (pendente, sem envio) com o saldo',
+    c.status = 'pending' and c.amount = 450 and c.due_date = current_date - 5 and c.paid_amount is null
+      and coalesce(c.notes, '') like '%Reaberta%', format('%s %s %s', c.status, c.amount, c.due_date));
+  a := pg_temp._conta(v_cli, v_os, 350, 350);
+  k := pg_temp._cobranca(v_cli, v_os, a, 350, 'paid');
+  update public.receivables set status = 'cancelled', paid_amount = 0, balance_amount = 0 where id = a;
+  select * into c from public.collections where id = k;
+  insert into _resultado values ('S6d conta paga → cancelada: a cobrança paga continua paga',
+    c.status = 'paid' and c.amount = 350 and coalesce(c.notes, '') not like '%Reaberta%', format('%s %s', c.status, c.amount));
 
   -- S7
   a := pg_temp._conta(v_cli, v_os, 1000, 400);
@@ -303,6 +344,60 @@ exception when others then
   insert into _resultado values ('S11', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
+-- ═══ S5 conclusão real da OS (revisão de 27/11/2026) ═════════════════════════════════════════
+do $$
+declare
+  v_cli uuid := pg_temp._cliente();
+  v_hoje date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_ves uuid;
+  v_os uuid;
+  a uuid; k uuid;
+  c public.collections%rowtype;
+begin
+  insert into public.vessels (client_id, name) values (v_cli, 'Barco' || pg_temp._letras(8)) returning id into v_ves;
+  insert into public.service_orders (service_order_number, client_id, vessel_id, status, quote_status, converted_to_os_at, created_at)
+  values (pg_temp._numero_livre(), v_cli, v_ves, 'in_progress', 'approved', now(), clock_timestamp())
+  returning id into v_os;
+  a := pg_temp._conta(v_cli, v_os, 900, 0, v_hoje + 10);   -- o vencimento provisório "na conclusão"
+  update public.receivables set due_on_completion = true where id = a;
+  k := pg_temp._cobranca(v_cli, v_os, a, 900, 'sent');
+  -- saída hoje ao meio-dia de Brasília: o gatilho usa check_out_at::date na sessão em UTC (15h UTC, o mesmo dia)
+  update public.service_orders set status = 'completed', check_out_at = (v_hoje + time '12:00') at time zone 'America/Sao_Paulo'
+   where id = v_os;
+  select * into c from public.collections where id = k;
+  insert into _resultado values ('S5 conclusão real: a conta "na conclusão" vence no dia da saída, e a cobrança ENVIADA dela também',
+    (select due_date from public.receivables where id = a) = v_hoje and c.due_date = v_hoje and c.status = 'sent',
+    format('conta %s; cobrança %s %s', (select due_date from public.receivables where id = a), c.status, c.due_date));
+exception when others then
+  insert into _resultado values ('S5', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ S9d histórico da OS (revisão de 27/11/2026) ══════════════════════════════════════════════
+do $$
+declare
+  v_cli uuid := pg_temp._cliente();
+  v_os uuid := pg_temp._os(v_cli);
+  a uuid; k uuid;
+  v_itens text[];
+  v_campos text[];
+begin
+  a := pg_temp._conta(v_cli, v_os, 1000);   -- descrição 'Teste cobrança segue a conta'
+  k := pg_temp._cobranca(v_cli, v_os, a, 1000, 'sent');
+  update public.collections set paid_method = 'pix' where id = k;
+  select array_agg(distinct private.historico_linha(l) ->> 'item'),
+         array_agg(m ->> 'campo') filter (where m is not null)
+    into v_itens, v_campos
+    from public.audit_log l
+    left join lateral jsonb_array_elements(private.historico_linha(l) -> 'mudancas') m on true
+   where l.table_name = 'collections' and l.record_id = k;
+  insert into _resultado values ('S9d histórico: a linha da cobrança é "Cobrança: <parcela>" e paid_method tem rótulo',
+    v_itens = array['Cobrança: Teste cobrança segue a conta'] and 'Forma do pagamento' = any(v_campos)
+      and not ('Paid Method' = any(v_campos)),
+    format('itens %s; campos %s', v_itens, v_campos));
+exception when others then
+  insert into _resultado values ('S9d', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
 -- ═══ S9 grants e estrutura ════════════════════════════════════════════════════════════════════
 do $$
 declare
@@ -328,6 +423,7 @@ exception when others then
   insert into _resultado values ('S9', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
-select teste, ok, detalhe from _resultado order by teste;
+-- ok nulo (asserção que deu NULL) conta como falha
+select teste, ok is true as ok, detalhe from _resultado order by teste;
 
 rollback;

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/integrations/supabase/client', async () => ({ supabase: (await import('@/test/banco-falso')).supabaseFalso }));
 
-import { generateCollectionsFromOS } from './generate-collections';
+import { generateCollectionsFromOS, fraseDoPulo } from './generate-collections';
 import { banco, ok, falha, reiniciarBanco, chamadasA } from '@/test/banco-falso';
 
 const os = { id: 'so-1', grand_total: 1000, client_id: 'c1', payment_condition_preset_id: 'p1', clients: { name: 'Ana' } };
@@ -29,7 +29,7 @@ describe('generateCollectionsFromOS — leituras que falham', () => {
   it('OS que já tem conta a receber: pula e não cria nada', async () => {
     banco.respostas['collections.select'] = ok([]);
     banco.respostas['receivables.select'] = ok([{ id: 'r1' }]);
-    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0 });
+    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0, motivo: 'tem_conta' });
     expect(chamadasA('collections.insert')).toHaveLength(0);
     const leitura = chamadasA('receivables.select')[0];
     expect(leitura.filtros).toContainEqual(['eq', 'service_order_id', 'so-1']);
@@ -61,8 +61,29 @@ describe('generateCollectionsFromOS — leituras que falham', () => {
   it('preset com auto_generate_collections=false: pula', async () => {
     banco.respostas['collections.select'] = ok([]);
     banco.respostas['payment_condition_presets.select'] = ok({ installments: [], auto_generate_collections: false });
-    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0 });
+    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0, motivo: 'preset_desligado' });
     expect(chamadasA('collections.insert')).toHaveLength(0);
+  });
+
+  // Revisão de 27/11/2026: o pulo diz o motivo, e a frase da tela só manda ao "Cobrar" da conta quando há conta.
+  it('OS que já tem cobrança: pula com o motivo tem_cobranca', async () => {
+    banco.respostas['collections.select'] = ok([{ id: 'col-0' }]);
+    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0, motivo: 'tem_cobranca' });
+  });
+
+  it('OS de valor zero: pula com o motivo valor_zero', async () => {
+    banco.respostas['service_orders.select'] = ok({ ...os, grand_total: 0 });
+    banco.respostas['collections.select'] = ok([]);
+    await expect(generateCollectionsFromOS(entrada)).resolves.toEqual({ created: 0, skipped: true, failed: 0, motivo: 'valor_zero' });
+  });
+
+  it('a frase do pulo só fala do "Cobrar" da conta quando a OS tem conta', () => {
+    expect(fraseDoPulo('tem_conta')).toMatch(/"Cobrar" da conta/);
+    for (const m of ['tem_cobranca', 'valor_zero', 'preset_desligado', undefined] as const) {
+      expect(fraseDoPulo(m)).not.toMatch(/Cobrar/);
+    }
+    expect(fraseDoPulo('valor_zero')).toMatch(/valor zero/);
+    expect(fraseDoPulo('preset_desligado')).toMatch(/desligado/);
   });
 
   // 26/11/2026: gerar não manda nada ao cliente (antes, o WhatsApp de cobrança saía em segundo plano, sem trava).

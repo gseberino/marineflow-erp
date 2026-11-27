@@ -99,7 +99,12 @@ describe('useMarkCollectionPaid (2)', () => {
     banco.respostas['rpc.register_payment_and_update_balance'] = ok({ status: 'partially_paid', balance_amount: 700 });
     const m = hook(() => useMarkCollectionPaid());
     await expect(m.mutateAsync({ ...PAGO, paid_amount: 300 })).resolves.toEqual({ quitou: false, saldo: 700 });
-    expect(ops('collections', 'update')).toEqual([]);
+    // Revisão de 27/11/2026: o valor da cobrança vira o saldo também pela tela (sem depender do gatilho da migration),
+    // e só ele — nada de status 'paid'.
+    const valores = ops('collections', 'update');
+    expect(valores).toHaveLength(1);
+    expect(valores[0].valores).toEqual({ amount: 700 });
+    expect(valores[0].filtros).toContainEqual(['eq', 'id', 'c1']);
     const notas = ops('collection_contacts', 'insert');
     expect(notas).toHaveLength(1);
     expect(notas[0].valores).toMatchObject({ collection_id: 'c1', contact_type: 'manual_note' });

@@ -717,7 +717,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     if (!orderId) return;
     setGeneratingCollections(true);
     try {
-      const { generateCollectionsFromOS } = await import('@/lib/generate-collections');
+      const { generateCollectionsFromOS, fraseDoPulo } = await import('@/lib/generate-collections');
       const approvalDate = form.signed_at
         ? form.signed_at.slice(0, 10)
         : new Date().toISOString().slice(0, 10);
@@ -727,7 +727,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         trigger: 'status_change',
       });
       if (result.skipped) {
-        toast.info('Esta OS já tem cobrança ou conta a receber (ou o valor é zero): cobre pelo "Cobrar" da conta.');
+        // A frase segue o motivo (revisão de 27/11/2026): só a OS com conta é mandada ao "Cobrar" da conta.
+        toast.info(fraseDoPulo(result.motivo));
       } else if (result.created === 0) {
         toast.error('Nenhuma cobrança foi gravada. Tente de novo.');
       } else {
