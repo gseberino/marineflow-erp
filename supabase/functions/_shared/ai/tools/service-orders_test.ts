@@ -1,5 +1,5 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { avisoDeItemFisico } from "./service-orders.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { avisoDeItemFisico, fraseDaPorta, resumoDasParcelas, serviceOrderTools } from "./service-orders.ts";
 
 const avisa = (nome: string) => avisoDeItemFisico(nome) !== null;
 
@@ -48,4 +48,119 @@ Deno.test("o aviso diz o que fazer, não só que está errado", () => {
   assertEquals(aviso.includes("create_product"), true);
   assertEquals(aviso.includes("add_service_order_item"), true);
   assertEquals(aviso.includes("remove_service_order_item"), true);
+});
+
+// ═══ Conserto "piso" (item cancelado): remover/editar vão pela porta os_item_alterar; a recusa vira frase ═══════════════
+// Banco falso mínimo: lê em memória, registra toda escrita direta (que não pode haver) e responde a porta como o teste
+// mandar. A regra de dinheiro é provada em supabase/tests/os_item_alterar_piso.sql. Dado sintético.
+
+// deno-lint-ignore no-explicit-any
+type Linha = Record<string, any>;
+type Resposta = { data?: unknown; error?: { code?: string; message: string } | null };
+
+function bancoDaPorta(resposta: Resposta) {
+  const tabelas: Record<string, Linha[]> = {
+    service_orders: [{ id: "os-1", status: "in_progress", grand_total: 7396 }],
+    service_order_parts: [],
+    service_order_services: [
+      { id: "s1", service_order_id: "os-1", created_at: "1", name_snapshot: "Instalação do inversor", quantity: 1, unit_price_snapshot: 7000, line_total: 7000, discount_amount: 0 },
+      { id: "s2", service_order_id: "os-1", created_at: "2", name_snapshot: "Teste de carga", quantity: 1, unit_price_snapshot: 396, line_total: 396, discount_amount: 0 },
+    ],
+    app_settings: [{ key: "stock_model_v2", value: "on" }],
+  };
+  const escritas: string[] = [];
+  const chamadas: Array<{ nome: string; args: Linha }> = [];
+  function from(tabela: string) {
+    const filtros: Array<(l: Linha) => boolean> = [];
+    let unico = false;
+    const ler = () => {
+      const res = (tabelas[tabela] ?? []).filter((l) => filtros.every((f) => f(l))).map((l) => ({ ...l }));
+      return { data: unico ? res[0] ?? null : res, error: null };
+    };
+    // deno-lint-ignore no-explicit-any
+    const q: any = {
+      select: () => q,
+      eq: (c: string, v: unknown) => { filtros.push((l) => l[c] === v); return q; },
+      order: () => q,
+      update: () => { escritas.push(`update:${tabela}`); return q; },
+      insert: () => { escritas.push(`insert:${tabela}`); return q; },
+      delete: () => { escritas.push(`delete:${tabela}`); return q; },
+      maybeSingle: () => { unico = true; return Promise.resolve(ler()); },
+      single: () => { unico = true; return Promise.resolve(ler()); },
+      // deno-lint-ignore no-explicit-any
+      then: (ok: any, ko: any) => Promise.resolve(ler()).then(ok, ko),
+    };
+    return q;
+  }
+  const rpc = (nome: string, args: Linha) => {
+    chamadas.push({ nome, args });
+    return Promise.resolve({ data: resposta.data ?? null, error: resposta.error ?? null });
+  };
+  return { from, rpc, escritas, chamadas };
+}
+
+const ctxDa = (db: unknown) => ({ sb: db, admin: db, userId: "dono-1", userRole: "admin", jwt: "", appOrigin: "", settings: {} }) as never;
+const toolDa = (nome: string) => serviceOrderTools.find((t) => t.name === nome)!;
+
+Deno.test("piso: remover com MF002 → 'Não apaguei', a frase do banco e nenhum DELETE direto", async () => {
+  const db = bancoDaPorta({ error: { code: "MF002", message: "o total ficaria em R$ 975,00, abaixo dos R$ 1.000,00 que o cliente já pagou" } });
+  const r = await toolDa("remove_service_order_item").execute({ service_order_id: "os-1", item_id: "s1" }, ctxDa(db)) as Linha;
+  assertEquals(r.error, 'Não apaguei "Instalação do inversor": o total ficaria em R$ 975,00, abaixo dos R$ 1.000,00 que o cliente já pagou. Nada foi alterado.');
+  assertEquals(r.nada_alterado, true);
+  assertEquals(db.chamadas.map((c) => c.args), [{ p_os: "os-1", p_item: "s1", p_acao: "remover" }]);
+  assertEquals(db.escritas, []);
+});
+
+Deno.test("piso: remover com MF003 → a frase com 'adicione o item novo antes'", async () => {
+  const db = bancoDaPorta({ error: { code: "MF003", message: 'o que o cliente já pagou (R$ 7.000,00) cobre o novo total (R$ 7.000,00) e a conta "Saldo" (R$ 396,00) ficaria zerada' } });
+  const r = await toolDa("remove_service_order_item").execute({ service_order_id: "os-1", item_id: "s2" }, ctxDa(db)) as Linha;
+  assert(String(r.error).startsWith('Não apaguei "Teste de carga": o que o cliente já pagou (R$ 7.000,00)'), r.error);
+  assert(String(r.error).includes("Se é uma troca, adicione o item novo antes"), r.error);
+  assert(String(r.error).endsWith("Nada foi alterado."), r.error);
+  assertEquals(db.escritas, []);
+});
+
+Deno.test("piso: editar com 40P01 → 'tente de novo', sem repetir sozinho", async () => {
+  const db = bancoDaPorta({ error: { code: "40P01", message: "deadlock detected" } });
+  const r = await toolDa("edit_service_order_item").execute({ service_order_id: "os-1", item_id: "s2", unit_price: 100 }, ctxDa(db)) as Linha;
+  assertEquals(r.error, "O financeiro desta OS mudou agora; tente de novo. Nada foi alterado.");
+  assertEquals(db.chamadas.length, 1);
+  assertEquals(db.escritas, []);
+});
+
+Deno.test("piso: remover com sucesso → ok, removido, total_atual e o resumo das parcelas", async () => {
+  const db = bancoDaPorta({ data: { item: { id: "s2" }, recebiveis: {
+    alteradas: [{ id: "r2", descricao: "saldo", de: 396, para: 96, status: "pending" }],
+    avisos: ['a cobrança já enviada de "saldo" ainda mostra R$ 486,16; o saldo da conta agora é R$ 96,00'],
+  } } });
+  const r = await toolDa("remove_service_order_item").execute({ service_order_id: "os-1", item_id: "s2" }, ctxDa(db)) as Linha;
+  assert(r.ok, JSON.stringify(r));
+  assertEquals(r.removido, { descricao: "Teste de carga", quantidade: 1, total: 396 });
+  assertEquals(r.total_atual, 7396); // o banco falso não recalcula: vem de service_orders
+  assertEquals(r.parcelas, ["Saldo: R$ 396,00 passou a R$ 96,00"]);
+  assertEquals(r.avisos.length, 1);
+  assertEquals(db.escritas, []); // estoque v2 ligado: nenhuma escrita direta
+});
+
+Deno.test("piso: editar manda quantidade, preço e nome à porta e usa o total que o banco devolveu", async () => {
+  const db = bancoDaPorta({ data: { item: { depois: { quantidade: 2, preco_unitario: 150, total: 300, desconto_da_linha: 0, nome: "Teste de carga completo" } },
+    recebiveis: { alteradas: [], avisos: ["O total subiu e não há conta em aberto: faltam R$ 204,00 sem cobrança. Crie a cobrança."] } } });
+  const r = await toolDa("edit_service_order_item").execute(
+    { service_order_id: "os-1", item_id: "s2", quantity: 2, unit_price: 150, new_description: "  Teste de carga completo " }, ctxDa(db)) as Linha;
+  assert(r.ok, JSON.stringify(r));
+  assertEquals(db.chamadas[0].args, { p_os: "os-1", p_item: "s2", p_acao: "editar", p_quantidade: 2, p_preco: 150, p_nome: "Teste de carga completo" });
+  assertEquals(r.depois, { quantidade: 2, preco_unitario: 150, total: 300, descricao: "Teste de carga completo" });
+  assertEquals(r.item, "Teste de carga completo");
+  assertEquals("parcelas" in r, false);
+  assertEquals(r.avisos, ["O total subiu e não há conta em aberto: faltam R$ 204,00 sem cobrança. Crie a cobrança."]);
+  assertEquals(db.escritas, []);
+});
+
+Deno.test("piso: fraseDaPorta e resumoDasParcelas (unidades)", () => {
+  assertEquals(fraseDaPorta({ code: "MF002", message: "x" }, "editar", "Y"), 'Não alterei "Y": x. Nada foi alterado.');
+  assertEquals(fraseDaPorta({ code: "55P03", message: "lock" }, "remover", "Y"), "O financeiro desta OS mudou agora; tente de novo. Nada foi alterado.");
+  assertEquals(fraseDaPorta({ code: "22023", message: "OS cancelada não pode ser editada." }, "remover", "Y"), "Nada foi alterado: OS cancelada não pode ser editada.");
+  assertEquals(resumoDasParcelas(null), {});
+  assertEquals(resumoDasParcelas({ alteradas: [{ descricao: "Parcela 2", de: 5000, para: 3000, status: "paid" }], avisos: [] }),
+    { parcelas: ["Parcela 2: R$ 5.000,00 passou a R$ 3.000,00 (quitada)"] });
 });

@@ -15886,6 +15886,17 @@ export type Database = {
       normalize_alias: { Args: { _s: string }; Returns: string }
       normalize_product_text: { Args: { t: string }; Returns: string }
       os_aliquota_do_imposto: { Args: never; Returns: number }
+      os_item_alterar: {
+        Args: {
+          p_acao: string
+          p_item: string
+          p_nome?: string
+          p_os: string
+          p_preco?: number
+          p_quantidade?: number
+        }
+        Returns: Json
+      }
       os_para_agrupar: {
         Args: {
           p_autor?: string

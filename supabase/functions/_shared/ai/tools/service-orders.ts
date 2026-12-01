@@ -6,6 +6,7 @@ import { validadePadraoDoOrcamento } from "../validade-orcamento.ts";
 import { acharOS } from "./os-referencia.ts";
 import { servicoComMesmoNome } from "./products.ts";
 import { ehErro } from "./caixa.ts";
+import { reais } from "../../papelada/texto.ts";
 import { ROTULOS_STATUS_OS, STATUS_OS, statusAoAgendar, type StatusOS } from "../../service-order-status.ts";
 import { modoDaPropostaNoBanco } from "../../agenda-modo.ts";
 import { canalDaRpc, ehDataCalculada, type ResultadoParaOModelo, resultadoDoRascunho } from "../../agenda/rpc-das-ferramentas.ts";
@@ -343,6 +344,42 @@ async function assertEditableSo(sb: any, soId: string): Promise<{ error: string 
   if (so.status === "cancelled") return { error: "OS cancelada não pode ser editada." };
   if (so.status === "invoiced") return { error: "OS já faturada não pode ter itens alterados." };
   return null;
+}
+
+/**
+ * Conserto "piso" (item cancelado): remover/editar item vão pela porta SQL public.os_item_alterar, que grava a linha,
+ * recalcula e redistribui as contas numa transação só — a recusa desfaz tudo. Aqui só a frase de cada recusa.
+ * MF002 = o total ficaria abaixo do já pago; MF003 = o já pago cobre o novo total e uma conta sem pagamento ficaria
+ * zerada (decisão 1-A: recusar; a F2 da feature passa a cancelar a conta). Concorrência (40P01/55P03): pede para
+ * tentar de novo, sem repetir sozinho. O resto chega com a mensagem do banco.
+ */
+export function fraseDaPorta(error: { code?: string; message?: string } | null, acao: "remover" | "editar", label: string): string {
+  const nao = acao === "remover" ? "Não apaguei" : "Não alterei";
+  const msg = String(error?.message ?? "erro desconhecido").trim();
+  switch (error?.code) {
+    case "MF002":
+      return `${nao} "${label}": ${msg}. Nada foi alterado.`;
+    case "MF003":
+      return `${nao} "${label}": ${msg}. Se é uma troca, adicione o item novo antes; se não, cancele essa conta no ` +
+        `Financeiro e tente de novo. Nada foi alterado.`;
+    case "40P01":
+    case "55P03":
+      return "O financeiro desta OS mudou agora; tente de novo. Nada foi alterado.";
+    default:
+      return `Nada foi alterado: ${msg}`;
+  }
+}
+
+/** O que a porta fez nas contas a receber, em frases curtas para o modelo repassar ao dono. */
+export function resumoDasParcelas(rec: unknown): { parcelas?: string[]; avisos?: string[] } {
+  const r = (rec ?? {}) as { alteradas?: unknown; avisos?: unknown };
+  const parcelas = (Array.isArray(r.alteradas) ? r.alteradas : []).map((a: any) => {
+    const nome = String(a?.descricao || "conta");
+    const quitada = a?.status === "paid" ? " (quitada)" : "";
+    return `${nome.charAt(0).toUpperCase()}${nome.slice(1)}: ${reais(Number(a?.de))} passou a ${reais(Number(a?.para))}${quitada}`;
+  });
+  const avisos = (Array.isArray(r.avisos) ? r.avisos : []).map((a: unknown) => String(a)).filter(Boolean);
+  return { ...(parcelas.length ? { parcelas } : {}), ...(avisos.length ? { avisos } : {}) };
 }
 
 // Espelha QUOTE_STATUS_TRANSITIONS de src/hooks/use-service-orders.ts — ciclo de vida
@@ -1211,7 +1248,7 @@ export const serviceOrderTools: ToolDef[] = [
   {
     name: "remove_service_order_item",
     description:
-      "Remove um item (produto OU serviço/material) de um orçamento/OS. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total e margem. Não funciona em OS cancelada ou faturada.",
+      "Remove um item (produto OU serviço/material) de um orçamento/OS. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total, margem e as contas a receber numa operação só: se o total ficaria abaixo do que o cliente já pagou, ou se o já pago cobre o novo total e a conta do saldo ficaria zerada, recusa com a frase (nada alterado) — repasse ao dono. Os campos parcelas/avisos dizem o que mudou nas contas: repasse também. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
     input_schema: {
       type: "object",
       properties: {
@@ -1243,19 +1280,25 @@ export const serviceOrderTools: ToolDef[] = [
         if (args.item_id) return { error: "Item não encontrado neste orçamento/OS." };
         return perguntaDoNome(items, args.description, "remover");
       }
-      const { error } = await sb.from(item.table).delete().eq("id", item.id).eq("service_order_id", args.service_order_id);
-      if (error) throw error;
-      // Estorno de estoque — espelha o frontend (devolve no remover). No-op p/ serviço (product_id nulo).
+      // Conserto "piso": apagar, recalcular e redistribuir as contas numa transação só, com o piso do já pago conferido
+      // ANTES de gravar (antes, o DELETE e o total ficavam feitos e a recusa chegava depois).
+      const { data, error } = await sb.rpc("os_item_alterar", { p_os: args.service_order_id, p_item: item.id, p_acao: "remover" });
+      if (error) return { error: fraseDaPorta(error, "remover", item.label), nada_alterado: true };
+      // Estorno de estoque — espelha o frontend (devolve no remover). No-op p/ serviço (product_id nulo) e com o estoque v2.
       await applyStockDelta(sb, item.product_id, item.quantity, args.service_order_id, item.unit_cost || 0);
-      await recalcSoTotals(sb, args.service_order_id);
       const totais = await soTotalsSummary(sb, args.service_order_id);
-      return { ok: true, removido: { descricao: item.label, quantidade: item.quantity, total: item.total }, ...totais };
+      return {
+        ok: true,
+        removido: { descricao: item.label, quantidade: item.quantity, total: item.total },
+        ...totais,
+        ...resumoDasParcelas(data?.recebiveis),
+      };
     },
   },
   {
     name: "edit_service_order_item",
     description:
-      "Edita a quantidade e/ou o preço unitário de um item (produto OU serviço/material) de um orçamento/OS. Identifique por item_id (de get_service_order) ou por descrição (ambígua → retorna needs_choice, pergunte qual; só um número → needs_choice, nunca altera direto). Recalcula total e margem. Rejeita quantidade <= 0 (para zerar, remova o item) e preço negativo. O desconto que a linha já tem (R$) é mantido e sai do total do item; esta tool não muda desconto — para desconto no total da OS use apply_service_order_discount. Não funciona em OS cancelada ou faturada.",
+      "Edita a quantidade e/ou o preço unitário de um item (produto OU serviço/material) de um orçamento/OS. Identifique por item_id (de get_service_order) ou por descrição (ambígua → retorna needs_choice, pergunte qual; só um número → needs_choice, nunca altera direto). Recalcula total e margem. Rejeita quantidade <= 0 (para zerar, remova o item) e preço negativo. O desconto que a linha já tem (R$) é mantido e sai do total do item; esta tool não muda desconto — para desconto no total da OS use apply_service_order_discount. As contas a receber acompanham na mesma operação; a recusa pelo já pago volta com a frase (nada alterado) e os campos parcelas/avisos dizem o que mudou nas contas — repasse ao dono. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
     input_schema: {
       type: "object",
       properties: {
@@ -1302,18 +1345,6 @@ export const serviceOrderTools: ToolDef[] = [
         return perguntaDoNome(items, args.description, "editar");
       }
       const antes = { quantidade: item.quantity, preco_unitario: item.unit_price, total: item.total, descricao: item.label };
-      const newQty = args.quantity != null ? Number(args.quantity) : item.quantity;
-      const newPrice = args.unit_price != null ? Number(args.unit_price) : item.unit_price;
-      // NOVO-historico-01: a MESMA conta das telas de item (use-service-order-parts/-services): preço × qtd − desconto
-      // da linha em R$, arredondado a centavos. Antes era preço × qtd, e o total da OS saía maior que o PDF.
-      const desconto = item.discount_amount;
-      const novoTotal = Math.round((newQty * newPrice - desconto) * 100) / 100;
-      if (novoTotal < 0) {
-        return {
-          error: `A linha "${item.label}" tem desconto de R$ ${desconto.toFixed(2)}, maior que o novo valor bruto ` +
-            `(R$ ${(newQty * newPrice).toFixed(2)}). Ajuste o desconto na tela da OS antes de baixar preço ou quantidade.`,
-        };
-      }
 
       // Renomear só faz sentido na linha de texto livre. Em PEÇA o nome é do produto no
       // catálogo — mexer ali mudaria o nome em toda OS que usa o produto, então recusamos
@@ -1331,43 +1362,40 @@ export const serviceOrderTools: ToolDef[] = [
         };
       }
 
+      // Conserto "piso": a linha, o total e as contas numa transação só (public.os_item_alterar). O total da linha
+      // (preço × qtd − desconto da linha, ao centavo — NOVO-historico-01) é o banco que calcula e confere; a recusa
+      // (desconto maior que o bruto, piso do já pago, saldo zerado) volta com a frase e nada fica gravado.
+      const { data, error } = await sb.rpc("os_item_alterar", {
+        p_os: args.service_order_id,
+        p_item: item.id,
+        p_acao: "editar",
+        p_quantidade: args.quantity != null ? Number(args.quantity) : null,
+        p_preco: args.unit_price != null ? Number(args.unit_price) : null,
+        p_nome: novoNome || null,
+      });
+      if (error) return { error: fraseDaPorta(error, "editar", item.label), nada_alterado: true };
+      const gravado = data?.item?.depois ?? {};
+      const newQty = gravado.quantidade != null ? Number(gravado.quantidade) : item.quantity;
+      const desconto = Number(gravado.desconto_da_linha) || 0;
       if (item.table === "service_order_parts") {
-        // Preço de custo é preservado (snapshot da compra); só recalculamos o custo da linha.
-        const unitCost = Number(item.unit_cost) || 0;
-        const { error } = await sb
-          .from("service_order_parts")
-          .update({ quantity: newQty, unit_sale_snapshot: newPrice, line_total_sale: novoTotal, line_total_cost: unitCost * newQty })
-          .eq("id", item.id);
-        if (error) throw error;
         // Ajuste de estoque pelo delta de quantidade (old - new): +new baixa, -new devolve.
-        // Espelha o frontend (mudança de qtd move estoque). Sem mudança de qtd = no-op.
-        await applyStockDelta(sb, item.product_id, item.quantity - newQty, args.service_order_id, unitCost);
-      } else {
-        const { error } = await sb
-          .from("service_order_services")
-          .update({
-            quantity: newQty,
-            unit_price_snapshot: newPrice,
-            line_total: novoTotal,
-            ...(novoNome ? { name_snapshot: novoNome } : {}),
-          })
-          .eq("id", item.id);
-        if (error) throw error;
+        // Espelha o frontend (mudança de qtd move estoque). Sem mudança de qtd = no-op; com o estoque v2 também.
+        await applyStockDelta(sb, item.product_id, item.quantity - newQty, args.service_order_id, Number(item.unit_cost) || 0);
       }
-      await recalcSoTotals(sb, args.service_order_id);
       const totais = await soTotalsSummary(sb, args.service_order_id);
       return {
         ok: true,
-        item: novoNome || item.label,
+        item: gravado.nome || novoNome || item.label,
         antes,
         depois: {
           quantidade: newQty,
-          preco_unitario: newPrice,
-          total: novoTotal,
+          preco_unitario: gravado.preco_unitario != null ? Number(gravado.preco_unitario) : item.unit_price,
+          total: Number(gravado.total),
           ...(desconto ? { desconto_da_linha: desconto } : {}),
-          descricao: novoNome || item.label,
+          descricao: gravado.nome || novoNome || item.label,
         },
         ...totais,
+        ...resumoDasParcelas(data?.recebiveis),
       };
     },
   },

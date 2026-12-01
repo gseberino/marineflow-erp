@@ -56,7 +56,32 @@ function bancoFalso(tabelas: Record<string, Linha[]>, falhas: Record<string, str
     };
     return q;
   }
-  return { from: consulta, rpc: () => Promise.resolve({ data: null, error: null }), gravacoes, tabelas };
+  // A porta os_item_alterar (conserto "piso") em memória: apaga ou edita a linha da tabela onde o item está. A conta
+  // do total da linha e as contas a receber são do banco (provadas em supabase/tests/os_item_alterar_piso.sql).
+  // deno-lint-ignore no-explicit-any
+  const rpc = (nome: string, a: any) => {
+    if (nome !== "os_item_alterar") return Promise.resolve({ data: null, error: null });
+    const tabela = ["service_order_parts", "service_order_services"].find((t) =>
+      (tabelas[t] ?? []).some((l) => l.id === a.p_item && l.service_order_id === a.p_os));
+    if (!tabela) return Promise.resolve({ data: null, error: { code: "22023", message: "Item não encontrado neste orçamento/OS." } });
+    const linha = tabelas[tabela].find((l) => l.id === a.p_item)!;
+    gravacoes.push({ op: "rpc:" + a.p_acao, tabela, valor: a });
+    if (a.p_acao === "remover") {
+      tabelas[tabela] = tabelas[tabela].filter((l) => l !== linha);
+      return Promise.resolve({ data: { item: { id: a.p_item }, recebiveis: { alteradas: [], avisos: [] } }, error: null });
+    }
+    const peca = tabela === "service_order_parts";
+    const qtd = a.p_quantidade ?? linha.quantity;
+    const preco = a.p_preco ?? (peca ? linha.unit_sale_snapshot : linha.unit_price_snapshot);
+    const total = Math.round((qtd * preco - (Number(linha.discount_amount) || 0)) * 100) / 100;
+    Object.assign(linha, peca
+      ? { quantity: qtd, unit_sale_snapshot: preco, line_total_sale: total }
+      : { quantity: qtd, unit_price_snapshot: preco, line_total: total, ...(a.p_nome ? { name_snapshot: a.p_nome } : {}) });
+    const depois = { quantidade: qtd, preco_unitario: preco, total, desconto_da_linha: Number(linha.discount_amount) || 0,
+      nome: peca ? linha.products?.name : linha.name_snapshot };
+    return Promise.resolve({ data: { item: { id: a.p_item, depois }, recebiveis: { alteradas: [], avisos: [] } }, error: null });
+  };
+  return { from: consulta, rpc, gravacoes, tabelas };
 }
 
 const ctxCom = (db: unknown) => ({ sb: db, admin: db, userId: "dono-1", userRole: "admin", jwt: "", appOrigin: "", settings: {} }) as never;
