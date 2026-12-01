@@ -41,6 +41,8 @@ import { type Dono, donoDoWhatsApp } from "../_shared/whatsapp/dono.ts";
 import { contarPropostas, guardarAprovacoesDaManha, type ManhaNova, marcarGuardadoDaManha, montarManhaNova, registrarManha } from "./secretario.ts";
 import type { DadosDoEscritorio } from "./secretario-texto.ts";
 import { rodarTurnoDaTarde } from "./secretario-tarde.ts";
+import { enviarListaACobrar, lerListaACobrar, mensagemACobrar } from "../_shared/receivables/a-cobrar.ts";
+import { logEdgeError } from "../_shared/log-error.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -1070,6 +1072,8 @@ servirComCors(async (req) => {
               .map((i) => ({ letra: i.letra, posicao: i.posicao, tipo: i.tipo, nome: i.nome, motivo: i.motivo })),
           }
           : {}),
+        // (01/12/2026, cobrança fatia 4) a lista "a cobrar" do dia, como sairia hoje
+        preview_a_cobrar: await lerListaACobrar(admin, hojeBR).then(mensagemACobrar, (e) => `(erro: ${(e as Error).message})`),
       });
     }
 
@@ -1166,9 +1170,21 @@ servirComCors(async (req) => {
       if (nErr) console.warn("[ai-daily-briefing] sino do vigia falhou:", nErr.message);
     }
 
+    // (01/12/2026, cobrança fatia 4 — dono: "uma mensagem à parte" e "tem que sair TODOS OS DIAS") a lista "a cobrar"
+    // (vencido, vence hoje, vence em 7 dias) vai ao dono numa mensagem só dela, 2 min depois da manhã. Nunca derruba a
+    // manhã (já está na fila): erro vai ao log.
+    // O dono é o que a manhã nova leu (só no ramo dela): com o resumo 'antigo' a lista não sai.
+    const listaACobrar = await enviarListaACobrar(admin, { agora: now, hoje: hojeBR, dono: donoDaManha });
+    if ("erro" in listaACobrar) {
+      await logEdgeError(admin, {
+        context: "ai-daily-briefing", action: "cobranca_diaria", message: `lista "a cobrar" do dia: ${listaACobrar.erro}`, details: {},
+      });
+    }
+
     return jr({
       ok: true,
       queued: inserted?.length ?? 0,
+      a_cobrar: listaACobrar,
       historico: historicoGravado,
       metrics: { scheduled: scheduledCount ?? 0, quotes: quotesCount ?? 0, overdue: overdueCount, overdue_sum: overdueSum, pending: pendingCount ?? 0 },
       ...(formato !== "antigo"

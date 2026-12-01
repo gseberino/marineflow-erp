@@ -16,7 +16,7 @@ export function flavio(extra: Linha = {}): Linha {
   return { id: FLAVIO, name: "Flávio da Igreja", display_name: null, whatsapp: "(47) 99999-0001", phone: null, opt_out_whatsapp: false, generico: false, ...extra };
 }
 
-/** Banco falso com os filtros que o lembrete usa (eq, in, is, gte, lte, range), update encadeado e insert gravado. */
+/** Banco falso com os filtros que o lembrete usa (eq, in, is, gt, gte, lte, range), update encadeado e insert gravado. */
 export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = []) {
   const chamadas = { insert: [] as [string, unknown][], update: [] as [string, Linha, Array<[string, string, unknown]>][] };
   // deno-lint-ignore no-explicit-any
@@ -38,6 +38,7 @@ export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = 
         if (op === "is") return (x ?? null) === v;
         if (op === "gte") return x != null && String(x) >= String(v);
         if (op === "lte") return x != null && String(x) <= String(v);
+        if (op === "gt") return x != null && Number(x) > Number(v);
         if (op === "not.is") return (x ?? null) !== v;
         return true;
       });
@@ -50,6 +51,7 @@ export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = 
         is: (c: string, v: unknown) => (filtros.push(["is", c, v]), q),
         gte: (c: string, v: unknown) => (filtros.push(["gte", c, v]), q),
         lte: (c: string, v: unknown) => (filtros.push(["lte", c, v]), q),
+        gt: (c: string, v: unknown) => (filtros.push(["gt", c, v]), q),
         not: (c: string, op: string, v: unknown) => (filtros.push([`not.${op}`, c, v]), q),
         maybeSingle: () => Promise.resolve({ data: erro ? null : linhas()[0] ?? null, error: erro }),
         single: () => Promise.resolve({ data: erro ? null : linhas()[0] ?? null, error: erro }),

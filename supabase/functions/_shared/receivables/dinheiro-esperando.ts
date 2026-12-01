@@ -14,6 +14,12 @@
 // Serve para duas coisas, as duas do lado seguro: segurar a cobrança ("pode ser este pagamento, confira") e mostrar ao
 // dono que há entrada esperando baixa. A baixa continua sendo dele, no Extrato.
 //
+// PAGAMENTO JÁ LANÇADO (01/12/2026): quando o vínculo sugerido diz que a entrada É um pagamento já lançado (tipo
+// existing_payment) e esse pagamento existe, tem o mesmo valor e ainda não tem linha do banco, a entrada é a prova dele no
+// banco, não dinheiro novo: o saldo da conta já desconta esse pagamento. Contá-la de novo descontava duas vezes (o Pix de
+// R$ 500 da DAFNY DAMAREM no Jorge Girardon, OS-00136: a lista dizia R$ 7.585,32 em vez de R$ 8.085,32). Pagamento já
+// ligado a OUTRA linha do banco, ou de outro valor: a entrada continua contando (lado seguro).
+//
 // Pura na regra (dinheiroEsperando) e usada também pela tela (src/hooks/use-cobrar-juntas.ts): a ficha do cliente e o
 // assistente têm de barrar as mesmas cobranças.
 
@@ -53,6 +59,18 @@ export function contaApontada(vinculo: unknown): string | null {
   return p.tipo === "receivable" && typeof p.lancamentoId === "string" && p.lancamentoId ? p.lancamentoId : null;
 }
 
+/** O pagamento já lançado que o vínculo sugerido principal diz ser esta entrada, ou null. */
+export function pagamentoApontado(vinculo: unknown): string | null {
+  if (!vinculo || typeof vinculo !== "object") return null;
+  const principal = (vinculo as { principal?: unknown }).principal;
+  if (!principal || typeof principal !== "object") return null;
+  const p = principal as { tipo?: unknown; id?: unknown };
+  return p.tipo === "existing_payment" && typeof p.id === "string" && p.id ? p.id : null;
+}
+
+/** Pagamento já lançado SEM linha do banco: id → valor. */
+export type PagamentosSemBanco = Map<string, number>;
+
 /** As contas que as entradas apontam (para ler só essas do banco). */
 export function contasApontadas(entradas: EntradaDaFila[]): string[] {
   return [...new Set(entradas.map((e) => contaApontada(e.vinculo_sugerido)).filter((id): id is string => !!id))];
@@ -62,10 +80,17 @@ export function contasApontadas(entradas: EntradaDaFila[]): string[] {
  * As entradas que contam para algum cliente. `contasAbertas`: as contas apontadas que estão em aberto (conta paga ou
  * cancelada não entra na lista, e a entrada que a aponta não segura cobrança de ninguém).
  */
-export function dinheiroEsperando(entradas: EntradaDaFila[], contasAbertas: ContaAberta[]): EntradaEsperando[] {
+export function dinheiroEsperando(
+  entradas: EntradaDaFila[], contasAbertas: ContaAberta[], pagamentosSemBanco: PagamentosSemBanco = new Map(),
+): EntradaEsperando[] {
   const abertas = new Map(contasAbertas.map((c) => [c.id, c]));
   const saida: EntradaEsperando[] = [];
   for (const e of entradas) {
+    const pagamento = pagamentoApontado(e.vinculo_sugerido);
+    if (pagamento && pagamentosSemBanco.has(pagamento) &&
+      Math.round(Math.abs(Number(e.suggested_amount ?? 0)) * 100) === Math.round((pagamentosSemBanco.get(pagamento) ?? -1) * 100)) {
+      continue; // é a prova no banco de um pagamento já lançado: o saldo já o desconta
+    }
     const apontada = contaApontada(e.vinculo_sugerido);
     const conta = apontada ? abertas.get(apontada) ?? null : null;
     const clienteId = e.suggested_client_id || conta?.client_id || null;
@@ -132,5 +157,17 @@ export async function lerDinheiroEsperando(admin: Admin): Promise<EntradaEsperan
     if (erroDasContas) throw new Error(`Não consegui ler as contas que as entradas do Extrato apontam: ${erroDasContas.message}`);
     for (const c of (contas ?? []) as Array<{ id: string; client_id: string | null }>) abertas.push({ id: String(c.id), client_id: c.client_id ?? null });
   }
-  return dinheiroEsperando(entradas, abertas);
+  const pagamentos = [...new Set(entradas.map((e) => pagamentoApontado(e.vinculo_sugerido)).filter((id): id is string => !!id))];
+  const semBanco: PagamentosSemBanco = new Map();
+  for (let i = 0; i < pagamentos.length; i += 150) {
+    const { data: lidos, error: erroDosPagamentos } = await admin
+      .from("payments")
+      .select("id, amount, bank_transaction_id")
+      .in("id", pagamentos.slice(i, i + 150));
+    if (erroDosPagamentos) throw new Error(`Não consegui ler os pagamentos já lançados que as entradas do Extrato apontam: ${erroDosPagamentos.message}`);
+    for (const pg of (lidos ?? []) as Array<{ id: string; amount: number | string; bank_transaction_id: string | null }>) {
+      if (!pg.bank_transaction_id) semBanco.set(String(pg.id), Math.abs(Number(pg.amount) || 0));
+    }
+  }
+  return dinheiroEsperando(entradas, abertas, semBanco);
 }
