@@ -62,13 +62,16 @@ end $f$;
 -- agenda_saude) ficam: a origem os tem.
 -- (23/11/2026, 20270223100000) o "terminou ou falta dia?" recria agenda_saude (e outras 2) com blocos "-- TERMINOU: … -- TERMINOU: fim" que trocam
 -- linhas (as de antes em "--antes:"): sem eles, devolvidas as linhas de antes, o corpo é o de antes dela
+-- (Pacote 1 do assistente, lote 3, RT-01, 01/12/2026, 20270301120600: e os "-- P1 AGENDA: … -- P1 AGENDA: fim", pela mesma convenção, como em
+-- agenda_fase7f_pos_deploy_final.sql; agenda_cliente_vigiar ganhou 1 deles, a contagem dos acordes de hoje sem o silêncio que manteve o dia.
+-- Tirado, o C8a continua provando "a viva é a desta migration", sem afrouxar nada; as outras 12 do C8a não têm bloco P1 AGENDA.)
 create function pg_temp.sem_terminou(p text) returns text language sql immutable as $st$
   select array_to_string(array(
            select case when dentro > 0 and l ~ '^--antes:' then substr(l, 9) else l end
-             from (select l, o, sum(case when l ~ '^\s*-- TERMINOU:' and l !~ '^\s*-- TERMINOU: fim' then 1
-                                         when l ~ '^\s*-- TERMINOU: fim' then -1 else 0 end)
+             from (select l, o, sum(case when l ~ '^\s*-- (TERMINOU|P1 AGENDA):' and l !~ '^\s*-- (TERMINOU|P1 AGENDA): fim' then 1
+                                         when l ~ '^\s*-- (TERMINOU|P1 AGENDA): fim' then -1 else 0 end)
                                 over (order by o rows between unbounded preceding and current row) as dentro,
-                          l ~ '^\s*-- TERMINOU: fim' as fecha
+                          l ~ '^\s*-- (TERMINOU|P1 AGENDA): fim' as fecha
                      from unnest(string_to_array(replace(p, E'\r\n', E'\n'), E'\n')) with ordinality u(l, o)) x
             where (dentro = 0 and not fecha) or (dentro > 0 and l ~ '^--antes:')
             order by o), E'\n')

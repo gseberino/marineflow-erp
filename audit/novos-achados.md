@@ -5640,6 +5640,11 @@ quatro estão latentes.
   o cartão, não o envio ao cliente. É o mesmo furo do ponto 4 da crítica de risco do pacote 1.
 - **Menor mudança:** tirar "Mando?": a última linha do bloco já traz *manda cliente*. Não corrigido aqui (é a frente do
   "agrupar para o cliente"; achado do construtor do A5/A4, 26/11/2026).
+- **Correção:** 20270301120610 (ramo session/cota-manda, commit `aaa28367`), decisão do dono AS-01 de 01/12/2026: o título
+  vira "📨 Mensagem ao cliente esperando o seu *manda*:" (plural "Mensagens …") e a linha "• Rodrigo: Aviso ao Rodrigo sobre
+  o dia 25 (vence 14h)", sem o "Mando?"; o rodapé com *manda cliente* / *segura cliente* fica igual. Provas M1–M4 de
+  `agenda_p1_cota_manda.sql`. NÃO aplicada em produção (o material está em
+  `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/`).
 
 ### [NOVO-agenda-p1-12] Pergunta do gestor com prazo gravado só aparece no bloco das 17:30
 
@@ -5829,3 +5834,32 @@ quatro estão latentes.
   que não saiu, às 18:00 do dia e de novo às 09:30 do dia seguinte; com o "ok" dele de manhã (nenhum acorde) a mesma exceção
   sai às 18:00. Continua não corrigido: a decisão é do dono e o conserto é da frente da agenda. O aviso do NOVO-agenda-p1-18
   (migration `20270301120510`) está construído e NÃO aplicado, à espera dessa decisão.
+- **Alcance completo (01/12/2026, lido em produção só no catálogo: as funções de `public` cujo corpo lê `contada_via`):**
+  `agenda_vigiar` e `agenda_cliente_vigiar` também contavam o acorde do silêncio na cota do dia (`a.dia = p_hoje and
+  a.contada_via = 'acorde'`, sem excluir `silencio_manteve`): com o técnico calado e o "Mantive o dia dele" contado, o acorde
+  da vigia (o replano de uma perda de hoje ou do próximo dia útil) e o da rodada do cliente eram cortados no dia — o "fica
+  aberto" do NOVO-agenda-p1-07. Só `agenda_rotina_rodar` (o conserto A da 20270301120310) e
+  `_agenda_rotina_acordes_da_equipe` excluíam a ação. As outras que leem `contada_via` não contam a cota de acordes
+  (`agenda_aviso_conferir`, `agenda_aviso_enfileirar`, `agenda_fechamento_registrar`, `agenda_saude`,
+  `_agenda_acoes_so_desfaz`); `agenda_acorde_registrado` é quem grava a marca. Não era regressão frente ao 'tirar': com
+  'tirar', o acorde do silêncio (o do replano) também era contado nos três.
+- **Correção:** 20270301120600 (ramo session/cota-manda, commit `aaa28367`), decisão do dono RT-01 de 01/12/2026: nos três
+  contadores (`_agenda_lote_cota`, `agenda_vigiar`, `agenda_cliente_vigiar`) a contagem de hoje ganha `and a.depois ->>
+  'motivo' is distinct from 'silencio_manteve'`; nada mais muda. Provas A, B e C de `agenda_p1_cota_manda.sql` (cada uma
+  contra o corpo de antes) e N7 de `agenda_p1_ficha_nao_saiu.sql` (com o técnico calado, o aviso "Não mandei a ficha…" sai
+  às 18:00 do dia). NÃO aplicada em produção (o material está em
+  `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/`).
+
+### [NOVO-agenda-p1-20] O aviso de exceção do gestor gasta a cota de urgentes, mas não a dos acordes da vigia, da rotina e do cliente
+
+- **Onde:** `_agenda_lote_cota` desconta os acordes contados hoje e os avisos de exceção já enviados; `agenda_vigiar`,
+  `agenda_rotina_rodar` e `agenda_cliente_vigiar` descontam só as ações com `contada_via = 'acorde'`. A ação levada pelo aviso
+  de exceção fica `contada_via = 'aviso'` (N7d de `agenda_p1_ficha_nao_saiu.sql`), e o aviso em si fica em `agenda_dono_avisos`.
+- **Efeito:** a cota de 1 urgente por dia (`acordes_dia_max`) só vale num sentido: um acorde antes impede a exceção, mas uma
+  exceção já enviada não impede um acorde da vigia, da rotina ou da rodada do cliente no mesmo dia. Nesses dias o dono pode
+  receber 2 urgentes sem o silêncio. Não provado por execução: saiu da leitura dos corpos (01/12/2026, construção do lote 3).
+  Não conferido: se o portão da voz única do task-automations (`registrarNoPortao`, por onde os acordes da agenda passam)
+  segura o 2º urgente do dia; a conta do banco não o segura. Não é regressão do RT-01 (que só tira o acorde do silêncio da
+  conta).
+- **Menor mudança:** decidir se a exceção conta para os acordes (a §3.1 item 4 da spec da 7f fala em "uma fonte só"); se
+  contar, descontar nos três os avisos de exceção de hoje, como `_agenda_lote_cota`. Não corrigido aqui: é decisão do dono.

@@ -104,6 +104,27 @@ begin
   end loop;
   return array_to_string(v_fora, E'\n');
 end $f$;
+-- (Pacote 1 do assistente, lote 3, RT-01, 01/12/2026, 20270301120600) As linhas fora dos blocos "-- P1 AGENDA: … -- P1 AGENDA: fim", com a
+-- linha que um deles trocou ("--antes:<a linha>", na coluna 0) de volta no lugar: a 20270301120600 recriou agenda_vigiar com 1 bloco (o
+-- acorde do silêncio fora da cota). Só para a cópia (K2), antes do sem_blocos; o G1 continua com o sem_blocos de sempre.
+create function pg_temp.sem_p1(p text) returns text language plpgsql immutable as $f$
+declare
+  v_fora text[] := '{}';
+  v_dentro boolean := false;
+  l text;
+begin
+  foreach l in array string_to_array(replace(p, E'\r\n', E'\n'), E'\n') loop
+    if not v_dentro and l ~ '^\s*-- P1 AGENDA:' and l !~ '^\s*-- P1 AGENDA: fim' then v_dentro := true; continue; end if;
+    if v_dentro then
+      if l ~ '^\s*-- P1 AGENDA: fim' then v_dentro := false;
+      elsif l ~ '^--antes:' then v_fora := v_fora || substr(l, 9);
+      end if;
+      continue;
+    end if;
+    v_fora := v_fora || l;
+  end loop;
+  return array_to_string(v_fora, E'\n');
+end $f$;
 -- FASE 7 (7a P3): as linhas fora dos blocos "-- FASE 7: … -- FASE 7: fim" (a 20261031100200 recriou os_prontidao): só para a
 -- cópia (K1). O G1 continua com o sem_blocos, que deixa os blocos da 7a à vista (a conta da prontidão é a que roda).
 create function pg_temp.sem_fase7(p text) returns text language plpgsql immutable as $f$
@@ -475,10 +496,11 @@ begin
            length(pg_temp.sem_blocos(pg_temp.sem_fase7(v_novo)))));
   -- FASE 7 (7a P3): fim
   select replace(p.prosrc, E'\r\n', E'\n') into v_novo from pg_proc p where p.oid = 'public.agenda_vigiar(date, timestamptz)'::regprocedure;
-  insert into _resultado values ('K2 agenda_vigiar: sem os 6 blocos "-- CORREÇÃO 29/10 (P5):" (abrir, o tempo de cada passo, fechar), é o corpo de 20261025100300',
-    pg_temp.sem_blocos(v_novo) = pg_temp.corpo(v_f2, 'agenda_vigiar')
+  -- (lote 3, RT-01, 20270301120600) e sem o bloco "-- P1 AGENDA:" dela, com a linha de antes devolvida
+  insert into _resultado values ('K2 agenda_vigiar: sem os 6 blocos "-- CORREÇÃO 29/10 (P5):" (abrir, o tempo de cada passo, fechar) e sem os "-- P1 AGENDA:" (o RT-01), é o corpo de 20261025100300',
+    pg_temp.sem_blocos(pg_temp.sem_p1(v_novo)) = pg_temp.corpo(v_f2, 'agenda_vigiar')
     and (select count(*) from regexp_matches(v_novo, '-- CORREÇÃO 29/10 \(P5\): fim', 'g')) = 6,
-    format('fonte %s × novo sem blocos %s caracteres', length(pg_temp.corpo(v_f2, 'agenda_vigiar')), length(pg_temp.sem_blocos(v_novo))));
+    format('fonte %s × novo sem blocos %s caracteres', length(pg_temp.corpo(v_f2, 'agenda_vigiar')), length(pg_temp.sem_blocos(pg_temp.sem_p1(v_novo)))));
 end
 $copia$;
 

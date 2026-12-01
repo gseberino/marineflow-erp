@@ -65,6 +65,27 @@ begin
   end loop;
   return array_to_string(v_fora, E'\n');
 end $f$;
+-- (Pacote 1 do assistente, lote 3, RT-01, 01/12/2026, 20270301120600) O texto sem os blocos "-- P1 AGENDA: … -- P1 AGENDA: fim", com a
+-- linha que um deles trocou ("--antes:<a linha>", na coluna 0) de volta no lugar: a 20270301120600 recriou agenda_cliente_vigiar com 1 bloco
+-- (a contagem dos acordes de hoje sem o silêncio que manteve o dia). Só na função viva do K7a, antes do sem_7d; as outras 8 não têm bloco.
+create function pg_temp.sem_p1(p text) returns text language plpgsql immutable as $f$
+declare
+  v_fora   text[] := '{}';
+  v_dentro boolean := false;
+  l        text;
+begin
+  foreach l in array string_to_array(replace(p, E'\r\n', E'\n'), E'\n') loop
+    if not v_dentro and l ~ '^\s*-- P1 AGENDA:' and l !~ '^\s*-- P1 AGENDA: fim' then v_dentro := true; continue; end if;
+    if v_dentro then
+      if l ~ '^\s*-- P1 AGENDA: fim' then v_dentro := false;
+      elsif l ~ '^--antes:' then v_fora := v_fora || substr(l, 9);
+      end if;
+      continue;
+    end if;
+    v_fora := v_fora || l;
+  end loop;
+  return array_to_string(v_fora, E'\n');
+end $f$;
 create function pg_temp.como(p_papel text, p_sql text) returns text language plpgsql as $f$
 declare
   v text;
@@ -1304,7 +1325,8 @@ begin
       ('_agenda_local_restaurar', current_setting('agenda_teste.mig_combinar_fase7d'))) t(nome, origem) loop
     v_org := pg_temp.corpo(c.origem, c.nome);
     v_txt := pg_temp.corpo(v_mig, c.nome);
-    select replace(p.prosrc, E'\r\n', E'\n') into v_viva from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    -- (lote 3, RT-01, 20270301120600) a viva sem os blocos "-- P1 AGENDA:" (a rodada do cliente ganhou 1), com a linha de antes devolvida
+    select pg_temp.sem_p1(replace(p.prosrc, E'\r\n', E'\n')) into v_viva from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public' and p.proname = c.nome;
     if v_org = '' or v_txt = '' or pg_temp.sem_7d(v_txt) <> pg_temp.sem_7d(v_org) or pg_temp.sem_7d(v_viva) <> pg_temp.sem_7d(v_org) or v_txt = v_org then
       v_dif := concat_ws('; ', v_dif, c.nome);

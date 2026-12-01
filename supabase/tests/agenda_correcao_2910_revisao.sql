@@ -49,13 +49,17 @@ begin;
 -- de OS paga), com a linha de antes devolvida onde o bloco a trocou ("--antes:" na coluna 0, dentro dele), é a de antes; as
 -- conferências de cópia abaixo a leem assim. (F2b, 18/11/2026, 20270126100000: e os blocos "-- FICHA PAGA B: … -- FICHA PAGA B: fim",
 -- do mesmo jeito; um bloco B pode estar dentro de um da F2: a conta é por nível. F2c, 20270127100000: e os "-- FICHA PAGA C:".)
+-- (Pacote 1 do assistente, lote 3, RT-01, 01/12/2026, 20270301120600: e os "-- P1 AGENDA: … -- P1 AGENDA: fim", pela mesma convenção e
+-- com o mesmo regex do removedor de agenda_fase77a_correcao2.sql; agenda_vigiar ganhou 1 deles, a contagem dos acordes de hoje sem o
+-- silêncio que manteve o dia, com a linha de antes em "--antes:". Tirado, o K1 continua provando "sem os blocos da revisão, o corpo de
+-- 20261030100400", sem afrouxar nada; as outras 8 do K1 não têm bloco P1 AGENDA.)
 create function pg_temp.sem_ficha_paga(p text) returns text language sql immutable as $fp$
   select array_to_string(array(
            select case when dentro > 0 and l ~ '^--antes:' then substr(l, 9) else l end
-             from (select l, o, sum(case when l ~ '^\s*-- FICHA PAGA( [BC])?:' and l !~ '^\s*-- FICHA PAGA( [BC])?: fim' then 1
-                                         when l ~ '^\s*-- FICHA PAGA( [BC])?: fim' then -1 else 0 end)
+             from (select l, o, sum(case when l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA):' and l !~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' then 1
+                                         when l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' then -1 else 0 end)
                                 over (order by o rows between unbounded preceding and current row) as dentro,
-                          l ~ '^\s*-- FICHA PAGA( [BC])?: fim' as fecha
+                          l ~ '^\s*-- (FICHA PAGA( [BC])?|P1 AGENDA): fim' as fecha
                      from unnest(string_to_array(p, E'\n')) with ordinality u(l, o)) x
             where (dentro = 0 and not fecha) or (dentro > 0 and l ~ '^--antes:')
             order by o), E'\n')
