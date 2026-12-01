@@ -144,6 +144,9 @@ describe('o hash cobre tudo que o banco vigia (trigger detect_so_change_after_si
   // redefinisse o trigger com mais um campo vigiado, a guarda continuaria verde olhando
   // para a versão antiga. Agora varre TODAS as migrations que definem o trigger e usa a
   // MAIS RECENTE — a definição que está de fato no banco.
+  // Revisão do imposto (01/12/2026): só conta a migration que DEFINE a função (create [or replace] function). Citar o
+  // nome num comentário ou num grant e ter outra comparação NEW.x IS DISTINCT FROM OLD.x (o gatilho do imposto) fazia a
+  // varredura tomar a migration errada como a do gatilho.
   const migration = (() => {
     const pasta = join(process.cwd(), 'supabase', 'migrations');
     const candidatas = readdirSync(pasta)
@@ -151,7 +154,7 @@ describe('o hash cobre tudo que o banco vigia (trigger detect_so_change_after_si
       .sort()
       .filter(f => {
         const sql = readFileSync(join(pasta, f), 'utf8');
-        return /detect_so_change_after_signature/i.test(sql)
+        return /create\s+(or\s+replace\s+)?function\s+(public\.)?"?detect_so_change_after_signature"?\s*\(/i.test(sql)
           && /NEW\.\w+\s+IS\s+DISTINCT\s+FROM\s+OLD\./i.test(sql);
       });
     if (candidatas.length === 0) throw new Error('migration do trigger de re-assinatura não encontrada');

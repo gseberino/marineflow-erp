@@ -10,6 +10,8 @@
 --   I8  % com 4 casas (5,4321% de 1.000 = 54,32) e a faixa 0–100 (101 é recusado)
 --   H1  desfazer o "Aplicar 6%": o evento tem tax_pct E tax_amount; documento_restaurar volta % nulo e R$ anterior, total
 --       recalculado
+--   H1b aplicar 6%, a peça sai e o recálculo refaz o R$, depois desfazer o "Aplicar 6%": volta o % nulo E o R$ de antes
+--       (o par do imposto no documento_restaurar), sem "foi alterado de novo depois" para o imposto
 --   H2  o evento do recálculo (leva grand_total e tax_amount) não se desfaz
 --   H3  restaurar uma versão com o mesmo % e outros itens → % 6 e o R$ calculado sobre os itens restaurados
 --   H4  rótulo do histórico: tax_pct = "Imposto (%)"
@@ -20,7 +22,8 @@
 --       recalc_so_totals com a ACL de antes; os_aliquota_do_imposto aberta a authenticated, fechada a anon, e igual à
 --       alíquota da comissão
 --   G2  estrutura: gatilho BEFORE UPDATE OF tax_amount, tax_pct, com nome antes de trg_detect_so_change_after_signature;
---       recalc_so_totals trava a linha (FOR UPDATE)
+--       recalc_so_totals trava a linha com FOR NO KEY UPDATE (FOR UPDATE conflita com o KEY SHARE das linhas filhas:
+--       duas pessoas apontando horas na mesma OS se travavam — 40P01)
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --
@@ -198,6 +201,32 @@ begin
     and s.tax_pct is null and s.tax_amount = 0 and s.grand_total = 1500,
     format('evento=%s; pct=%s R$=%s grand=%s', e.new_value, s.tax_pct, s.tax_amount, s.grand_total));
 
+  -- H1b: o R$ mudou DEPOIS (a peça saiu e o recálculo refez o imposto); desfazer o "Aplicar 6%" volta os dois
+  declare
+    v_os2 uuid; e2 public.audit_log%rowtype; s2 public.service_orders%rowtype; r2 jsonb;
+  begin
+    v_os2 := pg_temp._orcamento();
+    update public.service_orders set tax_pct = 6 where id = v_os2;
+    perform public.recalc_so_totals(v_os2);
+    select * into e2 from public.audit_log
+     where doc_id = v_os2 and table_name = 'service_orders' and action = 'update' and new_value ? 'tax_pct'
+     order by changed_at desc, id desc limit 1;
+    delete from public.service_order_parts where service_order_id = v_os2;
+    perform public.recalc_so_totals(v_os2);
+    r2 := public.documento_restaurar(v_os2::text, null, array[e2.id], 'teste do imposto', false);
+    perform pg_temp._req(v_adm);
+    select * into s2 from public.service_orders where id = v_os2;
+    insert into _resultado values ('H1b desfazer o "Aplicar 6%" depois de um recálculo: volta o % E o R$ de antes',
+      e2.new_value ? 'tax_amount'
+      and (r2 ->> 'restaurado')::boolean
+      and s2.tax_pct is null and s2.tax_amount = 0 and s2.grand_total = 1000
+      and not exists (select 1 from jsonb_array_elements(r2 -> 'nao_desfeito') x
+                       where x ->> 'campo' = private.historico_rotulo('service_orders', 'tax_amount')),
+      format('evento=%s; pct=%s R$=%s grand=%s; nao_desfeito=%s', e2.new_value, s2.tax_pct, s2.tax_amount, s2.grand_total,
+             r2 -> 'nao_desfeito'));
+  end;
+  perform pg_temp._req(v_adm);
+
   -- H2: com %, mudar item e recalcular: o evento do recálculo leva tax_amount e grand_total e não se desfaz
   update public.service_orders set tax_pct = 6 where id = v_os;
   perform public.recalc_so_totals(v_os);
@@ -358,8 +387,9 @@ begin
     and exists (select 1 from pg_trigger t where t.tgrelid = 'public.service_orders'::regclass
                   and t.tgname = 'trg_detect_so_change_after_signature'),
     coalesce(v_cols::text, 'sem gatilho'));
-  insert into _resultado values ('G2b recalc_so_totals trava a linha',
-    pg_get_functiondef('public.recalc_so_totals(uuid)'::regprocedure) ilike '%for update%', '');
+  insert into _resultado values ('G2b recalc_so_totals trava a linha com FOR NO KEY UPDATE (e não com FOR UPDATE)',
+    pg_get_functiondef('public.recalc_so_totals(uuid)'::regprocedure) ilike '%for no key update;%'
+    and pg_get_functiondef('public.recalc_so_totals(uuid)'::regprocedure) not ilike '%so_id for update%', '');
 exception when others then
   insert into _resultado values ('G', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;

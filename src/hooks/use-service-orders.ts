@@ -952,8 +952,9 @@ export function useDuplicateServiceOrder() {
           priority: source.priority || 'normal',
           discount_amount: source.discount_amount || 0,
           tax_amount: source.tax_amount || 0,
-          // o % vai junto: o recálculo depois das linhas refaz o R$ sobre os itens copiados
-          tax_pct: source.tax_pct ?? null,
+          // o % vai junto (só quando há %: com valor fixo a chave não vai, e duplicar não depende da coluna nova);
+          // o recálculo no fim, depois das linhas, refaz o R$ sobre os itens copiados
+          ...(source.tax_pct != null ? { tax_pct: source.tax_pct } : {}),
         })
         .select()
         .single();
@@ -1028,6 +1029,12 @@ export function useDuplicateServiceOrder() {
         }));
         await supabase.from('service_order_expenses').insert(exps);
       }
+
+      // 6. D15: o total (e o imposto em %) da cópia nasce no banco, sobre as linhas que entraram — como a cópia pelo
+      // assistente (so-ops, recalcularOSComCascata). A cópia é nova e não tem recebível: não há cascata a fazer. Falha
+      // aqui não desfaz a cópia; o próximo recálculo fecha a conta.
+      const { error: erroRecalculo } = await supabase.rpc('recalc_so_totals', { so_id: newId });
+      if (erroRecalculo) console.warn('useDuplicateServiceOrder: recálculo da cópia falhou', erroRecalculo);
 
       return newSO;
     },

@@ -3,6 +3,7 @@ import { exemplaresParaPrompt } from "./comms/exemplars.ts";
 import { statusOsParaPrompt } from "../service-order-status.ts";
 import { conversaDosComprovantesLigada } from "../comprovantes/modo.ts";
 import { agoraEmBrasilia } from "./fuso.ts";
+import { linhaDoImpostoNoPrompt } from "./aliquota-do-imposto.ts";
 
 export interface PromptRuntimeCtx {
   userName: string;
@@ -658,7 +659,7 @@ Passar pro humano é SUCESSO, não falha.
 - Valor hora mão de obra: R$ ${settings.default_hourly_rate || "0"}/h (referência quando não há preço definido)
 - Margem de lucro padrão: ${settings.default_profit_margin || "30"}% (alerte ADMIN se OS estiver abaixo de 20%)
 - Comissão padrão: ${settings.default_commission_rate || "0"}%
-- ISS: ${settings.iss_rate_pct || "5"}% (Simples Nacional, Itajaí/SC). O imposto do orçamento incide sobre subtotal − desconto, peças incluídas — não só sobre serviços.
+${linhaDoImpostoNoPrompt(settings)}
 - Deslocamento: R$ ${settings.travel_km_rate || "1.10"}/km | 1 técnico: R$ ${settings.travel_hourly_1 || "90"}/h | 2 técnicos: R$ ${settings.travel_hourly_2 || "170"}/h | 3 técnicos: R$ ${settings.travel_hourly_3 || "250"}/h
 - Multiplicadores: urgência ${settings.travel_urgency_mult || "1.5"}x | FDS/feriado ${settings.travel_weekend_mult || "1.3"}x
 - Chave PIX: ${settings.pix_key || "não configurada"}

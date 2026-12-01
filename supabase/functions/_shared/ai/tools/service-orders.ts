@@ -1559,11 +1559,12 @@ export const serviceOrderTools: ToolDef[] = [
 
       // Imposto (27/11/2026): a IA decide o %, o banco preenche o R$. Em % grava SÓ o tax_pct — o gatilho
       // trg_calcula_imposto_pelo_pct calcula o R$ no mesmo UPDATE, sobre a base do banco (os totais lidos aqui podem
-      // estar velhos, e um R$ diferente do calculado soltaria o %). Em R$ grava o valor fixo e solta o %.
+      // estar velhos, e um R$ diferente do calculado soltaria o %). Em R$ grava o valor fixo e solta o % — o tax_pct
+      // nulo só vai quando havia % (mesma regra da tela, src/lib/imposto-da-os.ts).
       const patch: Record<string, unknown> = {};
       if (args.tax_amount != null) {
         patch.tax_amount = Math.round(Number(args.tax_amount) * 100) / 100;
-        patch.tax_pct = null;
+        if (so.tax_pct != null) patch.tax_pct = null;
       } else if (args.tax_percent != null) {
         if (Number(args.tax_percent) < 0) return { error: "Imposto não pode ser negativo." };
         if (Number(args.tax_percent) > 100) return { error: "Imposto acima de 100% não existe." };

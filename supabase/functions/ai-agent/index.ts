@@ -68,6 +68,7 @@ function aplicarRoteadorDeIntencao<T extends { name: string }>(
   return subset ? tools.filter((t) => subset.has(t.name)) : tools;
 }
 import { buildSystemBlocks } from "../_shared/ai/prompt.ts";
+import { juntarAliquotaDoImposto } from "../_shared/ai/aliquota-do-imposto.ts";
 import { callClaude, ClaudeApiError, type ClaudeContentBlock, type ClaudeMessage } from "../_shared/ai/anthropic.ts";
 import { MAX_ITERATIONS_WHATSAPP, MODEL_AGENT, MODEL_LITE } from "../_shared/ai/models.ts";
 import { allTools, toolsByName, type Role } from "../_shared/ai/tools/index.ts";
@@ -709,6 +710,8 @@ async function handleWhatsAppTurn(req: Request, internalSecret: string): Promise
     (settingsRows || []).forEach((r: any) => {
       if (r.key) settings[r.key] = String(r.value ?? "");
     });
+    // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+    await juntarAliquotaDoImposto(admin, settings);
 
     // Sem JWT de usuário neste canal — sb e admin são o mesmo client service-role, que leva quem pediu ao histórico
     // de documentos (o gatilho do banco não tem auth.uid() aqui).
@@ -1337,6 +1340,8 @@ async function handleEntregaDoMax(body: Record<string, any>): Promise<Response> 
   (settingsRows || []).forEach((r: any) => {
     if (r.key) settings[r.key] = String(r.value ?? "");
   });
+  // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+  await juntarAliquotaDoImposto(admin, settings);
 
   const interrupcao = (meta.interrupcao ?? {}) as Record<string, any>;
   // Guarda da reserva (aprovação em lote, 29/10/2026): o Max caiu DEPOIS de gravar algo ou criar pendência. Refazer pelo
@@ -1692,6 +1697,8 @@ servirComCors(async (req) => {
     (settingsRows || []).forEach((r: any) => {
       if (r.key) settings[r.key] = String(r.value ?? "");
     });
+    // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+    await juntarAliquotaDoImposto(admin, settings);
 
     const body = await req.json().catch(() => ({}));
     const incoming: ChatMessage[] = Array.isArray(body.messages) ? body.messages : [];

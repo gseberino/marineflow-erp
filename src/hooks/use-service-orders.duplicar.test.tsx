@@ -12,13 +12,19 @@ let gravacoes: Record<string, unknown[]> = {};
 let fonte: Record<string, unknown> = {};
 /** O created_at que o banco devolve no insert da OS nova (porte da via v2, F0: base da gravação em sequência). */
 let criadaEm: string | null = null;
+/** Tudo o que foi ao banco, na ordem: "insert:<tabela>" e "rpc:<nome>:<so_id>". */
+let ordem: string[] = [];
 
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
-    rpc: async () => ({ data: 42, error: null }),
+    rpc: async (nome: string, args?: { so_id?: string }) => {
+      ordem.push(`rpc:${nome}:${args?.so_id ?? ''}`);
+      return { data: 42, error: null };
+    },
     from: (tabela: string) => ({
       select: () => ({ eq: () => ({ single: async () => ({ data: fonte, error: null }) }) }),
       insert: (linhas: unknown) => {
+        ordem.push(`insert:${tabela}`);
         (gravacoes[tabela] ??= []).push(linhas);
         return Object.assign(Promise.resolve({ data: null, error: null }), {
           select: () => ({ single: async () => ({ data: { id: 'nova', ...(criadaEm ? { created_at: criadaEm } : {}) }, error: null }) }),
@@ -37,6 +43,7 @@ const despesa = (o: Record<string, unknown>) => ({
 beforeEach(() => {
   gravacoes = {};
   criadaEm = null;
+  ordem = [];
   fonte = {
     id: 'os1', service_order_number: 'OS-00112', status: 'completed', priority: 'normal', client_id: 'c1',
     service_order_parts: [], service_order_services: [],
@@ -159,5 +166,34 @@ describe('duplicar OS', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(gravacoes.service_order_expenses).toBeUndefined();
     expect(gravacoes.service_orders).toHaveLength(1);
+  });
+
+  // Imposto em % (revisão, 01/12/2026): a cópia leva o % e o recálculo refaz o R$ sobre as linhas copiadas — antes o
+  // comentário prometia esse recálculo e nada era chamado (a cópia nascia com o R$ e o total da origem).
+  it('a cópia leva o % e é recalculada no banco DEPOIS de as linhas entrarem', async () => {
+    Object.assign(fonte, { tax_pct: 6, tax_amount: 90 });
+    fonte.service_order_services = [{ id: 's1', created_at: '2026-11-10T11:00:00+00:00', name_snapshot: 'Instalação', line_total: 1000 }];
+    fonte.service_order_parts = [{ id: 'p1', created_at: '2026-11-10T11:00:00+00:00', product_id: 'pA', line_total_sale: 500 }];
+    const { result } = renderHook(() => useDuplicateServiceOrder(), { wrapper });
+    result.current.mutate({ sourceId: 'os1', mode: 'quote' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const cabecalho = (gravacoes.service_orders ?? [])[0] as Record<string, unknown>;
+    expect(cabecalho).toMatchObject({ tax_pct: 6 });
+    const recalculo = ordem.indexOf('rpc:recalc_so_totals:nova');
+    expect(recalculo, ordem.join(' → ')).toBeGreaterThan(-1);
+    for (const tabela of ['service_order_services', 'service_order_parts', 'service_order_expenses']) {
+      expect(ordem.indexOf(`insert:${tabela}`), tabela).toBeLessThan(recalculo);
+    }
+  });
+
+  // Revisão (01/12/2026): com valor fixo a chave tax_pct não vai — duplicar não depende da coluna nova.
+  it('origem com valor fixo (sem %): a cópia não leva a chave tax_pct', async () => {
+    Object.assign(fonte, { tax_amount: 64 });
+    const { result } = renderHook(() => useDuplicateServiceOrder(), { wrapper });
+    result.current.mutate({ sourceId: 'os1', mode: 'quote' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const cabecalho = (gravacoes.service_orders ?? [])[0] as Record<string, unknown>;
+    expect(cabecalho).not.toHaveProperty('tax_pct');
+    expect(cabecalho).toMatchObject({ tax_amount: 64 });
   });
 });

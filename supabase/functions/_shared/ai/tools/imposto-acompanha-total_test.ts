@@ -84,6 +84,16 @@ Deno.test("imposto em R$: grava o valor fixo e solta o %", async () => {
   assertEquals(r.antes.imposto_pct, 6);
 });
 
+// Revisão (01/12/2026): já era valor fixo — a chave tax_pct não vai (a mesma regra da tela).
+Deno.test("imposto em R$ numa OS que já era valor fixo: grava só o R$", async () => {
+  const db = bancoFalso(orcamento({ tax_pct: null, tax_amount: 30 }), gatilhoDoBanco);
+  const r = await tool.execute({ service_order_id: OS, tax_amount: 64 }, ctxCom(db)) as Linha;
+  assert(r.ok, JSON.stringify(r));
+  const patch = db.gravacoes.find((g) => g.tabela === "service_orders" && "tax_amount" in (g.valor ?? {}))?.valor;
+  assertEquals(patch, { tax_amount: 64 });
+  assertEquals(r.depois.imposto, 64);
+});
+
 Deno.test("imposto em % fora da faixa é recusado antes de gravar", async () => {
   const db = bancoFalso(orcamento());
   const negativo = await tool.execute({ service_order_id: OS, tax_percent: -1 }, ctxCom(db)) as Linha;

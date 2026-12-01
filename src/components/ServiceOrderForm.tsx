@@ -16,7 +16,7 @@ import { useServices } from '@/hooks/use-services';
 import { useCardFees } from '@/hooks/use-card-fees';
 import { useAppSettings } from '@/hooks/use-app-settings';
 import { useAliquotaDoImposto } from '@/hooks/use-aliquota-do-imposto';
-import { impostoNoPayload } from '@/lib/imposto-da-os';
+import { assinaturaDoPayload, impostoNoPayload } from '@/lib/imposto-da-os';
 import { useViaDoTecnico, viaHeaderFromOrder } from '@/hooks/use-via-do-tecnico';
 import { useInstrucoesSugeridas } from '@/hooks/use-instrucoes-sugeridas';
 import { faltaDeInstrucaoNaVia } from '@/lib/instrucoes-sugeridas';
@@ -976,6 +976,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   // calcula o R$. Os dois montadores (salvamento automático e Salvar) passam por aqui — src/lib/imposto-da-os.ts.
   const comImposto = <P extends Record<string, unknown>>(p: P): P =>
     impostoNoPayload(p, form, leituraAnteriorRef.current?.id === orderId ? leituraAnteriorRef.current.form : null);
+  // A assinatura do "já está gravado" não depende de o imposto ter entrado no payload (que muda com a releitura).
+  const assinaturaDe = (p: Record<string, unknown>) => assinaturaDoPayload(p, form);
 
   const montarPayload = () => {
     const { signed_at: _signedAt, scheduled_start_at: _inicio, scheduled_end_at: _fim, ...formForSave } = form;
@@ -1101,7 +1103,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
       } else {
         await updateSO.mutateAsync({ id: orderId!, ...payloadDeAtualizacaoParaCargo(authUser?.role, payload, { unidadeGravada }) });
         // O Salvar também conta como "último salvo": o Agrupar confere isso antes de abrir.
-        ultimoSalvoRef.current = JSON.stringify(montarPayload());
+        ultimoSalvoRef.current = assinaturaDe(montarPayload());
         const { supabase } = await import('@/integrations/supabase/client');
         const { data: existingTechs, error: erroLeitura } = await supabase
           .from('service_order_technicians')
@@ -1978,7 +1980,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
 
   const abrirAgrupar = () => {
     // O banco agrupa o que está gravado: alteração ainda na tela ficaria de fora.
-    const assinatura = JSON.stringify(montarPayload());
+    const assinatura = assinaturaDe(montarPayload());
     const pendente = salvandoAuto || (ultimoSalvoRef.current !== null
       ? assinatura !== ultimoSalvoRef.current
       // Nada gravado nesta visita: pendente se o salvamento automático ainda for gravar algo.
@@ -2023,7 +2025,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
    */
   const salvarAutomatico = useCallback(async () => {
     const payload = montarPayload();
-    const assinatura = JSON.stringify(payload);
+    const assinatura = assinaturaDe(payload);
 
     // A decisão mora em autosave-guard.ts, com teste. Aqui fica só o efeito.
     const { salvar } = decideAutosave({
