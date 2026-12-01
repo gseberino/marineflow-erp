@@ -78,10 +78,13 @@ servirComCors(async (req) => {
         propostas: rodada.propostas.map((l) => ({ conta: l.conta.id, cliente: l.nomeDoCliente, cartao: cartaoDoLembreteDeVencimento(l, { teste }) })),
         pulados: rodada.pulados,
         ja_pedidas: rodada.jaPedidas,
+        nasceram_no_dia: rodada.nasceramNoDia,
       });
     }
     for (const x of rodada.pulados) console.info(`[receivable-reminders] ${x.conta}: ${x.motivo}`);
-    if (!rodada.propostas.length) return jr({ ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas });
+    if (!rodada.propostas.length) {
+      return jr({ ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia });
+    }
 
     // Quem aprova: o primeiro admin ativo com o assistente no WhatsApp (o dono). Um só, de propósito: a mesma mensagem em
     // duas conversas seria aprovada duas vezes.
