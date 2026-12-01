@@ -16,6 +16,7 @@
 //
 // (01/12/2026, cobrança fatia 4b) A rodada pergunta também o lembrete da PROMESSA de pagamento (véspera e dia da data
 // prometida), na MESMA leva. Interruptor próprio: app_settings.lembrete_promessa_ativo ('off' desliga; ausente = ligado).
+// E o lembrete do SINAL (orçamento aprovado aguardando o sinal há 2 dias úteis, até 30 dias): app_settings.lembrete_sinal_ativo.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { verificarCronSecret } from "../_shared/cron-auth.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -28,10 +29,11 @@ import {
 } from "../_shared/ai/whatsapp-channel.ts";
 import { cartaoDoLembreteDeVencimento } from "../_shared/receivables/lembrete-de-vencimento.ts";
 import { cartaoDoLembreteDePromessa } from "../_shared/receivables/lembrete-de-promessa.ts";
+import { cartaoDoLembreteDoSinal } from "../_shared/receivables/lembrete-do-sinal.ts";
 import { depoisDaJanelaDaManha } from "../_shared/uma-voz/janela.ts";
 import { avisoDosLembretesDeVencimento } from "../_shared/uma-voz/fontes.ts";
 import { portaoDasConfiguracoes, registrarNoPortao } from "../_shared/uma-voz/registrar.ts";
-import { pedirSimAoDono, proporLembretesDePromessa, proporLembretesDeVencimento } from "./propor.ts";
+import { pedirSimAoDono, proporLembretesDePromessa, proporLembretesDeVencimento, proporLembretesDoSinal } from "./propor.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -63,7 +65,8 @@ servirComCors(async (req) => {
     for (const r of (linhas ?? []) as Array<{ key: string; value: unknown }>) settings[r.key] = String(r.value ?? "");
     const vencimentoLigado = ligado(settings.lembrete_vencimento_ativo);
     const promessaLigada = ligado(settings.lembrete_promessa_ativo);
-    if (!vencimentoLigado && !promessaLigada) return jr({ ok: true, desligado: true });
+    const sinalLigado = ligado(settings.lembrete_sinal_ativo);
+    if (!vencimentoLigado && !promessaLigada && !sinalLigado) return jr({ ok: true, desligado: true });
     // Modo de teste sem número: o envio iria ao cliente de verdade — nem pergunta.
     if (modoDeTesteSemNumero(settings)) return jr({ ok: false, reason: "test_mode_no_number" });
 
@@ -80,6 +83,7 @@ servirComCors(async (req) => {
       ? await proporLembretesDeVencimento(admin, { hoje, diasAntes: Number.isFinite(diasAntes) ? diasAntes : 3, agora })
       : { propostas: [], pulados: [], jaPedidas: 0, nasceramNoDia: 0 };
     const promessas = promessaLigada ? await proporLembretesDePromessa(admin, { hoje, agora }) : { propostas: [], pulados: [], jaPedidas: 0 };
+    const sinais = sinalLigado ? await proporLembretesDoSinal(admin, { hoje, agora }) : { propostas: [], pulados: [], jaPedidas: 0 };
     const teste = numeroDeTesteAtivo(settings) !== null;
     if (dry) {
       return jr({
@@ -91,16 +95,21 @@ servirComCors(async (req) => {
         promessas: promessas.propostas.map((l) => ({ contato: l.contatoId, cliente: l.nomeDoCliente, cartao: cartaoDoLembreteDePromessa(l, { teste }) })),
         promessas_puladas: promessas.pulados,
         promessas_ja_pedidas: promessas.jaPedidas,
+        sinais: sinais.propostas.map((l) => ({ ordem: l.ordem.numero, cliente: l.nomeDoCliente, cartao: cartaoDoLembreteDoSinal(l, { teste }) })),
+        sinais_pulados: sinais.pulados,
+        sinais_ja_pedidos: sinais.jaPedidas,
       });
     }
     for (const x of rodada.pulados) console.info(`[receivable-reminders] ${x.conta}: ${x.motivo}`);
     for (const x of promessas.pulados) console.info(`[receivable-reminders] promessa ${x.contato}: ${x.motivo}`);
-    // A promessa primeiro: é de hoje ou de amanhã; o vencimento tem a janela de N dias.
-    const todas = [...promessas.propostas, ...rodada.propostas];
+    for (const x of sinais.pulados) console.info(`[receivable-reminders] sinal ${x.ordem}: ${x.motivo}`);
+    // A promessa primeiro (é de hoje ou de amanhã), depois o sinal; o vencimento tem a janela de N dias.
+    const todas = [...promessas.propostas, ...sinais.propostas, ...rodada.propostas];
     if (!todas.length) {
       return jr({
         ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia,
         promessas_puladas: promessas.pulados.length, promessas_ja_pedidas: promessas.jaPedidas,
+        sinais_pulados: sinais.pulados.length, sinais_ja_pedidos: sinais.jaPedidas,
       });
     }
 
@@ -120,17 +129,18 @@ servirComCors(async (req) => {
     const conversaLigada = conversaDosComprovantesLigada(settings);
     const ocupado = await donoOcupadoParaPerguntar(admin, { phone: dono.phone, metadata, ligada: conversaLigada, agora });
     if (ocupado.ocupado) {
-      return jr({ ok: true, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length });
+      return jr({ ok: true, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
     }
 
     const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, { teste, conversaLigada, agora });
     // Voz única: a rodada que perguntou fica registrada como "fica como está". Nunca lança.
     await registrarNoPortao(admin, portaoDasConfiguracoes(settings).modo, dono.phone,
-      avisoDosLembretesDeVencimento(hoje, agora, ids.length, promessas.propostas.length
+      avisoDosLembretesDeVencimento(hoje, agora, ids.length, promessas.propostas.length || sinais.propostas.length
         ? `Lembretes a clientes para aprovar: ${ids.length}.`
         : `Lembretes antes do vencimento para aprovar: ${ids.length}.`), agora);
     return jr({
-      ok: true, propostas: ids.length, promessas: promessas.propostas.length, pulados: rodada.pulados.length + promessas.pulados.length,
+      ok: true, propostas: ids.length, promessas: promessas.propostas.length, sinais: sinais.propostas.length,
+      pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length,
       ja_pedidas: rodada.jaPedidas,
     });
   } catch (e) {

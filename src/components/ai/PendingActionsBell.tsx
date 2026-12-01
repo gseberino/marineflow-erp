@@ -42,6 +42,7 @@ function labelFor(name: string): string {
     send_collection_reminder: 'Enviar lembrete de cobrança',
     enviar_lembrete_de_vencimento: 'Lembrete antes do vencimento (WhatsApp)',
     enviar_lembrete_de_promessa: 'Lembrete da promessa de pagamento (WhatsApp)',
+    enviar_lembrete_do_sinal: 'Lembrete do sinal do orçamento (WhatsApp)',
     send_service_order_link: 'Enviar orçamento/OS ao cliente (WhatsApp)',
     schedule_whatsapp_message: 'Agendar WhatsApp a cliente',
     // fiscal e compras (07/10/2026)

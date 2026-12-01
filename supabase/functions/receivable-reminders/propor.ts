@@ -31,8 +31,22 @@ import {
   tituloDoLembreteDePromessa,
 } from "../_shared/receivables/lembrete-de-promessa.ts";
 import {
+  ACAO_DO_LEMBRETE_DO_SINAL,
+  aguardandoSinalDesde,
+  cartaoDoLembreteDoSinal,
+  DIAS_UTEIS_ANTES_DO_LEMBRETE,
+  diasUteisDesde,
+  type LembreteDoSinal,
+  lembreteDoSinalRecusado,
+  montarLembreteDoSinal,
+  referenciaDoSinal,
+  retratoDoLembreteDoSinal,
+  tituloDoLembreteDoSinal,
+} from "../_shared/receivables/lembrete-do-sinal.ts";
+import {
   ACAO_DO_LEMBRETE_DE_VENCIMENTO,
   cartaoDoLembreteDeVencimento,
+  diasEntre,
   type LembreteDeVencimento,
   lembreteRecusado,
   lerPreLeituraDoVencimento,
@@ -175,6 +189,62 @@ export async function proporLembretesDePromessa(admin: Db, p: { hoje: string; ag
 }
 
 
+// ── a rodada do sinal ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Espera mais antiga do que isto não ganha lembrete ("obrigado por aprovar" fora de hora): fica no aviso da manhã. */
+export const MAX_DIAS_AGUARDANDO_SINAL = 30;
+
+export interface RodadaDoSinal {
+  propostas: LembreteDoSinal[];
+  pulados: Array<{ ordem: string; motivo: string }>;
+  jaPedidas: number;
+}
+
+/**
+ * Os orçamentos aguardando o sinal há 2 dias úteis ou mais (e no máximo 30 dias), menos o que já teve pedido ao dono para a
+ * mesma aprovação (decidido ou esperando; vencido sem resposta não conta). Leitura que falha LANÇA.
+ */
+export async function proporLembretesDoSinal(admin: Db, p: { hoje: string; agora?: Date; pre?: PreLeituraDoVencimento }): Promise<RodadaDoSinal> {
+  const ordens = (await ler<Array<{ id: string; status: string | null }>>(
+    admin.from("service_orders").select("id, status").eq("quote_status", "awaiting_deposit").limit(200),
+    "os orçamentos aguardando o sinal",
+  ) ?? []).filter((o) => o.status !== "cancelled");
+  const elegiveis: Array<{ id: string; desde: string }> = [];
+  for (const o of ordens) {
+    const desde = await aguardandoSinalDesde(admin, o.id);
+    if (!desde) continue;
+    if (diasUteisDesde(desde, p.hoje) < DIAS_UTEIS_ANTES_DO_LEMBRETE) continue;
+    if (diasEntre(desde, p.hoje) > MAX_DIAS_AGUARDANDO_SINAL) continue;
+    elegiveis.push({ id: o.id, desde });
+  }
+  if (!elegiveis.length) return { propostas: [], pulados: [], jaPedidas: 0 };
+
+  const pedidos = await ler<Array<{ payload: Record<string, unknown> | null; status: string | null; expires_at: string | null }>>(
+    admin.from("ai_operator_pending_actions").select("payload, status, expires_at")
+      .eq("action_name", ACAO_DO_LEMBRETE_DO_SINAL).in("payload->>service_order_id", elegiveis.map((o) => o.id)),
+    "os pedidos de lembrete do sinal já feitos",
+  ) ?? [];
+  const agora = (p.agora ?? new Date()).toISOString();
+  const jaPedido = new Set<string>();
+  for (const x of pedidos) {
+    if (x.status === "expired" || (x.status === "pending" && !!x.expires_at && x.expires_at < agora)) continue;
+    const desde = String((x.payload?.[CHAVE_DO_RETRATO] as Record<string, unknown> | undefined)?.desde ?? "");
+    jaPedido.add(`${String(x.payload?.service_order_id ?? "")}:${desde}`);
+  }
+  const novas = elegiveis.filter((o) => !jaPedido.has(`${o.id}:${o.desde}`));
+  if (!novas.length) return { propostas: [], pulados: [], jaPedidas: elegiveis.length };
+
+  const pre = p.pre ?? await lerPreLeituraDoVencimento(admin);
+  const propostas: LembreteDoSinal[] = [];
+  const pulados: Array<{ ordem: string; motivo: string }> = [];
+  for (const o of novas) {
+    const l = await montarLembreteDoSinal(admin, admin, { service_order_id: o.id }, pre);
+    if (lembreteDoSinalRecusado(l)) pulados.push({ ordem: o.id, motivo: l.error });
+    else propostas.push(l);
+  }
+  return { propostas, pulados, jaPedidas: elegiveis.length - novas.length };
+}
+
 /** O título da pendência (o que o sino e o "próximo pedido" mostram). */
 export function tituloDoLembreteDeVencimento(l: LembreteDeVencimento): string {
   return `Lembrete de vencimento para ${l.nomeDoCliente}`;
@@ -205,9 +275,25 @@ interface PedidoDaLeva {
   alvo: string;
 }
 
-const ehPromessa = (l: LembreteDeVencimento | LembreteDePromessa): l is LembreteDePromessa => "contatoId" in l;
+/** Um lembrete da leva: vencimento, promessa ou sinal. */
+export type LembreteDaLeva = LembreteDeVencimento | LembreteDePromessa | LembreteDoSinal;
 
-function pedidoDaLeva(l: LembreteDeVencimento | LembreteDePromessa, teste: boolean): PedidoDaLeva {
+const ehPromessa = (l: LembreteDaLeva): l is LembreteDePromessa => "contatoId" in l;
+const ehSinal = (l: LembreteDaLeva): l is LembreteDoSinal => "ordem" in l && "pix" in l;
+const ehVencimento = (l: LembreteDaLeva): l is LembreteDeVencimento => !ehPromessa(l) && !ehSinal(l);
+
+function pedidoDaLeva(l: LembreteDaLeva, teste: boolean): PedidoDaLeva {
+  if (ehSinal(l)) {
+    return {
+      acao: ACAO_DO_LEMBRETE_DO_SINAL,
+      motivoDoRisco: "Mensagem a cliente em nome da empresa, com valor e chave Pix (lembrete do sinal do orçamento).",
+      titulo: tituloDoLembreteDoSinal(l),
+      cartao: cartaoDoLembreteDoSinal(l, { teste }),
+      payload: { service_order_id: l.ordem.id, [CHAVE_DO_RETRATO]: retratoDoLembreteDoSinal(l) },
+      referencia: referenciaDoSinal(l),
+      alvo: l.ordem.id,
+    };
+  }
   if (ehPromessa(l)) {
     return {
       acao: ACAO_DO_LEMBRETE_DE_PROMESSA,
@@ -231,10 +317,11 @@ function pedidoDaLeva(l: LembreteDeVencimento | LembreteDePromessa, teste: boole
 }
 
 /** A pergunta da primeira de uma leva que tem promessa (só vencimento: perguntaDoVencimento, o texto de sempre). */
-export function perguntaDaLeva(l: LembreteDeVencimento | LembreteDePromessa, teste: boolean, total: number): string {
-  if (!ehPromessa(l) && total === 1) return perguntaDoVencimento(l, teste, total);
+export function perguntaDaLeva(l: LembreteDaLeva, teste: boolean, total: number): string {
+  if (ehVencimento(l) && total === 1) return perguntaDoVencimento(l, teste, total);
   const cabeca = total > 1 ? `Lembretes a clientes para aprovar hoje: ${total}. O primeiro:\n\n` : "";
-  const cartao = ehPromessa(l) ? cartaoDoLembreteDePromessa(l, { teste }) : cartaoDoLembreteDeVencimento(l, { teste });
+  const cartao = ehSinal(l) ? cartaoDoLembreteDoSinal(l, { teste })
+    : ehPromessa(l) ? cartaoDoLembreteDePromessa(l, { teste }) : cartaoDoLembreteDeVencimento(l, { teste });
   return `${cabeca}Posso mandar este lembrete a ${l.nomeDoCliente}?\n\n${cartao}\n\n` +
     `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high")}`;
 }
@@ -245,11 +332,11 @@ export async function pedirSimAoDono(
   dono: { id: string; phone: string },
   sessao: string,
   metadata: Record<string, unknown>,
-  propostas: Array<LembreteDeVencimento | LembreteDePromessa>,
+  propostas: LembreteDaLeva[],
   p: { teste: boolean; conversaLigada: boolean; agora: Date },
 ): Promise<string[]> {
   const expira = new Date(p.agora.getTime() + 24 * 60 * 60 * 1000).toISOString();
-  const soVencimento = !propostas.some(ehPromessa);
+  const soVencimento = propostas.every(ehVencimento);
   const pedidos = propostas.map((l) => pedidoDaLeva(l, p.teste));
   // Um insert só (tudo ou nada): pendência criada sem a pergunta contaria como "já pedida" e a conta não seria perguntada.
   const { data, error } = await admin.from("ai_operator_pending_actions").insert(pedidos.map((x) => ({
@@ -282,7 +369,7 @@ export async function pedirSimAoDono(
       session_id: sessao, role: "user", source: "whatsapp", created_at: new Date(t0).toISOString(),
       content: soVencimento
         ? `🤖 Lembretes antes do vencimento (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`
-        : `🤖 Lembretes a clientes — vencimento e promessa (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`,
+        : `🤖 Lembretes a clientes — vencimento, promessa e sinal (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`,
     },
     {
       session_id: sessao, role: "assistant", source: "whatsapp", created_at: new Date(t0 + 1).toISOString(),

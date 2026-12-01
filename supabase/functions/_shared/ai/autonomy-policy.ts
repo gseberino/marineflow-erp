@@ -70,6 +70,8 @@ export const NEVER_AUTONOMOUS = new Set<string>([
   "enviar_lembrete_de_vencimento",
   // lembrete da promessa de pagamento (01/12/2026): mensagem a CLIENTE, com valor — sempre com o "sim" dele.
   "enviar_lembrete_de_promessa",
+  // lembrete do sinal (01/12/2026): mensagem a CLIENTE, com valor e chave Pix — sempre com o "sim" dele.
+  "enviar_lembrete_do_sinal",
   // agrupar orçamentos (15/10/2026): cancela os originais e desliga o link do cliente (agrupar), ou cancela o
   // agrupado e perde o que foi editado nele (desagrupar). E a autonomia pularia o resumo — que é onde o
   // reprovado vira a PERGUNTA ao dono. Sempre com o "sim".
