@@ -16,6 +16,20 @@
 //     retrato; a primeira é perguntada agora, as outras encadeiam no "sim"/"não" (comAProximaPendencia, ai-agent).
 // A janela [hoje, hoje + N] (antes era o dia exato): o dia em que o dono estava ocupado, o domingo e o feriado não perdem a
 // conta — a rodada seguinte a pega ("vence em 2 dias").
+//
+// (01/12/2026, cobrança fatia 4b) A MESMA rodada pergunta também o lembrete da PROMESSA de pagamento (véspera e dia da data
+// prometida — _shared/receivables/lembrete-de-promessa.ts): os dois tipos vão numa leva só (uma pergunta por vez no
+// WhatsApp do dono; o "sim"/"não" encadeia o próximo, de qualquer tipo).
+import {
+  ACAO_DO_LEMBRETE_DE_PROMESSA,
+  cartaoDoLembreteDePromessa,
+  type LembreteDePromessa,
+  lembreteDePromessaRecusado,
+  montarLembreteDePromessa,
+  referenciaDaPromessa,
+  retratoDoLembreteDePromessa,
+  tituloDoLembreteDePromessa,
+} from "../_shared/receivables/lembrete-de-promessa.ts";
 import {
   ACAO_DO_LEMBRETE_DE_VENCIMENTO,
   cartaoDoLembreteDeVencimento,
@@ -23,6 +37,7 @@ import {
   lembreteRecusado,
   lerPreLeituraDoVencimento,
   montarLembreteDeVencimento,
+  type PreLeituraDoVencimento,
   retratoDoLembreteDeVencimento,
   somarDias,
 } from "../_shared/receivables/lembrete-de-vencimento.ts";
@@ -110,6 +125,56 @@ export async function proporLembretesDeVencimento(admin: Db, p: { hoje: string; 
   return { propostas: propostas.slice(0, MAX_LEMBRETES_POR_RODADA), pulados, jaPedidas: contas.length - novas.length, nasceramNoDia };
 }
 
+// ── a rodada da promessa ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface RodadaDaPromessa {
+  propostas: LembreteDePromessa[];
+  pulados: Array<{ contato: string; motivo: string }>;
+  jaPedidas: number;
+}
+
+/**
+ * As promessas para amanhã (véspera) e para hoje (dia), menos: a registrada hoje (o cliente acabou de combinar — não se
+ * lembra no mesmo dia em que prometeu) e a que já teve pedido ao dono nesta etapa (decidido ou esperando; o que venceu
+ * sem resposta não conta). Cada uma passa por montarLembreteDePromessa. Leitura que falha LANÇA.
+ */
+export async function proporLembretesDePromessa(admin: Db, p: { hoje: string; agora?: Date; pre?: PreLeituraDoVencimento }): Promise<RodadaDaPromessa> {
+  const amanha = somarDias(p.hoje, 1);
+  const lidas = await ler<Array<{ id: string; promised_date: string; created_at: string }>>(
+    admin.from("collection_contacts").select("id, promised_date, created_at")
+      .eq("contact_type", "payment_promised").in("promised_date", [p.hoje, amanha]).order("created_at", { ascending: true }).limit(200),
+    "as promessas de hoje e de amanhã",
+  ) ?? [];
+  const contatos = lidas.filter((c) => diaLocal(new Date(c.created_at)) < p.hoje);
+  if (!contatos.length) return { propostas: [], pulados: [], jaPedidas: 0 };
+
+  const pedidos = await ler<Array<{ payload: Record<string, unknown> | null; status: string | null; expires_at: string | null }>>(
+    admin.from("ai_operator_pending_actions").select("payload, status, expires_at")
+      .eq("action_name", ACAO_DO_LEMBRETE_DE_PROMESSA).in("payload->>contato_id", contatos.map((c) => c.id)),
+    "os pedidos de lembrete de promessa já feitos",
+  ) ?? [];
+  const agora = (p.agora ?? new Date()).toISOString();
+  const jaPedido = new Set<string>();
+  for (const x of pedidos) {
+    if (x.status === "expired" || (x.status === "pending" && !!x.expires_at && x.expires_at < agora)) continue;
+    const etapa = String((x.payload?.[CHAVE_DO_RETRATO] as Record<string, unknown> | undefined)?.etapa ?? "");
+    jaPedido.add(`${String(x.payload?.contato_id ?? "")}:${etapa}`);
+  }
+  const novas = contatos.filter((c) => !jaPedido.has(`${c.id}:${String(c.promised_date).slice(0, 10) === p.hoje ? "dia" : "vespera"}`));
+  if (!novas.length) return { propostas: [], pulados: [], jaPedidas: contatos.length };
+
+  const pre = p.pre ?? await lerPreLeituraDoVencimento(admin);
+  const propostas: LembreteDePromessa[] = [];
+  const pulados: Array<{ contato: string; motivo: string }> = [];
+  for (const c of novas) {
+    const l = await montarLembreteDePromessa(admin, admin, { contato_id: c.id }, pre);
+    if (lembreteDePromessaRecusado(l)) pulados.push({ contato: c.id, motivo: l.error });
+    else propostas.push(l);
+  }
+  return { propostas, pulados, jaPedidas: contatos.length - novas.length };
+}
+
+
 /** O título da pendência (o que o sino e o "próximo pedido" mostram). */
 export function tituloDoLembreteDeVencimento(l: LembreteDeVencimento): string {
   return `Lembrete de vencimento para ${l.nomeDoCliente}`;
@@ -128,26 +193,74 @@ export function referenciaDoVencimento(l: LembreteDeVencimento): string {
   return `[lembrete de vencimento — ${ACAO_DO_LEMBRETE_DE_VENCIMENTO}: receivable_id=${l.conta.id}]`;
 }
 
+/** Um pedido da leva, de qualquer tipo: o que vira pendência e pergunta. */
+interface PedidoDaLeva {
+  acao: string;
+  motivoDoRisco: string;
+  titulo: string;
+  cartao: string;
+  payload: Record<string, unknown>;
+  referencia: string;
+  /** a conta ou a promessa, para o registro */
+  alvo: string;
+}
+
+const ehPromessa = (l: LembreteDeVencimento | LembreteDePromessa): l is LembreteDePromessa => "contatoId" in l;
+
+function pedidoDaLeva(l: LembreteDeVencimento | LembreteDePromessa, teste: boolean): PedidoDaLeva {
+  if (ehPromessa(l)) {
+    return {
+      acao: ACAO_DO_LEMBRETE_DE_PROMESSA,
+      motivoDoRisco: "Mensagem a cliente em nome da empresa, com valor (lembrete da promessa de pagamento).",
+      titulo: tituloDoLembreteDePromessa(l),
+      cartao: cartaoDoLembreteDePromessa(l, { teste }),
+      payload: { contato_id: l.contatoId, [CHAVE_DO_RETRATO]: retratoDoLembreteDePromessa(l) },
+      referencia: referenciaDaPromessa(l),
+      alvo: l.contatoId,
+    };
+  }
+  return {
+    acao: ACAO_DO_LEMBRETE_DE_VENCIMENTO,
+    motivoDoRisco: "Mensagem a cliente em nome da empresa, com valor (lembrete antes do vencimento).",
+    titulo: tituloDoLembreteDeVencimento(l),
+    cartao: cartaoDoLembreteDeVencimento(l, { teste }),
+    payload: { receivable_id: l.conta.id, [CHAVE_DO_RETRATO]: retratoDoLembreteDeVencimento(l) },
+    referencia: referenciaDoVencimento(l),
+    alvo: l.conta.id,
+  };
+}
+
+/** A pergunta da primeira de uma leva que tem promessa (só vencimento: perguntaDoVencimento, o texto de sempre). */
+export function perguntaDaLeva(l: LembreteDeVencimento | LembreteDePromessa, teste: boolean, total: number): string {
+  if (!ehPromessa(l) && total === 1) return perguntaDoVencimento(l, teste, total);
+  const cabeca = total > 1 ? `Lembretes a clientes para aprovar hoje: ${total}. O primeiro:\n\n` : "";
+  const cartao = ehPromessa(l) ? cartaoDoLembreteDePromessa(l, { teste }) : cartaoDoLembreteDeVencimento(l, { teste });
+  return `${cabeca}Posso mandar este lembrete a ${l.nomeDoCliente}?\n\n${cartao}\n\n` +
+    `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high")}`;
+}
+
 /** Cria as pendências (na ordem), guarda a primeira na sessão, deixa o histórico e pergunta a primeira ao dono. */
 export async function pedirSimAoDono(
   admin: Db,
   dono: { id: string; phone: string },
   sessao: string,
   metadata: Record<string, unknown>,
-  propostas: LembreteDeVencimento[],
+  propostas: Array<LembreteDeVencimento | LembreteDePromessa>,
   p: { teste: boolean; conversaLigada: boolean; agora: Date },
 ): Promise<string[]> {
   const expira = new Date(p.agora.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const soVencimento = !propostas.some(ehPromessa);
+  const pedidos = propostas.map((l) => pedidoDaLeva(l, p.teste));
   // Um insert só (tudo ou nada): pendência criada sem a pergunta contaria como "já pedida" e a conta não seria perguntada.
-  const { data, error } = await admin.from("ai_operator_pending_actions").insert(propostas.map((l) => ({
+  const { data, error } = await admin.from("ai_operator_pending_actions").insert(pedidos.map((x) => ({
     session_id: sessao,
     requested_by_user_id: dono.id,
-    action_name: ACAO_DO_LEMBRETE_DE_VENCIMENTO,
+    action_name: x.acao,
     risk_level: "high",
-    risk_reason: "Mensagem a cliente em nome da empresa, com valor (lembrete antes do vencimento).",
-    title: tituloDoLembreteDeVencimento(l),
-    summary: cartaoDoLembreteDeVencimento(l, { teste: p.teste }),
-    payload: { receivable_id: l.conta.id, [CHAVE_DO_RETRATO]: retratoDoLembreteDeVencimento(l) },
+    risk_reason: x.motivoDoRisco,
+    title: x.titulo,
+    summary: x.cartao,
+    payload: x.payload,
     status: "pending",
     expires_at: expira,
   }))).select("id");
@@ -155,7 +268,7 @@ export async function pedirSimAoDono(
   if (error || ids.length !== propostas.length) throw new Error(`Falha ao criar os pedidos do lembrete: ${error?.message ?? "sem id"}`);
 
   const primeira = propostas[0];
-  const pergunta = perguntaDoVencimento(primeira, p.teste, propostas.length);
+  const pergunta = soVencimento ? perguntaDoVencimento(primeira as LembreteDeVencimento, p.teste, propostas.length) : perguntaDaLeva(primeira, p.teste, propostas.length);
   const { error: eS } = await admin.from("ai_operator_sessions").update({
     metadata: { ...metadata, pending_confirm_action_id: ids[0], pin_attempts: 0, pendencia_herdada: false },
     last_activity_at: p.agora.toISOString(),
@@ -167,23 +280,29 @@ export async function pedirSimAoDono(
   const { error: eH } = await admin.from("ai_operator_messages").insert([
     {
       session_id: sessao, role: "user", source: "whatsapp", created_at: new Date(t0).toISOString(),
-      content: `🤖 Lembretes antes do vencimento (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`,
+      content: soVencimento
+        ? `🤖 Lembretes antes do vencimento (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`
+        : `🤖 Lembretes a clientes — vencimento e promessa (aviso automático da rotina receivable-reminders): ${propostas.length} para aprovar.`,
     },
     {
       session_id: sessao, role: "assistant", source: "whatsapp", created_at: new Date(t0 + 1).toISOString(),
-      content: `${pergunta}\n\n${propostas.map(referenciaDoVencimento).join("\n")}`,
+      content: `${pergunta}\n\n${pedidos.map((x) => x.referencia).join("\n")}`,
     },
   ]);
   if (eH) console.error("[receivable-reminders] histórico não gravado", eH.message);
   // A pergunta é a confirmação de uma pendência do assistente: entra no registro como tal (o "sim"/"não" vai para ela).
   await enviarComRegistro(
     admin, dono.phone, pergunta,
-    { acao: "registrar", tipo: "confirmacao", referencia_id: ids[0], titulo: tituloDoLembreteDeVencimento(primeira) },
+    { acao: "registrar", tipo: "confirmacao", referencia_id: ids[0], titulo: pedidos[0].titulo },
     { ligada: p.conversaLigada, origem: "assistente" },
   );
   await admin.from("ai_operator_audit").insert({
-    session_id: sessao, actor_user_id: dono.id, actor_kind: "system", event_type: "lembretes_de_vencimento:propostos",
-    event_category: "data", payload: { pendencias: ids, contas: propostas.map((l) => l.conta.id) },
+    session_id: sessao, actor_user_id: dono.id, actor_kind: "system",
+    event_type: soVencimento ? "lembretes_de_vencimento:propostos" : "lembretes_a_clientes:propostos",
+    event_category: "data",
+    payload: soVencimento
+      ? { pendencias: ids, contas: propostas.map((l) => (l as LembreteDeVencimento).conta.id) }
+      : { pendencias: ids, alvos: pedidos.map((x) => ({ acao: x.acao, id: x.alvo })) },
   });
   return ids;
 }

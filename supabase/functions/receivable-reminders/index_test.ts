@@ -19,9 +19,14 @@ Deno.test("antes das 09:30 a rodada volta (fora_da_janela) antes de criar o clie
   assert(guarda < fonte.indexOf("const admin = createClient("), "a guarda vem antes de qualquer leitura");
 });
 
-Deno.test("interruptor, modo de teste sem número e dia útil antes de propor", () => {
-  const propor = fonte.indexOf("await proporLembretesDeVencimento(");
-  for (const trecho of ["if (!ligado(settings.lembrete_vencimento_ativo))", "if (modoDeTesteSemNumero(settings))", 'admin.rpc("agenda_dia_util"']) {
+Deno.test("interruptores, modo de teste sem número e dia útil antes de propor (vencimento e promessa)", () => {
+  const propor = Math.min(fonte.indexOf("await proporLembretesDeVencimento("), fonte.indexOf("await proporLembretesDePromessa("));
+  for (const trecho of [
+    "const vencimentoLigado = ligado(settings.lembrete_vencimento_ativo);",
+    "const promessaLigada = ligado(settings.lembrete_promessa_ativo);",
+    "if (!vencimentoLigado && !promessaLigada) return jr({ ok: true, desligado: true });",
+    "if (modoDeTesteSemNumero(settings))", 'admin.rpc("agenda_dia_util"',
+  ]) {
     const i = fonte.indexOf(trecho);
     assert(i > 0 && i < propor, trecho);
   }

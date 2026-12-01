@@ -84,7 +84,7 @@ export function rotuloDaCobranca(c: CobrancaLida): string {
  */
 export async function acharCobranca(
   cliente: ToolCtx["sb"], args: Record<string, unknown>,
-): Promise<{ cobranca: CobrancaLida } | { error: string }> {
+): Promise<{ cobranca: CobrancaLida } | { error: string; nenhuma?: boolean }> {
   const id = alvoDoRetrato(lerRetrato(args), "cobranca_id") ?? (ehUuid(args.cobranca_id) ? String(args.cobranca_id).trim() : null);
   if (id) {
     const { data, error } = await cliente.from("collections").select(CAMPOS).eq("id", id).maybeSingle();
@@ -115,7 +115,7 @@ export async function acharCobranca(
   if (achadas.length > 1) {
     return { error: `Há ${achadas.length} cobranças abertas com ${dito}: ${achadas.slice(0, 6).map((c) => `${rotuloDaCobranca(c)} [cobranca_id ${c.id}]`).join("; ")}. Pergunte qual.` };
   }
-  return { error: `Nenhuma cobrança aberta com ${dito}. Para criar uma, use criar_cobranca.` };
+  return { error: `Nenhuma cobrança aberta com ${dito}. Para criar uma, use criar_cobranca.`, nenhuma: true };
 }
 
 // ── Criar ─────────────────────────────────────────────────────────────────────────────────────────
@@ -263,6 +263,78 @@ export async function resolverNovaCobranca(cliente: ToolCtx["sb"], args: Record<
   };
 }
 
+// ── A cobrança que nasce da promessa ───────────────────────────────────────────────────────────────
+// (01/12/2026, dono: "3. Promessa de cliente sem cobrança aberta: opção A, criar a cobrança na hora a partir das contas
+// vencidas, na mesma confirmação.") Só existiam 10 cobranças: "o Jorge prometeu pagar dia 5" caía em "Nenhuma cobrança
+// aberta". Agora, sem cobrança aberta do cliente, a cobrança nasce da conta VENCIDA mais antiga dele (ou da OS dita),
+// ligada à conta como em criar_cobranca da OS (segue o saldo e o vencimento dela e fica paga sozinha), e a promessa é
+// registrada nela. A promessa vale para o cliente: as outras vencidas aparecem no cartão.
+
+export interface CobrancaDaPromessa {
+  nova: NovaCobranca;
+  /** a conta de onde a cobrança nasce */
+  contaId: string;
+  /** outras contas vencidas do cliente, além dessa */
+  outras: number;
+  /** o saldo vencido do cliente, somando todas */
+  totalVencido: number;
+}
+
+const hojeEmBrasiliaDaCobranca = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+
+export async function cobrancaDaPromessa(cliente: ToolCtx["sb"], args: Record<string, unknown>): Promise<CobrancaDaPromessa | { error: string }> {
+  const dito = typeof args.cliente === "string" ? args.cliente.trim() : "";
+  if (!dito) return { error: "Nenhuma cobrança aberta encontrada. De qual cliente é a promessa? Diga o nome." };
+  const primeira = dito.split(/\s+/).find((p) => p.length >= 2) ?? dito;
+  const { data: achados, error: eCli } = await cliente.from("clients").select("id, name").ilike("name", `%${primeira}%`).limit(200);
+  if (eCli) return { error: `Não consegui ler os clientes (${mensagemDoBanco(eCli)}). Diga que a consulta falhou.` };
+  const escolha = escolherPorNome(dito, ((achados ?? []) as Array<{ id: string; name: string }>).map((c) => ({ ...c, nome: c.name })));
+  if ("ambiguo" in escolha) return { error: `Qual cliente: ${escolha.ambiguo.map((c) => c.name).join(" ou ")}?` };
+  if ("nenhum" in escolha) return { error: `Não achei o cliente "${dito}". Diga o nome como está no cadastro.` };
+  const cli = escolha.achado;
+
+  const { data: lidas, error: eContas } = await cliente.from("receivables")
+    .select("id, service_order_id, due_date, balance_amount, is_deposit, status")
+    .eq("client_id", cli.id).in("status", ["pending", "partially_paid"]).order("due_date", { ascending: true }).limit(200);
+  if (eContas) return { error: `Não consegui ler as contas a receber de ${cli.name} (${mensagemDoBanco(eContas)}). Diga que a consulta falhou.` };
+  const hoje = hojeEmBrasiliaDaCobranca();
+  let vencidas = ((lidas ?? []) as Array<{ id: string; service_order_id: string | null; due_date: string | null; balance_amount: number | string | null; is_deposit: boolean | null }>)
+    .filter((c) => !c.is_deposit && Number(c.balance_amount ?? 0) > 0 && !!c.due_date && String(c.due_date).slice(0, 10) < hoje)
+    .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)) || a.id.localeCompare(b.id)); // a mais antiga primeiro
+  if (!vencidas.length) {
+    return { error: `${cli.name} não tem cobrança aberta nem conta vencida em aberto: não há do que registrar a promessa. Se é de uma conta que ainda vai vencer, não precisa: o lembrete antes do vencimento já cuida dela.` };
+  }
+  const totalVencido = Math.round(vencidas.reduce((s, c) => s + Number(c.balance_amount ?? 0), 0) * 100) / 100;
+  if (args.os) {
+    const o = await ordemDita(cliente, args.os);
+    if (ehErro(o)) return o;
+    const daOs = vencidas.filter((c) => c.service_order_id === o.ordem.id);
+    if (!daOs.length) return { error: `A ${o.ordem.service_order_number} não tem conta vencida em aberto de ${cli.name}.` };
+    vencidas = [...daOs, ...vencidas.filter((c) => c.service_order_id !== o.ordem.id)];
+  }
+  const conta = vencidas[0];
+  if (!conta.service_order_id) {
+    return { error: `A conta vencida de ${cli.name} não é de uma OS: crie a cobrança pela tela (Cobranças) e registre a promessa nela.` };
+  }
+  const { data: os, error: eOs } = await cliente.from("service_orders").select("service_order_number").eq("id", conta.service_order_id).maybeSingle();
+  if (eOs) return { error: `Não consegui ler a OS da conta (${mensagemDoBanco(eOs)}).` };
+  if (!os?.service_order_number) return { error: "A OS da conta vencida não foi encontrada: crie a cobrança pela tela." };
+  const nova = await resolverNovaCobranca(cliente, { os: os.service_order_number, receivable_id: conta.id });
+  if (ehErro(nova)) return nova;
+  // A promessa não aceita valor/vencimento ditos: a cobrança segue a conta. O aviso de "não vale" não se aplica.
+  return { nova: { ...nova, aviso: null }, contaId: conta.id, outras: vencidas.length - 1, totalVencido };
+}
+
+/** As linhas do cartão quando a promessa cria a cobrança. */
+function linhasDaCobrancaDaPromessa(p: CobrancaDaPromessa): string[] {
+  const n = p.nova;
+  return [
+    `Criar a cobrança e registrar a promessa: *${n.cliente}* · ${n.os ?? String(n.linha.description)} · *${brl.format(Number(n.linha.amount))}* · venceu ${ddmm(String(n.linha.due_date))}`,
+    "- O cliente não tinha cobrança aberta: ela nasce da conta vencida mais antiga dele, ligada à conta (segue o saldo dela e, quando for paga, fica paga sozinha).",
+    p.outras > 0 ? `- Ele tem mais ${p.outras === 1 ? "1 conta vencida" : `${p.outras} contas vencidas`}: no total, ${brl.format(p.totalVencido)} vencidos. A promessa vale para o cliente.` : null,
+  ].filter((l): l is string => !!l);
+}
+
 // ── Resumos da confirmação ────────────────────────────────────────────────────────────────────────
 
 export async function resumirCobranca(ctx: ToolCtx, nome: string, args: Record<string, unknown>): Promise<string | null> {
@@ -279,6 +351,18 @@ export async function resumirCobranca(ctx: ToolCtx, nome: string, args: Record<s
     ].filter(Boolean).join("\n");
   }
   const r = await acharCobranca(ctx.admin, args);
+  if (ehErro(r) && r.nenhuma && nome === "registrar_contato_de_cobranca" && TIPO_DE_CONTATO[String(args.tipo)] === "payment_promised") {
+    const promessa = dataFuturaDita(args.prometeu_em);
+    if (!promessa) return "⚠️ Prometeu pagar quando? Diga a data (sexta, dia 20, dd/mm).";
+    const p = await cobrancaDaPromessa(ctx.admin, args);
+    if (ehErro(p)) return `⚠️ ${p.error}`;
+    return [
+      ...linhasDaCobrancaDaPromessa(p),
+      `- *${ROTULO_DO_CONTATO.payment_promised}* para *${ddmm(promessa)}*${args.observacao ? ` — ${String(args.observacao)}` : ""}`,
+      `- Contato: ${p.nova.contato}`,
+      "- Nada vai ao cliente agora: na véspera e no dia da promessa, se o dinheiro não tiver entrado, eu peço o seu \"sim\" para o lembrete.",
+    ].join("\n");
+  }
   if (ehErro(r)) return `⚠️ ${r.error}`;
   const c = r.cobranca;
   if (nome === "registrar_contato_de_cobranca") {
@@ -406,7 +490,9 @@ export const cobrancaTools: ToolDef[] = [
     description:
       "Registra um CONTATO no histórico de uma cobrança (o 'Registrar contato' da tela): 'liguei para o Flávio, ele prometeu pagar " +
       "sexta' (tipo=prometeu_pagar, prometeu_em='sexta'), 'liguei e não atendeu', 'mandei mensagem', uma anotação. Ache a cobrança pelo " +
-      "cliente/OS/valor ou pelo cobranca_id. Promessas que vencerem sem pagamento aparecem em list_pending_collections(promessas). " +
+      "cliente/OS/valor ou pelo cobranca_id. PROMESSA de cliente SEM cobrança aberta: a mesma chamada cria a cobrança da conta vencida mais " +
+      "antiga dele (ligada à conta) e registra a promessa nela, na mesma confirmação — não chame criar_cobranca antes. " +
+      "Promessas que vencerem sem pagamento aparecem em list_pending_collections(promessas). " +
       "Não registra pagamento (isso é register_payment). Pede confirmação.",
     input_schema: {
       type: "object",
@@ -427,7 +513,13 @@ export const cobrancaTools: ToolDef[] = [
     },
     retratoDaPendencia: async (args, ctx) => {
       const r = await acharCobranca(ctx.admin, args);
-      return ehErro(r) ? null : { cobranca_id: r.cobranca.id };
+      if (!ehErro(r)) return { cobranca_id: r.cobranca.id };
+      // A promessa que cria a cobrança: o retrato fixa a conta de onde ela nasce (mudou até o "sim", não grava).
+      if (r.nenhuma && TIPO_DE_CONTATO[String(args.tipo)] === "payment_promised") {
+        const p = await cobrancaDaPromessa(ctx.admin, args);
+        return ehErro(p) ? null : { receivable_id: p.contaId };
+      }
+      return null;
     },
     async execute(args, ctx) {
       const b = semAcesso(ctx);
@@ -437,16 +529,43 @@ export const cobrancaTools: ToolDef[] = [
       const promessa = tipo === "payment_promised" ? dataFuturaDita(args.prometeu_em) : null;
       if (tipo === "payment_promised" && !promessa) return { error: `Não entendi a data prometida "${String(args.prometeu_em ?? "")}". Use sexta, dia 20 ou dd/mm.` };
       const r = await acharCobranca(ctx.sb, args);
-      if (ehErro(r)) return r;
+      let cobranca: CobrancaLida;
+      let criada = false;
+      if (ehErro(r)) {
+        if (!(r.nenhuma && tipo === "payment_promised")) return r;
+        // A promessa cria a cobrança: quem cria cobrança é só administrador e financeiro.
+        if (!CARGOS_QUE_GRAVAM_COBRANCA.includes(ctx.userRole as Role)) {
+          return { error: "Este cliente não tem cobrança aberta, e só administrador ou financeiro cria a cobrança onde a promessa fica. Nada foi registrado." };
+        }
+        const p = await cobrancaDaPromessa(ctx.sb, args);
+        if (ehErro(p)) return { error: `Nada foi registrado: ${p.error}` };
+        const aprovada = alvoDoRetrato(lerRetrato(args), "receivable_id");
+        if (aprovada && aprovada !== p.contaId) {
+          return { error: "Nada foi registrado: a conta vencida mais antiga do cliente mudou depois do pedido. Peça de novo que eu confiro e mostro." };
+        }
+        const { data, error: eCria } = await ctx.sb.from("collections")
+          .insert({ ...p.nova.linha, created_by: ctx.userId || null }).select(CAMPOS).single();
+        if (eCria || !data) return { error: `Nada foi registrado: não consegui criar a cobrança (${eCria ? mensagemDoBanco(eCria) : "sem retorno"}).` };
+        cobranca = data as CobrancaLida;
+        criada = true;
+      } else {
+        cobranca = r.cobranca;
+      }
       const { error } = await ctx.sb.from("collection_contacts").insert({
-        collection_id: r.cobranca.id, contact_type: tipo,
+        collection_id: cobranca.id, contact_type: tipo,
         notes: typeof args.observacao === "string" && args.observacao.trim() ? args.observacao.trim() : null,
         promised_date: promessa, created_by: ctx.userId || null,
       });
-      if (error) return { error: `Não consegui registrar o contato: ${mensagemDoBanco(error)}` };
+      if (error) {
+        return {
+          error: `Não consegui registrar o contato: ${mensagemDoBanco(error)}` +
+            (criada ? `. A cobrança foi criada (${rotuloDaCobranca(cobranca)}); peça de novo para registrar a promessa nela.` : ""),
+        };
+      }
       return {
-        ok: true, cobranca_id: r.cobranca.id,
-        message: `Registrado na cobrança ${rotuloDaCobranca(r.cobranca)}: ${ROTULO_DO_CONTATO[tipo]}${promessa ? ` para ${ddmm(promessa)}` : ""}.`,
+        ok: true, cobranca_id: cobranca.id, ...(criada ? { cobranca_criada: true } : {}),
+        message: (criada ? `Cobrança criada (${rotuloDaCobranca(cobranca)}) e registrado nela` : `Registrado na cobrança ${rotuloDaCobranca(cobranca)}`) +
+          `: ${ROTULO_DO_CONTATO[tipo]}${promessa ? ` para ${ddmm(promessa)}` : ""}.`,
       };
     },
   },

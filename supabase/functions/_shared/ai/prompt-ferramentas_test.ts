@@ -142,6 +142,8 @@ NAO_SAO_TOOLS.add("conferir_codigo");
 // Baixa que o sistema fez sozinho pelo boleto (24/11/2026): o campo que listar_lancados_sozinhos devolve no recebimento
 // e que vai em desfazer_aprovacao_de_lancamento (o payable_id da conta a pagar já está acima).
 NAO_SAO_TOOLS.add("receivable_id");
+// o id da promessa no lembrete da promessa (01/12/2026)
+NAO_SAO_TOOLS.add("contato_id");
 
 /** A conversa dos comprovantes ligada (F2): as linhas dos CMPs só entram no prompt assim. */
 const CONVERSA_LIGADA = { comprovante_fluxo: "dono", comprovante_conversa: "on" };

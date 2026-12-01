@@ -13,6 +13,9 @@
 // no portão como "fica como está".
 // Interruptor: app_settings.lembrete_vencimento_ativo ('off' desliga; ausente = ligado). ?dry=1 devolve o que seria
 // perguntado e o que ficou de fora, sem gravar nada (a qualquer hora e em qualquer dia).
+//
+// (01/12/2026, cobrança fatia 4b) A rodada pergunta também o lembrete da PROMESSA de pagamento (véspera e dia da data
+// prometida), na MESMA leva. Interruptor próprio: app_settings.lembrete_promessa_ativo ('off' desliga; ausente = ligado).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { verificarCronSecret } from "../_shared/cron-auth.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -24,10 +27,11 @@ import {
   resolveOrCreateWhatsAppSession,
 } from "../_shared/ai/whatsapp-channel.ts";
 import { cartaoDoLembreteDeVencimento } from "../_shared/receivables/lembrete-de-vencimento.ts";
+import { cartaoDoLembreteDePromessa } from "../_shared/receivables/lembrete-de-promessa.ts";
 import { depoisDaJanelaDaManha } from "../_shared/uma-voz/janela.ts";
 import { avisoDosLembretesDeVencimento } from "../_shared/uma-voz/fontes.ts";
 import { portaoDasConfiguracoes, registrarNoPortao } from "../_shared/uma-voz/registrar.ts";
-import { pedirSimAoDono, proporLembretesDeVencimento } from "./propor.ts";
+import { pedirSimAoDono, proporLembretesDePromessa, proporLembretesDeVencimento } from "./propor.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -57,7 +61,9 @@ servirComCors(async (req) => {
     if (eS) throw new Error(`Falha ao ler as configurações: ${eS.message}`);
     const settings: Record<string, string> = {};
     for (const r of (linhas ?? []) as Array<{ key: string; value: unknown }>) settings[r.key] = String(r.value ?? "");
-    if (!ligado(settings.lembrete_vencimento_ativo)) return jr({ ok: true, desligado: true });
+    const vencimentoLigado = ligado(settings.lembrete_vencimento_ativo);
+    const promessaLigada = ligado(settings.lembrete_promessa_ativo);
+    if (!vencimentoLigado && !promessaLigada) return jr({ ok: true, desligado: true });
     // Modo de teste sem número: o envio iria ao cliente de verdade — nem pergunta.
     if (modoDeTesteSemNumero(settings)) return jr({ ok: false, reason: "test_mode_no_number" });
 
@@ -70,7 +76,10 @@ servirComCors(async (req) => {
     }
 
     const diasAntes = parseInt(settings.receivable_reminder_days_before || "3", 10);
-    const rodada = await proporLembretesDeVencimento(admin, { hoje, diasAntes: Number.isFinite(diasAntes) ? diasAntes : 3, agora });
+    const rodada = vencimentoLigado
+      ? await proporLembretesDeVencimento(admin, { hoje, diasAntes: Number.isFinite(diasAntes) ? diasAntes : 3, agora })
+      : { propostas: [], pulados: [], jaPedidas: 0, nasceramNoDia: 0 };
+    const promessas = promessaLigada ? await proporLembretesDePromessa(admin, { hoje, agora }) : { propostas: [], pulados: [], jaPedidas: 0 };
     const teste = numeroDeTesteAtivo(settings) !== null;
     if (dry) {
       return jr({
@@ -79,11 +88,20 @@ servirComCors(async (req) => {
         pulados: rodada.pulados,
         ja_pedidas: rodada.jaPedidas,
         nasceram_no_dia: rodada.nasceramNoDia,
+        promessas: promessas.propostas.map((l) => ({ contato: l.contatoId, cliente: l.nomeDoCliente, cartao: cartaoDoLembreteDePromessa(l, { teste }) })),
+        promessas_puladas: promessas.pulados,
+        promessas_ja_pedidas: promessas.jaPedidas,
       });
     }
     for (const x of rodada.pulados) console.info(`[receivable-reminders] ${x.conta}: ${x.motivo}`);
-    if (!rodada.propostas.length) {
-      return jr({ ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia });
+    for (const x of promessas.pulados) console.info(`[receivable-reminders] promessa ${x.contato}: ${x.motivo}`);
+    // A promessa primeiro: é de hoje ou de amanhã; o vencimento tem a janela de N dias.
+    const todas = [...promessas.propostas, ...rodada.propostas];
+    if (!todas.length) {
+      return jr({
+        ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia,
+        promessas_puladas: promessas.pulados.length, promessas_ja_pedidas: promessas.jaPedidas,
+      });
     }
 
     // Quem aprova: o primeiro admin ativo com o assistente no WhatsApp (o dono). Um só, de propósito: a mesma mensagem em
@@ -93,7 +111,7 @@ servirComCors(async (req) => {
       .order("created_at", { ascending: true }).limit(1);
     if (eD) throw new Error(`Falha ao ler o dono: ${eD.message}`);
     const dono = donos?.[0] ? { id: donos[0].id as string, phone: donos[0].phone_normalized as string } : null;
-    if (!dono) return jr({ ok: true, sem_dono: true, propostas: rodada.propostas.length });
+    if (!dono) return jr({ ok: true, sem_dono: true, propostas: todas.length });
 
     const sessao = await resolveOrCreateWhatsAppSession(admin, dono.phone, dono.id);
     const { data: s } = await admin.from("ai_operator_sessions").select("metadata").eq("id", sessao).maybeSingle();
@@ -102,14 +120,19 @@ servirComCors(async (req) => {
     const conversaLigada = conversaDosComprovantesLigada(settings);
     const ocupado = await donoOcupadoParaPerguntar(admin, { phone: dono.phone, metadata, ligada: conversaLigada, agora });
     if (ocupado.ocupado) {
-      return jr({ ok: true, adiado_por_pergunta: true, por: ocupado.por, propostas: rodada.propostas.length, pulados: rodada.pulados.length });
+      return jr({ ok: true, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length });
     }
 
-    const ids = await pedirSimAoDono(admin, dono, sessao, metadata, rodada.propostas, { teste, conversaLigada, agora });
+    const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, { teste, conversaLigada, agora });
     // Voz única: a rodada que perguntou fica registrada como "fica como está". Nunca lança.
     await registrarNoPortao(admin, portaoDasConfiguracoes(settings).modo, dono.phone,
-      avisoDosLembretesDeVencimento(hoje, agora, ids.length, `Lembretes antes do vencimento para aprovar: ${ids.length}.`), agora);
-    return jr({ ok: true, propostas: ids.length, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas });
+      avisoDosLembretesDeVencimento(hoje, agora, ids.length, promessas.propostas.length
+        ? `Lembretes a clientes para aprovar: ${ids.length}.`
+        : `Lembretes antes do vencimento para aprovar: ${ids.length}.`), agora);
+    return jr({
+      ok: true, propostas: ids.length, promessas: promessas.propostas.length, pulados: rodada.pulados.length + promessas.pulados.length,
+      ja_pedidas: rodada.jaPedidas,
+    });
   } catch (e) {
     console.error("[receivable-reminders] erro", e);
     return jr({ error: String((e as Error)?.message ?? e) }, 500);

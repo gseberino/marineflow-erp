@@ -380,6 +380,68 @@ Deno.test("liguei para o Flávio, ele prometeu pagar sexta: contato 'prometeu pa
   assertStringIncludes(tool(cobrancaTools, "registrar_contato_de_cobranca").preValidar({ tipo: "prometeu_pagar" }, {}).error, "quando");
 });
 
+// (01/12/2026, dono: "3. A") promessa de cliente SEM cobrança aberta: a cobrança nasce da conta vencida mais antiga dele.
+function semCobranca(opcoes: { semVencida?: boolean } = {}) {
+  return banco({
+    service_orders: [
+      { id: "os131", service_order_number: "OS-00131", client_id: "c-jor", grand_total: 1000, status: "completed" },
+      { id: "os136", service_order_number: "OS-00136", client_id: "c-jor", grand_total: 8585.32, status: "completed" },
+    ],
+    receivables: opcoes.semVencida
+      ? [{ id: "r-futura", client_id: "c-jor", service_order_id: "os136", description: "OS-00136 — saldo", amount: 800, balance_amount: 800, due_date: DIAS(5), status: "pending", is_deposit: false }]
+      : [
+        { id: "r-sinal", client_id: "c-jor", service_order_id: "os136", description: "Sinal", amount: 500, balance_amount: 0, due_date: DIAS(-40), status: "paid", is_deposit: true },
+        { id: "r-136", client_id: "c-jor", service_order_id: "os136", description: "OS-00136 — saldo final", amount: 8585.32, balance_amount: 8085.32, due_date: DIAS(-3), status: "partially_paid", is_deposit: false },
+        { id: "r-131", client_id: "c-jor", service_order_id: "os131", description: "OS-00131 — saldo", amount: 1000, balance_amount: 1000, due_date: DIAS(-10), status: "pending", is_deposit: false },
+      ],
+    clients: [{ id: "c-jor", name: "Jorge Girardon", phone: null, whatsapp: "47999998888" }],
+    collection_templates: [{ name: "Padrão", body: "Olá {{nome}}", send_method: "text_link", is_default: true }],
+    collections: [],
+    collection_contacts: [],
+  });
+}
+
+Deno.test("o Jorge prometeu pagar dia X, sem cobrança aberta: o cartão cria a cobrança da vencida mais antiga e registra a promessa", async () => {
+  const db = semCobranca();
+  const args = { cliente: "Jorge", tipo: "prometeu_pagar", prometeu_em: DIAS(4).split("-").reverse().join("/") };
+  const resumo = sem(await resumirCobranca(ctx(db) as never, "registrar_contato_de_cobranca", args));
+  assertStringIncludes(resumo, "Criar a cobrança e registrar a promessa: *Jorge Girardon* · OS-00131");
+  assertStringIncludes(resumo, "Ele tem mais 1 conta vencida: no total, R$");
+  assertStringIncludes(resumo, "9.085,32 vencidos");
+  assertStringIncludes(resumo, "*Prometeu pagar* para");
+  assertStringIncludes(resumo, "eu peço o seu \"sim\" para o lembrete");
+  assertEquals(db.escritas.length, 0);
+  const t = tool(cobrancaTools, "registrar_contato_de_cobranca");
+  assertEquals(await t.retratoDaPendencia(args, ctx(db)), { receivable_id: "r-131" });
+
+  const r = await t.execute({ ...args, [CHAVE_DO_RETRATO]: { receivable_id: "r-131" } }, ctx(db));
+  assertEquals([r.ok, r.cobranca_criada], [true, true], JSON.stringify(r));
+  assertStringIncludes(r.message, "Cobrança criada");
+  const [cob, contato] = db.escritas;
+  assertEquals([cob.tabela, cob.valores.receivable_id, cob.valores.service_order_id, cob.valores.amount, cob.valores.client_id], ["collections", "r-131", "os131", 1000, "c-jor"]);
+  assertEquals([contato.tabela, contato.valores.collection_id, contato.valores.contact_type, contato.valores.promised_date], [
+    "collection_contacts", cob.ids[0], "payment_promised", DIAS(4),
+  ]);
+});
+
+Deno.test("promessa que cria cobrança: conta mudou depois do sim, vendedor, sem conta vencida — nada é gravado", async () => {
+  const args = { cliente: "Jorge", tipo: "prometeu_pagar", prometeu_em: DIAS(4).split("-").reverse().join("/") };
+  const t = tool(cobrancaTools, "registrar_contato_de_cobranca");
+  const mudou = semCobranca();
+  const r1 = await t.execute({ ...args, [CHAVE_DO_RETRATO]: { receivable_id: "r-136" } }, ctx(mudou));
+  assertStringIncludes(r1.error, "mudou depois do pedido");
+  const vendedor = semCobranca();
+  const r2 = await t.execute(args, ctx(vendedor, "seller"));
+  assertStringIncludes(r2.error, "só administrador ou financeiro");
+  const futura = semCobranca({ semVencida: true });
+  const r3 = await t.execute(args, ctx(futura));
+  assertStringIncludes(r3.error, "não tem cobrança aberta nem conta vencida");
+  for (const db of [mudou, vendedor, futura]) assertEquals(db.escritas.length, 0);
+  // contato que não é promessa, sem cobrança: continua a recusa de antes
+  const ligou = await t.execute({ cliente: "Jorge", tipo: "ligou_atendeu" }, ctx(semCobranca()));
+  assertStringIncludes(ligou.error, "Nenhuma cobrança aberta");
+});
+
 Deno.test("cancela a cobrança com motivo: situação e observação; 'paga' não se marca por aqui", async () => {
   const db = cobrancas();
   const r = await tool(cobrancaTools, "alterar_cobranca").execute({ cliente: "Flávio", situacao: "cancelada", motivo: "acertou comigo" }, ctx(db));
