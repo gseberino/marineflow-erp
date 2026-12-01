@@ -3,7 +3,7 @@
 // vencimento) não é perguntada de novo; o que não passa nas travas fica de fora, com o motivo; o pedido ao dono é uma
 // pendência de risco alto com o cartão e o retrato, guardada na conversa, com a referência para o ajuste.
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { MAX_LEMBRETES_POR_RODADA, pedirSimAoDono, perguntaDoVencimento, proporLembretesDeVencimento } from "./propor.ts";
+import { MAX_LEMBRETES_POR_RODADA, nasceuNoDiaEmQueVence, pedirSimAoDono, perguntaDoVencimento, proporLembretesDeVencimento } from "./propor.ts";
 import { relogioDoLembreteDeVencimento } from "../_shared/receivables/lembrete-de-vencimento.ts";
 import { ambiente, conta, CONTA, flavio, FLAVIO, type Linha } from "../_shared/receivables/lembrete-de-vencimento-banco_test.ts";
 
@@ -43,6 +43,29 @@ Deno.test("a janela é de hoje até daqui a N dias: vencida, depois da janela, j
   assertEquals(r.propostas.map((l) => l.conta.id), [id(1), id(2)]);
   assertEquals(r.pulados, []);
   assertStringIncludes(r.propostas[0].texto, "vence *hoje*");
+});
+
+Deno.test("conta que nasceu no dia em que vence (a cobrança da entrega) não é perguntada; a prazo, mesmo de um dia, é", async () => {
+  // dono, 27/11/2026 ("1. A"): a Parcela 1 da OS-00140 nasceu às 10:33 na conclusão e o pedido saiu às 10:40.
+  const db = ambiente({
+    receivables: [
+      conta({ id: id(1), due_date: "2026-11-26", created_at: "2026-11-26T13:33:00Z" }), // 10:33 de hoje em Brasília: fora
+      conta({ id: id(2), due_date: "2026-11-26", created_at: "2026-11-26T01:00:00Z" }), // 22:00 de ONTEM em Brasília: entra
+      conta({ id: id(3), due_date: "2026-11-27", created_at: "2026-11-26T13:00:00Z" }), // a prazo, 1 dia: entra
+      conta({ id: id(4), due_date: "2026-11-26", created_at: null }), // sem a data de criação: não se sabe, entra
+    ],
+  });
+  const r = await proporLembretesDeVencimento(db, { hoje: HOJE, diasAntes: 3 });
+  assertEquals(r.propostas.map((l) => l.conta.id).sort(), [id(2), id(3), id(4)]);
+  assertEquals(r.nasceramNoDia, 1);
+  assertEquals(r.pulados, []);
+});
+
+Deno.test("nasceuNoDiaEmQueVence: o dia é o de Brasília", () => {
+  assert(nasceuNoDiaEmQueVence({ due_date: "2026-11-26", created_at: "2026-11-27T02:30:00Z" })); // 23:30 de 26/11
+  assert(!nasceuNoDiaEmQueVence({ due_date: "2026-11-27", created_at: "2026-11-27T02:30:00Z" }));
+  assert(!nasceuNoDiaEmQueVence({ due_date: "2026-11-26", created_at: "lixo" }));
+  assert(!nasceuNoDiaEmQueVence({ due_date: "2026-11-26" }));
 });
 
 Deno.test("conta já pedida ao dono com o mesmo vencimento não é perguntada de novo; vencimento novo, pedido novo", async () => {
