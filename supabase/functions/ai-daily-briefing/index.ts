@@ -1072,7 +1072,7 @@ servirComCors(async (req) => {
               .map((i) => ({ letra: i.letra, posicao: i.posicao, tipo: i.tipo, nome: i.nome, motivo: i.motivo })),
           }
           : {}),
-        // (01/12/2026, cobrança fatia 4) a lista "a cobrar" de segunda, como sairia hoje (a prévia mostra em qualquer dia)
+        // (01/12/2026, cobrança fatia 4) a lista "a cobrar" do dia, como sairia hoje
         preview_a_cobrar: await lerListaACobrar(admin, hojeBR).then(mensagemACobrar, (e) => `(erro: ${(e as Error).message})`),
       });
     }
@@ -1170,13 +1170,14 @@ servirComCors(async (req) => {
       if (nErr) console.warn("[ai-daily-briefing] sino do vigia falhou:", nErr.message);
     }
 
-    // (01/12/2026, cobrança fatia 4 — dono: "uma mensagem à parte na segunda") no 1º dia útil da semana, a lista "a cobrar"
-    // vai ao dono numa mensagem só dela, 2 min depois da manhã. Nunca derruba a manhã (já está na fila): erro vai ao log.
+    // (01/12/2026, cobrança fatia 4 — dono: "uma mensagem à parte" e "tem que sair TODOS OS DIAS") a lista "a cobrar"
+    // (vencido, vence hoje, vence em 7 dias) vai ao dono numa mensagem só dela, 2 min depois da manhã. Nunca derruba a
+    // manhã (já está na fila): erro vai ao log.
     // O dono é o que a manhã nova leu (só no ramo dela): com o resumo 'antigo' a lista não sai.
     const listaACobrar = await enviarListaACobrar(admin, { agora: now, hoje: hojeBR, dono: donoDaManha });
     if ("erro" in listaACobrar) {
       await logEdgeError(admin, {
-        context: "ai-daily-briefing", action: "cobranca_semanal", message: `lista "a cobrar" de segunda: ${listaACobrar.erro}`, details: {},
+        context: "ai-daily-briefing", action: "cobranca_diaria", message: `lista "a cobrar" do dia: ${listaACobrar.erro}`, details: {},
       });
     }
 

@@ -1,26 +1,31 @@
-// A lista "a cobrar" da semana (cobrança, fatia 4 — dono, 01/12/2026: "2. B, uma mensagem à parte na segunda").
+// A lista "a cobrar" de TODO DIA (cobrança, fatia 4). Dono, 01/12/2026: "2. B, uma mensagem à parte" e depois "Ela tem
+// que sair TODOS OS DIAS, não só na segunda, lembrando o que vence hoje e o que vence na semana, além do que já está
+// vencido. É importante ser lembrado todo dia."
 //
-// No 1º dia útil da semana, logo depois da manhã, o dono recebe UMA mensagem só com quem deve: o vencido em aberto por
-// cliente, menos o dinheiro que já está no Extrato esperando baixa (a MESMA leitura da trava da cobrança,
-// lerDinheiroEsperando, e a MESMA conta da previsão de caixa, aReceberNaPrevisao: a entrada cobre a conta que aponta e
-// depois as do cliente, da mais antiga para a mais nova). Ao lado do nome: a promessa de pagamento registrada e o último
-// aviso de cobrança. Quem tem o vencido todo coberto pelo Extrato fica numa linha à parte ("falta a baixa").
+// Logo depois da manhã, o dono recebe UMA mensagem com três blocos, por cliente:
+//   • Vencido — menos o dinheiro que já está no Extrato esperando baixa (a MESMA leitura da trava da cobrança,
+//     lerDinheiroEsperando, e a MESMA conta da previsão de caixa, aReceberNaPrevisao: a entrada cobre a conta que aponta
+//     e depois as do cliente, da mais antiga para a mais nova). Ao lado do nome: a promessa e o último aviso de cobrança.
+//   • Vence hoje.
+//   • Vence nos próximos 7 dias (de amanhã até hoje + 7).
+// Quem tem tudo coberto pelo Extrato fica numa linha à parte ("falta a baixa").
 //
 // Nada vai ao cliente e nada é baixado: a lista termina com o caminho de sempre ("cobra o Fulano" → o cartão com a
-// mensagem e o "sim"). Sinal fica de fora (nasce pago). Sem vencido = sem mensagem.
-// Interruptor: app_settings.cobranca_lista_semanal = 'off'. Uma por semana: a chave da fila cobranca_semanal:<dia>.
+// mensagem e o "sim"). Sinal fica de fora (nasce pago). Sem nada nos três blocos = sem mensagem.
+// Interruptor: app_settings.cobranca_lista_diaria = 'off'. Uma por dia: a chave da fila cobranca_diaria:<dia>.
 
 import { aReceberNaPrevisao, type ContaParaAPrevisao } from "./a-receber-na-previsao.ts";
 import { type EntradaEsperando, lerDinheiroEsperando } from "./dinheiro-esperando.ts";
-import { brl, ddmm, diasEntre, umaLinha } from "../secretario/base.ts";
-import { diasUteisDaSemana } from "../secretario/turno.ts";
+import { brl, ddmm, diasEntre, nomeDoDia, quandoEmPalavras, somarDias, umaLinha } from "../secretario/base.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
 
-/** No máximo tantas linhas de cliente; o resto vira "e mais N". */
+/** No máximo tantas linhas de cliente por bloco; o resto vira "e mais N". */
 export const MAX_CLIENTES = 10;
-export const CHAVE_DO_INTERRUPTOR = "cobranca_lista_semanal";
+export const CHAVE_DO_INTERRUPTOR = "cobranca_lista_diaria";
+/** "Vence na semana" = de amanhã até hoje + tantos dias. */
+export const DIAS_A_FRENTE = 7;
 /** Promessa mais antiga do que isto (dias antes de hoje) não aparece mais. */
 const PROMESSA_ATE_DIAS_ATRAS = 30;
 
@@ -51,40 +56,82 @@ export interface ClienteACobrar {
   ultimoAviso: string | null;
 }
 
+/** Quem tem conta vencendo hoje ou nos próximos dias (o que falta, sem o que já está no Extrato). */
+export interface ClienteAVencer {
+  clienteId: string | null;
+  nome: string;
+  valor: number;
+  noExtrato: number;
+  contas: number;
+  /** o vencimento mais próximo */
+  vence: string;
+  /** o vencimento mais distante (igual a `vence` com uma conta só) */
+  ultimo: string;
+}
+
 export interface ListaACobrar {
   hoje: string;
+  /** o vencido, por cliente */
   clientes: ClienteACobrar[];
   total: number;
-  /** vencido inteiro já no Extrato: falta só a baixa */
+  venceHoje: ClienteAVencer[];
+  totalHoje: number;
+  /** vence de amanhã até `ate` */
+  venceNaSemana: ClienteAVencer[];
+  totalSemana: number;
+  ate: string;
+  /** tudo (vencido ou vencendo) já no Extrato: falta só a baixa */
   foraPeloExtrato: string[];
 }
 
 const centavos = (v: number) => Math.round((Number(v) || 0) * 100);
 
-/** A regra (pura). `contas`: TODAS as contas abertas (não só as vencidas): a entrada cobre a mais antiga primeiro. */
-export function listaACobrar(
-  contas: ContaAberta[], esperando: EntradaEsperando[], contatos: ContatoDeCobranca[], hoje: string,
-): ListaACobrar {
-  const cobertas = new Map(aReceberNaPrevisao(contas, esperando, hoje).contas.map((c) => [c.id, c]));
-  const porCliente = new Map<string, { nome: string; clienteId: string | null; resta: number; noExtrato: number; contas: number; maisAntiga: string }>();
+interface Grupo { nome: string; clienteId: string | null; resta: number; noExtrato: number; contas: number; maisAntiga: string; maisNova: string }
+
+function agrupar(contas: ContaAberta[], noBancoDe: (id: string) => number, entra: (dia: string) => boolean): Map<string, Grupo> {
+  const porCliente = new Map<string, Grupo>();
   for (const c of contas) {
-    if (!(c.due_date < hoje)) continue; // só o vencido
-    const coberta = cobertas.get(c.id);
-    const noBanco = centavos(coberta?.noBanco ?? 0);
+    if (!entra(c.due_date)) continue;
+    const noBanco = noBancoDe(c.id);
     const resta = Math.max(0, centavos(c.saldo) - noBanco);
     const chave = c.client_id ?? `sem-cliente`;
     const atual = porCliente.get(chave) ?? {
       nome: c.client_id ? (umaLinha(c.nome, 32) || "Cliente sem nome") : "Sem cliente no cadastro",
-      clienteId: c.client_id, resta: 0, noExtrato: 0, contas: 0, maisAntiga: c.due_date,
+      clienteId: c.client_id, resta: 0, noExtrato: 0, contas: 0, maisAntiga: c.due_date, maisNova: c.due_date,
     };
     atual.resta += resta;
     atual.noExtrato += noBanco;
     atual.contas += 1;
     if (c.due_date < atual.maisAntiga) atual.maisAntiga = c.due_date;
+    if (c.due_date > atual.maisNova) atual.maisNova = c.due_date;
     porCliente.set(chave, atual);
   }
+  return porCliente;
+}
 
-  const limitePromessa = somarDiasIso(hoje, -PROMESSA_ATE_DIAS_ATRAS);
+function aVencer(grupos: Map<string, Grupo>, fora: Set<string>): ClienteAVencer[] {
+  const saida: ClienteAVencer[] = [];
+  for (const g of grupos.values()) {
+    if (g.resta <= 0) {
+      if (g.noExtrato > 0) fora.add(g.nome);
+      continue;
+    }
+    saida.push({ clienteId: g.clienteId, nome: g.nome, valor: g.resta / 100, noExtrato: g.noExtrato / 100, contas: g.contas, vence: g.maisAntiga, ultimo: g.maisNova });
+  }
+  return saida.sort((a, b) => a.vence.localeCompare(b.vence) || b.valor - a.valor || a.nome.localeCompare(b.nome));
+}
+
+const somar = (xs: Array<{ valor?: number; aCobrar?: number }>) => xs.reduce((s, c) => s + centavos(c.aCobrar ?? c.valor ?? 0), 0) / 100;
+
+/** A regra (pura). `contas`: TODAS as contas abertas: a entrada do Extrato cobre a mais antiga primeiro. */
+export function listaACobrar(
+  contas: ContaAberta[], esperando: EntradaEsperando[], contatos: ContatoDeCobranca[], hoje: string,
+): ListaACobrar {
+  const cobertas = new Map(aReceberNaPrevisao(contas, esperando, hoje).contas.map((c) => [c.id, c]));
+  const noBancoDe = (id: string) => centavos(cobertas.get(id)?.noBanco ?? 0);
+  const ate = somarDias(hoje, DIAS_A_FRENTE);
+
+  const limitePromessa = somarDias(hoje, -PROMESSA_ATE_DIAS_ATRAS);
   const promessa = new Map<string, string>();
   const aviso = new Map<string, string>();
   for (const k of [...contatos].sort((a, b) => a.em.localeCompare(b.em))) { // o mais novo fica
@@ -96,10 +143,10 @@ export function listaACobrar(
   }
 
   const clientes: ClienteACobrar[] = [];
-  const foraPeloExtrato: string[] = [];
-  for (const g of porCliente.values()) {
+  const fora = new Set<string>();
+  for (const g of agrupar(contas, noBancoDe, (d) => d < hoje).values()) {
     if (g.resta <= 0) {
-      if (g.noExtrato > 0) foraPeloExtrato.push(g.nome);
+      if (g.noExtrato > 0) fora.add(g.nome);
       continue;
     }
     clientes.push({
@@ -110,14 +157,12 @@ export function listaACobrar(
     });
   }
   clientes.sort((a, b) => b.aCobrar - a.aCobrar || a.nome.localeCompare(b.nome));
-  const total = clientes.reduce((s, c) => s + centavos(c.aCobrar), 0) / 100;
-  return { hoje, clientes, total, foraPeloExtrato: foraPeloExtrato.sort((a, b) => a.localeCompare(b)) };
-}
-
-function somarDiasIso(dia: string, n: number): string {
-  const d = new Date(`${dia}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  const venceHoje = aVencer(agrupar(contas, noBancoDe, (d) => d === hoje), fora);
+  const venceNaSemana = aVencer(agrupar(contas, noBancoDe, (d) => d > hoje && d <= ate), fora);
+  return {
+    hoje, clientes, total: somar(clientes), venceHoje, totalHoje: somar(venceHoje), venceNaSemana, totalSemana: somar(venceNaSemana), ate,
+    foraPeloExtrato: [...fora].sort((a, b) => a.localeCompare(b)),
+  };
 }
 
 const plural = (n: number, um: string, varios: string) => (n === 1 ? `1 ${um}` : `${n} ${varios}`);
@@ -130,12 +175,28 @@ function primeiroNome(nome: string): string {
   return nome.split(/[\s–-]+/)[0] || nome;
 }
 
-/** O texto da mensagem. Sem ninguém a cobrar e sem ninguém esperando baixa = null (não sai mensagem). */
+const minusculo = (dia: string) => nomeDoDia(dia).toLowerCase();
+
+function linhasAVencer(xs: ClienteAVencer[], hoje: string, comDia: boolean): string[] {
+  const linhas = xs.slice(0, MAX_CLIENTES).map((c) => {
+    const quando = comDia ? quandoEmPalavras(c.vence, hoje) : "";
+    const detalhe = [
+      c.contas > 1 ? `${c.contas} contas${comDia ? `, ${c.ultimo === c.vence ? "" : "a 1ª "}${quando}` : ""}` : quando,
+      c.noExtrato > 0 ? `${brl(c.noExtrato)} já no Extrato` : "",
+    ].filter(Boolean);
+    return `• ${c.nome} — ${brl(c.valor)}${detalhe.length ? ` (${detalhe.join(" · ")})` : ""}`;
+  });
+  const resto = xs.slice(MAX_CLIENTES);
+  if (resto.length) linhas.push(`• e mais ${resto.length} (${brl(somar(resto))})`);
+  return linhas;
+}
+
+/** O texto da mensagem. Nada vencido, nada vencendo e ninguém esperando baixa = null (não sai mensagem). */
 export function mensagemACobrar(l: ListaACobrar): string | null {
-  if (!l.clientes.length && !l.foraPeloExtrato.length) return null;
-  const linhas: string[] = [`*A cobrar — semana de ${ddmm(l.hoje)}*`];
+  if (!l.clientes.length && !l.venceHoje.length && !l.venceNaSemana.length && !l.foraPeloExtrato.length) return null;
+  const linhas: string[] = [`*A cobrar — ${minusculo(l.hoje)}, ${ddmm(l.hoje)}*`];
   if (l.clientes.length) {
-    linhas.push(`Vencido em aberto: ${brl(l.total)} (${plural(l.clientes.length, "cliente", "clientes")}).`);
+    linhas.push("", `*Vencido:* ${brl(l.total)} (${plural(l.clientes.length, "cliente", "clientes")})`);
     for (const c of l.clientes.slice(0, MAX_CLIENTES)) {
       const atraso = c.contas === 1
         ? `venceu há ${plural(c.maiorAtraso, "dia", "dias")}`
@@ -148,15 +209,24 @@ export function mensagemACobrar(l: ListaACobrar): string | null {
       linhas.push(`• ${c.nome} — ${brl(c.aCobrar)} (${atraso})${extras.length ? ` · ${extras.join(" · ")}` : ""}`);
     }
     const resto = l.clientes.slice(MAX_CLIENTES);
-    if (resto.length) linhas.push(`• e mais ${resto.length} (${brl(resto.reduce((s, c) => s + centavos(c.aCobrar), 0) / 100)})`);
+    if (resto.length) linhas.push(`• e mais ${resto.length} (${brl(somar(resto))})`);
   } else {
-    linhas.push("Ninguém para cobrar: todo o vencido já está no Extrato.");
+    linhas.push("", "*Vencido:* nada em aberto.");
+  }
+  if (l.venceHoje.length) {
+    linhas.push("", `*Vence hoje:* ${brl(l.totalHoje)} (${plural(l.venceHoje.length, "cliente", "clientes")})`, ...linhasAVencer(l.venceHoje, l.hoje, false));
+  }
+  if (l.venceNaSemana.length) {
+    linhas.push(
+      "", `*Vence até ${minusculo(l.ate)}, ${ddmm(l.ate)}:* ${brl(l.totalSemana)} (${plural(l.venceNaSemana.length, "cliente", "clientes")})`,
+      ...linhasAVencer(l.venceNaSemana, l.hoje, true),
+    );
   }
   if (l.foraPeloExtrato.length) {
-    linhas.push(`Fora da lista — o dinheiro já está no Extrato, falta a baixa: ${juntar(l.foraPeloExtrato)}.`);
+    linhas.push("", `Fora da lista — o dinheiro já está no Extrato, falta a baixa: ${juntar(l.foraPeloExtrato)}.`);
   }
   const exemplo = l.clientes.find((c) => c.clienteId);
-  if (exemplo) linhas.push(`Para cobrar: *cobra o ${primeiroNome(exemplo.nome)}* — eu mostro a mensagem antes de mandar.`);
+  if (exemplo) linhas.push("", `Para cobrar: *cobra o ${primeiroNome(exemplo.nome)}* — eu mostro a mensagem antes de mandar.`);
   return linhas.join("\n");
 }
 
@@ -211,44 +281,38 @@ export async function lerListaACobrar(admin: Db, hoje: string): Promise<ListaACo
   return listaACobrar(contas, esperando, contatos, hoje);
 }
 
-/** É o 1º dia útil da semana (seg–sex, sem feriado)? */
-export function ehDiaDaLista(hoje: string): boolean {
-  return diasUteisDaSemana(hoje)[0] === hoje;
-}
-
 export type ResultadoDaLista =
-  | { pulou: "nao_e_o_dia" | "desligada" | "sem_dono" | "sem_vencido" | "ja_foi" }
-  | { enviada: number }
+  | { pulou: "desligada" | "sem_dono" | "sem_nada" | "ja_foi" }
+  | { enviada: { vencido: number; hoje: number; semana: number } }
   | { erro: string };
 
 /**
- * O passo da manhã: no 1º dia útil, enfileira a lista para o dono, 2 minutos depois da manhã (chega depois dela). NUNCA
+ * O passo da manhã: todo dia, enfileira a lista para o dono, 2 minutos depois da manhã (chega depois dela). NUNCA
  * lança: a manhã já saiu e não pode cair por causa da lista. O erro volta no resultado (quem chama registra).
  */
 export async function enviarListaACobrar(admin: Db, p: { agora: Date; hoje: string; dono: { phone: string } | null }): Promise<ResultadoDaLista> {
   try {
-    if (!ehDiaDaLista(p.hoje)) return { pulou: "nao_e_o_dia" };
     const { data: chave, error: eC } = await admin.from("app_settings").select("value").eq("key", CHAVE_DO_INTERRUPTOR).maybeSingle();
     if (eC) throw new Error(`não consegui ler ${CHAVE_DO_INTERRUPTOR} (${eC.message})`);
     if (String(chave?.value ?? "").trim().toLowerCase() === "off") return { pulou: "desligada" };
     if (!p.dono?.phone) return { pulou: "sem_dono" };
     const lista = await lerListaACobrar(admin, p.hoje);
     const texto = mensagemACobrar(lista);
-    if (!texto) return { pulou: "sem_vencido" };
+    if (!texto) return { pulou: "sem_nada" };
     const { error } = await admin.from("whatsapp_send_queue").insert({
       phone_normalized: p.dono.phone,
       message: texto,
-      source: "cobranca_semanal",
+      source: "cobranca_diaria",
       priority: 4,
       max_attempts: 10,
       scheduled_for: new Date(p.agora.getTime() + 2 * 60_000).toISOString(),
-      dedupe_key: `cobranca_semanal:${p.hoje}`,
+      dedupe_key: `cobranca_diaria:${p.hoje}`,
     });
     if (error) {
       if ((error as { code?: string }).code === "23505") return { pulou: "ja_foi" };
       throw new Error(`a fila recusou a lista (${error.message ?? error})`);
     }
-    return { enviada: lista.clientes.length };
+    return { enviada: { vencido: lista.clientes.length, hoje: lista.venceHoje.length, semana: lista.venceNaSemana.length } };
   } catch (e) {
     return { erro: String((e as { message?: unknown })?.message ?? e).slice(0, 300) };
   }
