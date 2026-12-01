@@ -2,7 +2,7 @@
 // Os casos saem do dado real de 24/11 (nomes trocados por letras).
 import { assertEquals, assertRejects } from "jsr:@std/assert";
 import {
-  contaApontada, contasApontadas, dinheiroEsperando, esperandoDaConta, lerDinheiroEsperando,
+  contaApontada, contasApontadas, dinheiroEsperando, esperandoDaConta, lerDinheiroEsperando, pagamentoApontado,
   type ContaAberta, type EntradaDaFila,
 } from "./dinheiro-esperando.ts";
 
@@ -155,4 +155,40 @@ Deno.test("lerDinheiroEsperando: sem conta apontada não lê as contas; erro de 
   await assertRejects(() => lerDinheiroEsperando(banco({}, ["finance_review_queue"])), Error, "Não consegui ler os Pix que esperam no Extrato");
   const comVinculo = { finance_review_queue: [{ status: "pending", kind: "create_receivable", suggested_client_id: null, suggested_amount: 10, suggested_date: null, title: "", vinculo_sugerido: vinculo("receivable", "r1") }] };
   await assertRejects(() => lerDinheiroEsperando(banco(comVinculo, ["receivables"])), Error, "Não consegui ler as contas que as entradas do Extrato apontam");
+});
+
+// ── pagamento já lançado (01/12/2026: o Pix da DAFNY DAMAREM no Jorge Girardon, OS-00136) ─────────────────────────────
+const jaLancado = (pagamentoId: string) => ({ principal: { tipo: "existing_payment", id: pagamentoId, lancamentoId: "r-jorge", jaLancado: true }, alternativas: [] });
+
+Deno.test("pagamentoApontado: só o vínculo principal do tipo pagamento já lançado, com código", () => {
+  assertEquals(pagamentoApontado(jaLancado("pg1")), "pg1");
+  assertEquals(pagamentoApontado(vinculo("receivable", "r1")), null);
+  assertEquals(pagamentoApontado({ principal: { tipo: "existing_payment", id: "" } }), null);
+  assertEquals(pagamentoApontado(null), null);
+});
+
+Deno.test("entrada que é a prova de um pagamento já lançado sem linha do banco, do mesmo valor: não conta de novo", () => {
+  const e = entrada({ suggested_client_id: "jorge", suggested_amount: 500, vinculo_sugerido: jaLancado("pg1") });
+  assertEquals(dinheiroEsperando([e], [], new Map([["pg1", 500]])), []);
+  // pagamento já com linha do banco (fora do mapa), de outro valor, ou sem o mapa: continua contando (lado seguro)
+  assertEquals(dinheiroEsperando([e], []).length, 1);
+  assertEquals(dinheiroEsperando([e], [], new Map([["pg1", 450]])).length, 1);
+  assertEquals(dinheiroEsperando([e], [], new Map([["outro", 500]])).length, 1);
+});
+
+Deno.test("lerDinheiroEsperando: lê os pagamentos apontados; só o sem linha do banco tira a entrada; erro LANÇA", async () => {
+  const fila = (cliente: string, pg: string) => ({
+    status: "pending", kind: "create_receivable", suggested_client_id: cliente, suggested_amount: 500, suggested_date: "2026-11-27", title: "Receita", vinculo_sugerido: jaLancado(pg),
+  });
+  const db = banco({
+    finance_review_queue: [fila("jorge", "pg-sem-banco"), fila("ana", "pg-com-banco"), fila("beto", "pg-que-nao-existe")],
+    payments: [
+      { id: "pg-sem-banco", amount: "500.00", bank_transaction_id: null },
+      { id: "pg-com-banco", amount: "500.00", bank_transaction_id: "bt-outra" },
+    ],
+  });
+  assertEquals((await lerDinheiroEsperando(db)).map((e) => e.clienteId), ["ana", "beto"]);
+  await assertRejects(
+    () => lerDinheiroEsperando(banco({ finance_review_queue: [fila("jorge", "pg1")] }, ["payments"])), Error, "Não consegui ler os pagamentos já lançados",
+  );
 });
