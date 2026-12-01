@@ -252,6 +252,9 @@ export const FORA_DA_BANCADA = new Set([
   // recalc_so_totals, os_aliquota_do_imposto, documento_restaurar e private.historico_*. Nenhuma recria função da agenda (procurado em 01/12).
   '20270303130000_cobranca_segue_a_conta.sql',
   '20270303130100_imposto_acompanha_o_total.sql',
+  // O conserto "piso" do mesmo ramo também usa o schema private (a bancada inteira parava nele, "schema \"private\" does not exist",
+  // 01/12): cria private.os_recebiveis_redistribuir e recria public.os_item_alterar. Não recria função da agenda (procurado em 01/12).
+  '20270303130200_os_item_alterar_com_piso.sql',
 ]);
 
 /**
