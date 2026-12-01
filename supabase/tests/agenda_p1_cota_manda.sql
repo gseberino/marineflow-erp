@@ -59,6 +59,8 @@ create function pg_temp.src(p_assinatura text) returns text language sql stable 
 $f$;
 -- Tira só os blocos deste lote ("-- P1 AGENDA: (RT-01," e "-- P1 AGENDA: (AS-01," até o "-- P1 AGENDA: fim" seguinte), devolvendo as linhas
 -- "--antes:" de dentro deles; os outros blocos "-- P1 AGENDA:" (os 3 do A5/A4 na manhã) ficam. Os deste lote não se aninham em outros.
+-- (01/12/2026, 20270301120700) Tira também o bloco "-- P1 AGENDA: (P1-20," (o aviso de exceção na cota dos acordes, só acréscimo, provado
+-- em agenda_p1_excecao_conta.sql), que vem logo depois do RT-01 na vigia e no cliente: assim o "de antes" continua o de produção de 01/12.
 create function pg_temp.sem_lote3(p text) returns text language plpgsql immutable as $st$
 declare
   l      text;
@@ -66,7 +68,7 @@ declare
   dentro boolean := false;
 begin
   foreach l in array string_to_array(replace(p, chr(13), ''), E'\n') loop
-    if not dentro and l ~ '^\s*-- P1 AGENDA: \((RT|AS)-01,' then dentro := true; continue; end if;
+    if not dentro and l ~ '^\s*-- P1 AGENDA: \(((RT|AS)-01|P1-20),' then dentro := true; continue; end if;
     if dentro then
       if l ~ '^\s*-- P1 AGENDA: fim' then dentro := false;
       elsif l ~ '^--antes:' then fora := fora || substr(l, 9);

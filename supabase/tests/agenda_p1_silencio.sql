@@ -98,6 +98,8 @@ create function pg_temp.so_blocos(p text) returns text language sql immutable as
 $st$;
 -- Tira só os blocos do A2 ("-- P1 AGENDA: (A2, …" até o "-- P1 AGENDA: fim" seguinte), devolvendo as linhas "--antes:" de dentro deles; os
 -- outros blocos "-- P1 AGENDA:" (os do A3 em _agenda_rotina_conclusao) ficam. Os blocos do A2 não se aninham em outros.
+-- (01/12/2026, 20270301120700) Tira também o bloco "-- P1 AGENDA: (P1-20," de agenda_rotina_rodar (o aviso de exceção na cota dos
+-- acordes, só acréscimo, provado em agenda_p1_excecao_conta.sql): assim o "de antes" continua o de produção.
 create function pg_temp.sem_a2(p text) returns text language plpgsql immutable as $st$
 declare
   l      text;
@@ -105,7 +107,7 @@ declare
   dentro boolean := false;
 begin
   foreach l in array string_to_array(replace(p, chr(13), ''), E'\n') loop
-    if not dentro and l ~ '^\s*-- P1 AGENDA: \(A2,' then dentro := true; continue; end if;
+    if not dentro and l ~ '^\s*-- P1 AGENDA: \((A2|P1-20),' then dentro := true; continue; end if;
     if dentro then
       if l ~ '^\s*-- P1 AGENDA: fim' then dentro := false;
       elsif l ~ '^--antes:' then fora := fora || substr(l, 9);
