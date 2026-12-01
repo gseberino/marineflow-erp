@@ -334,6 +334,8 @@ const FIELD_LABELS_PT: Record<string, string> = {
   ja_concluida: "Serviço já feito",
   concluida_em: "Feito em",
   receivable_id: "Recebível",
+  // a promessa de pagamento do lembrete da promessa (01/12/2026)
+  contato_id: "Promessa",
   payable_id: "Conta a pagar",
   service_order_id: "OS/Orçamento",
   po_id: "Pedido de compra",
