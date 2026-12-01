@@ -1172,8 +1172,8 @@ servirComCors(async (req) => {
 
     // (01/12/2026, cobrança fatia 4 — dono: "uma mensagem à parte na segunda") no 1º dia útil da semana, a lista "a cobrar"
     // vai ao dono numa mensagem só dela, 2 min depois da manhã. Nunca derruba a manhã (já está na fila): erro vai ao log.
-    const dono = donoDaManha ?? await donoDoWhatsApp(admin).catch(() => null);
-    const listaACobrar = await enviarListaACobrar(admin, { agora: now, hoje: hojeBR, dono });
+    // O dono é o que a manhã nova leu (só no ramo dela): com o resumo 'antigo' a lista não sai.
+    const listaACobrar = await enviarListaACobrar(admin, { agora: now, hoje: hojeBR, dono: donoDaManha });
     if ("erro" in listaACobrar) {
       await logEdgeError(admin, {
         context: "ai-daily-briefing", action: "cobranca_semanal", message: `lista "a cobrar" de segunda: ${listaACobrar.erro}`, details: {},
