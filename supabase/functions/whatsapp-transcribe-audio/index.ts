@@ -7,6 +7,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
 import { chamadaInterna } from "../_shared/porta.ts";
+import { buscarAudioComRetentativa } from "./buscar-audio.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -55,21 +56,24 @@ servirComCors(async (req) => {
       }
     }
 
-    // 1) Base64 do Evolution (o webhook não traz o binário; o Evolution decifra a mídia).
+    // 1) Base64 do Evolution (o webhook não traz o binário; o Evolution decifra a mídia). Com novas tentativas
+    // (01/12/2026): o 502 passageiro do túnel deixava o áudio mudo na primeira e única tentativa (buscar-audio.ts).
     const evoUrl = (Deno.env.get("EVOLUTION_API_URL") || "").replace(/\/$/, "");
     const evoKey = Deno.env.get("EVOLUTION_API_KEY") || "";
     const evoInstance = Deno.env.get("EVOLUTION_INSTANCE") || "hbr-local";
-    const mediaRes = await fetch(`${evoUrl}/chat/getBase64FromMediaMessage/${evoInstance}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: evoKey },
-      body: JSON.stringify({ message: { key } }),
+    const midia = await buscarAudioComRetentativa(async (signal) => {
+      const res = await fetch(`${evoUrl}/chat/getBase64FromMediaMessage/${evoInstance}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: evoKey },
+        body: JSON.stringify({ message: { key } }),
+        signal,
+      });
+      return { status: res.status, corpo: await res.json().catch(() => ({})) };
     });
-    const mediaBody = await mediaRes.json().catch(() => ({}));
-    const base64 = (mediaBody as any)?.base64 || (typeof mediaBody === "string" ? mediaBody : null);
-    if (!mediaRes.ok || !base64) {
-      return jr({ ok: false, error: "falha ao obter áudio do Evolution", detail: JSON.stringify(mediaBody).slice(0, 200) });
+    if (!midia.ok) {
+      return jr({ ok: false, error: "falha ao obter áudio do Evolution", tentativas: midia.tentativas, motivos: midia.motivos });
     }
-    const mimetype = String((mediaBody as any)?.mimetype || "audio/ogg").split(";")[0];
+    const { base64, mimetype } = midia;
 
     // 2) Groq Whisper (whisper-large-v3-turbo: rápido, barato, ótimo em pt).
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
