@@ -13,7 +13,8 @@
 -- tudo. A tela continua no caminho TS até a F3/F4 da feature (as duas regras divergem só nos casos-limite).
 --
 -- Decisões recomendadas, ainda sem resposta do dono (trocar depois = mexer só aqui e nas frases da edge):
---   1-A  pendente SEM pagamento que ficaria em R$ 0 (o já pago cobre o novo total): RECUSA com MF003 e frase. A F2
+--   1-A  pendente SEM pagamento que ficaria em R$ 0 (o já pago cobre o novo total, ou nada foi pago e o total vai a
+--        zero — frase própria, sem falar em pagamento): RECUSA com MF003 e frase. A F2
 --        troca só esse ramo por 'cancelled' + cobrança cancelada (assinatura igual).
 --   2-A  item de OS com nota fiscal viva (queued/processing/authorized) ou invoicing_status 'invoiced': RECUSA.
 --   3-A  adicionar item, kit, desconto e encargos seguem no caminho antigo (recalcularOSComCascata) — F2.
@@ -177,9 +178,16 @@ begin
     end if;
   end if;
 
-  -- Decisão 1-A: pendente sem pagamento que ficaria zerado → recusa (a F2 troca por 'cancelled').
+  -- Decisão 1-A: pendente sem pagamento que ficaria zerado → recusa (a F2 troca por 'cancelled'). Sem nada pago (ex.:
+  -- tirar o único item de uma OS com uma conta pendente), a frase não fala em pagamento — o motivo é o total ir a zero.
   for i in 1 .. v_n loop
     if v_piso[i] <= 0 and v_novos[i] < 0.005 then
+      if v_pago < 0.005 then
+        raise exception using errcode = 'MF003',
+          message = format('o novo total ficaria em %s e a conta "%s" (%s) ficaria zerada',
+                           private.historico_valor('grand_total', to_jsonb(v_novo)),
+                           v_desc[i], private.historico_valor('amount', to_jsonb(v_ant[i])));
+      end if;
       raise exception using errcode = 'MF003',
         message = format('o que o cliente já pagou (%s) cobre o novo total (%s) e a conta "%s" (%s) ficaria zerada',
                          private.historico_valor('amount', to_jsonb(v_pago)),

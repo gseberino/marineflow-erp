@@ -156,7 +156,39 @@ Deno.test("piso: editar manda quantidade, preço e nome à porta e usa o total q
   assertEquals(db.escritas, []);
 });
 
+// Painel do assistente: o sb é o JWT do usuário (authenticated), que NÃO tem EXECUTE na porta (só service_role, P11 do
+// teste SQL); o admin é o service_role do turno. A porta tem de ir pelo admin — pelo sb o banco responde 42501.
+const ctxDoPainel = (sb: unknown, admin: unknown) =>
+  ({ sb, admin, userId: "dono-1", userRole: "admin", jwt: "jwt", appOrigin: "", settings: {}, canal: "panel" }) as never;
+const negado = { error: { code: "42501", message: "permission denied for function os_item_alterar" } };
+const naPorta = (db: { chamadas: Array<{ nome: string }> }) => db.chamadas.filter((c) => c.nome === "os_item_alterar").length;
+
+Deno.test("piso no painel: remover chama a porta pelo admin, não pelo sb do usuário", async () => {
+  const sb = bancoDaPorta(negado);
+  const admin = bancoDaPorta({ data: { item: { id: "s2" }, recebiveis: { alteradas: [], avisos: [] } } });
+  const r = await toolDa("remove_service_order_item").execute({ service_order_id: "os-1", item_id: "s2" }, ctxDoPainel(sb, admin)) as Linha;
+  assert(r.ok, JSON.stringify(r));
+  assertEquals(naPorta(admin), 1);
+  assertEquals(naPorta(sb), 0);
+  assertEquals([...sb.escritas, ...admin.escritas], []);
+});
+
+Deno.test("piso no painel: editar chama a porta pelo admin, não pelo sb do usuário", async () => {
+  const sb = bancoDaPorta(negado);
+  const admin = bancoDaPorta({ data: { item: { depois: { quantidade: 1, preco_unitario: 300, total: 300, desconto_da_linha: 0, nome: "Teste de carga" } },
+    recebiveis: { alteradas: [], avisos: [] } } });
+  const r = await toolDa("edit_service_order_item").execute({ service_order_id: "os-1", item_id: "s2", unit_price: 300 }, ctxDoPainel(sb, admin)) as Linha;
+  assert(r.ok, JSON.stringify(r));
+  assertEquals(naPorta(admin), 1);
+  assertEquals(naPorta(sb), 0);
+  assertEquals(r.depois.total, 300);
+});
+
 Deno.test("piso: fraseDaPorta e resumoDasParcelas (unidades)", () => {
+  // MF003 sem pagamento: a frase do banco não fala em "já pagou" (P12 do teste SQL); a edge só acrescenta o que fazer.
+  assertEquals(fraseDaPorta({ code: "MF003", message: 'o novo total ficaria em R$ 0,00 e a conta "Saldo" (R$ 628,90) ficaria zerada' }, "remover", "Y"),
+    'Não apaguei "Y": o novo total ficaria em R$ 0,00 e a conta "Saldo" (R$ 628,90) ficaria zerada. Se é uma troca, adicione o item ' +
+      "novo antes; se não, cancele essa conta no Financeiro e tente de novo. Nada foi alterado.");
   assertEquals(fraseDaPorta({ code: "MF002", message: "x" }, "editar", "Y"), 'Não alterei "Y": x. Nada foi alterado.');
   assertEquals(fraseDaPorta({ code: "55P03", message: "lock" }, "remover", "Y"), "O financeiro desta OS mudou agora; tente de novo. Nada foi alterado.");
   assertEquals(fraseDaPorta({ code: "22023", message: "OS cancelada não pode ser editada." }, "remover", "Y"), "Nada foi alterado: OS cancelada não pode ser editada.");

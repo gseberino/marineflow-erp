@@ -347,11 +347,22 @@ async function assertEditableSo(sb: any, soId: string): Promise<{ error: string 
 }
 
 /**
+ * O cliente que chama a porta: o admin do turno (service_role), porque a migration só dá EXECUTE ao service_role. No
+ * painel o sb é o JWT do usuário (authenticated → 42501); o admin do painel é clienteServicoComAtor e leva quem pediu
+ * ao histórico. Não amplia o alcance: a RLS de service_order_parts/services já liberava tudo a qualquer authenticated.
+ * No WhatsApp e no erp-mcp sb e admin são o mesmo adminDoTurno.
+ */
+// deno-lint-ignore no-explicit-any
+function portaDoItem(sb: any, admin: any): any {
+  return admin ?? sb;
+}
+
+/**
  * Conserto "piso" (item cancelado): remover/editar item vão pela porta SQL public.os_item_alterar, que grava a linha,
  * recalcula e redistribui as contas numa transação só — a recusa desfaz tudo. Aqui só a frase de cada recusa.
- * MF002 = o total ficaria abaixo do já pago; MF003 = o já pago cobre o novo total e uma conta sem pagamento ficaria
- * zerada (decisão 1-A: recusar; a F2 da feature passa a cancelar a conta). Concorrência (40P01/55P03): pede para
- * tentar de novo, sem repetir sozinho. O resto chega com a mensagem do banco.
+ * MF002 = o total ficaria abaixo do já pago; MF003 = uma conta sem pagamento ficaria zerada (o já pago cobre o novo
+ * total, ou nada foi pago e o total vai a zero; decisão 1-A: recusar; a F2 da feature passa a cancelar a conta).
+ * Concorrência (40P01/55P03): pede para tentar de novo, sem repetir sozinho. O resto chega com a mensagem do banco.
  */
 export function fraseDaPorta(error: { code?: string; message?: string } | null, acao: "remover" | "editar", label: string): string {
   const nao = acao === "remover" ? "Não apaguei" : "Não alterei";
@@ -1259,7 +1270,7 @@ export const serviceOrderTools: ToolDef[] = [
       required: ["service_order_id"],
     },
     risk: "low",
-    async execute(args, { sb }) {
+    async execute(args, { sb, admin }) {
       if (!args.item_id && !args.description) return { error: "Informe item_id ou description do item a remover." };
       const guard = await assertEditableSo(sb, args.service_order_id);
       if (guard) return guard;
@@ -1281,8 +1292,9 @@ export const serviceOrderTools: ToolDef[] = [
         return perguntaDoNome(items, args.description, "remover");
       }
       // Conserto "piso": apagar, recalcular e redistribuir as contas numa transação só, com o piso do já pago conferido
-      // ANTES de gravar (antes, o DELETE e o total ficavam feitos e a recusa chegava depois).
-      const { data, error } = await sb.rpc("os_item_alterar", { p_os: args.service_order_id, p_item: item.id, p_acao: "remover" });
+      // ANTES de gravar (antes, o DELETE e o total ficavam feitos e a recusa chegava depois). A porta só abre para o
+      // service_role: vai pelo admin do turno (no painel, o sb é o JWT do usuário → 42501; ver portaDoItem).
+      const { data, error } = await portaDoItem(sb, admin).rpc("os_item_alterar", { p_os: args.service_order_id, p_item: item.id, p_acao: "remover" });
       if (error) return { error: fraseDaPorta(error, "remover", item.label), nada_alterado: true };
       // Estorno de estoque — espelha o frontend (devolve no remover). No-op p/ serviço (product_id nulo) e com o estoque v2.
       await applyStockDelta(sb, item.product_id, item.quantity, args.service_order_id, item.unit_cost || 0);
@@ -1316,7 +1328,7 @@ export const serviceOrderTools: ToolDef[] = [
       required: ["service_order_id"],
     },
     risk: "low",
-    async execute(args, { sb }) {
+    async execute(args, { sb, admin }) {
       // new_description existe para não obrigar o ciclo remover+recriar só para trocar um nome —
       // ciclo que aparecia 44 vezes em 60 dias de auditoria, e que perde as notas da linha.
       if (args.quantity == null && args.unit_price == null && args.new_description == null) {
@@ -1365,7 +1377,7 @@ export const serviceOrderTools: ToolDef[] = [
       // Conserto "piso": a linha, o total e as contas numa transação só (public.os_item_alterar). O total da linha
       // (preço × qtd − desconto da linha, ao centavo — NOVO-historico-01) é o banco que calcula e confere; a recusa
       // (desconto maior que o bruto, piso do já pago, saldo zerado) volta com a frase e nada fica gravado.
-      const { data, error } = await sb.rpc("os_item_alterar", {
+      const { data, error } = await portaDoItem(sb, admin).rpc("os_item_alterar", {
         p_os: args.service_order_id,
         p_item: item.id,
         p_acao: "editar",

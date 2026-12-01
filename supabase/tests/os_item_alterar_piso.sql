@@ -6,6 +6,8 @@
 --   P2  forma da OS-00119: sinal 7.000 pago + saldo 396 com cobrança 'sent' de 486,16; tirar 300 → saldo 96 (balance 96),
 --       Σ contas = total, 1 trilha cascade_update, aviso da cobrança (ou a cobrança já seguiu o saldo, com a 100000)
 --   P3  MF003 (decisão 1-A): sinal 7.000 + saldo 396; tirar o item de 396 → recusa; nada muda (linha, total, conta)
+--   P12 MF003 sem nada pago (forma da OS-00096): 1 serviço de 628,90 e 1 conta pendente sem pagamento; tirar o item ou
+--       zerar o preço → recusa com "o novo total ficaria em R$ 0,00…", sem falar em pagamento; nada muda
 --   P4  achado 5: quitada 2.000, P1 5.000 com 3.000 pagos, P2 5.000 pendente; total 12.000 → 5.500 → P1 = 3.000 'paid',
 --       P2 = 500 'pending', Σ 5.500; payment_status não vira 'paid'; a cobrança da P1 vai a 'paid' pelo gatilho
 --   P5  cobertura parcial: A 1.000 com 800 pagos, B 1.000 sem pagamento, total 4.000 → 1.500 → A = 800, B = 375
@@ -194,6 +196,28 @@ begin
     and (select amount = 396 and status = 'pending' from public.receivables where id = v_saldo)
     and (select amount = 396 and status = 'sent' from public.collections where id = v_cob)
     and pg_temp._trilhas(v_os) = 0);
+end $$;
+
+-- ═══ P12 MF003 sem nada pago (forma da OS-00096) ═══════════════════════════════════════════════
+do $$
+declare
+  v_cli uuid := pg_temp._cliente(); v_os uuid := pg_temp._os(v_cli, 'completed');
+  v_a uuid := pg_temp._serv(v_os, 'Revisão do motor', 628.90);
+  v_saldo uuid; r record;
+begin
+  perform public.recalc_so_totals(v_os);
+  v_saldo := pg_temp._conta(v_cli, v_os, 628.90, 0, 'Saldo', current_date + 10);
+  r := pg_temp._porta(v_os, v_a, 'remover');
+  perform pg_temp._ok('P12 MF003 sem falar em pagamento', r.estado = 'MF003'
+    and r.msg like 'o novo total ficaria em R$ 0,00 e a conta "Saldo" (R$ 628,90) ficaria zerada%'
+    and r.msg not like '%pag%', r.estado || ' ' || coalesce(r.msg, ''));
+  perform pg_temp._ok('P12 nada mudou', exists (select 1 from public.service_order_services where id = v_a)
+    and pg_temp._total(v_os) = 628.90
+    and (select amount = 628.90 and status = 'pending' from public.receivables where id = v_saldo)
+    and pg_temp._trilhas(v_os) = 0);
+  r := pg_temp._porta(v_os, v_a, 'editar', null, 0);
+  perform pg_temp._ok('P12 preço 0 no único item: a mesma frase', r.estado = 'MF003'
+    and r.msg like 'o novo total ficaria em R$ 0,00%' and r.msg not like '%pag%', r.estado || ' ' || coalesce(r.msg, ''));
 end $$;
 
 -- ═══ P4 achado 5 ════════════════════════════════════════════════════════════════════════════
