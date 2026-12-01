@@ -1,5 +1,5 @@
 -- Prova: tirar/editar item pela porta public.os_item_alterar respeita o piso do já pago ANTES de gravar, e as contas a
--- receber seguem o total na mesma transação (migration 20270303100200_os_item_alterar_com_piso; conserto "piso").
+-- receber seguem o total na mesma transação (migration 20270303130200_os_item_alterar_com_piso; conserto "piso").
 --
 --   P1  MF002: sinal pago 1.000, total 1.975; tirar o item de 1.000 → recusa "abaixo dos R$ 1.000,00"; a linha fica, o
 --       total fica 1.975, as contas iguais e nenhuma trilha cascade_update nova

@@ -1,4 +1,4 @@
--- Prova: o imposto em % acompanha o total (migration 20270303100100_imposto_acompanha_o_total).
+-- Prova: o imposto em % acompanha o total (migration 20270303130100_imposto_acompanha_o_total).
 --
 --   I1  aplicar 6% (só tax_pct no UPDATE) → na mesma linha tax_amount = 90,00 sobre 1.500 (gatilho), sem recálculo
 --   I2  recálculo → grand_total 1.590,00

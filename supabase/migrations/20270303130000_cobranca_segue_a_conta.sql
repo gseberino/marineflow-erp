@@ -279,5 +279,5 @@ grant execute on function public.sync_collection_from_receivable() to service_ro
 grant execute on function public._cobranca_nasce_com_a_conta() to service_role;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270303100000', 'cobranca_segue_a_conta')
+values ('20270303130000', 'cobranca_segue_a_conta')
 on conflict (version) do nothing;

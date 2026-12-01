@@ -366,7 +366,7 @@ export function useMarkCollectionPaid() {
 
       if (!quitou) {
         // O valor da cobrança vira o saldo também aqui, não só pelo gatilho (revisão de 27/11/2026): com a tela no ar
-        // antes da migration 20270303100000, a cobrança ficaria aberta com o valor cheio, e o "Confirmar pagamento"
+        // antes da migration 20270303130000, a cobrança ficaria aberta com o valor cheio, e o "Confirmar pagamento"
         // seguinte viria preenchido com ele — o RPC não recusa valor acima do saldo (CB-7). É o mesmo valor que o
         // gatilho grava; com ele no ar, este update não muda nada.
         if (saldo > 0) {

@@ -27,7 +27,7 @@
 --   private.historico_restauraveis(text)    md5 a4b7a360f73d5aa76592dc2cae3d2271 (tax_amount sim, tax_pct não existia)
 --   private.historico_desfazivel(audit_log) md5 25ec483a1c7ae3ca48262e45ae3be134
 --   private.historico_rotulo(text,text)     md5 111b24cb2db005483d784c5f0912703a — ATENÇÃO: o corpo abaixo é o da migration
---                                           20270303100000_cobranca_segue_a_conta (ainda não aplicada, roda antes desta)
+--                                           20270303130000_cobranca_segue_a_conta (ainda não aplicada, roda antes desta)
 --                                           + ('tax_pct', 'Imposto (%)'); sem isso esta migration apagaria os rótulos da
 --                                           cobrança. Aplicada sozinha, só sobram 4 rótulos a mais (inofensivo).
 --   public._base_do_servico(uuid,text)      md5 2696ed34293d5ffcde355ec8538e4d31 (só lida: a fonte da alíquota)
@@ -255,7 +255,7 @@ as $function$
          end;
 $function$;
 
--- Rótulo da coluna nova no histórico. Corpo = o da migration 20270303100000 (cobrança) + tax_pct.
+-- Rótulo da coluna nova no histórico. Corpo = o da migration 20270303130000 (cobrança) + tax_pct.
 create or replace function private.historico_rotulo(p_tabela text, p_coluna text)
  returns text
  language sql
@@ -611,5 +611,5 @@ revoke all on function private.os_imposto_pelo_pct() from public, anon, authenti
 grant execute on function private.os_imposto_pelo_pct() to service_role;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270303100100', 'imposto_acompanha_o_total')
+values ('20270303130100', 'imposto_acompanha_o_total')
 on conflict (version) do nothing;

@@ -3,7 +3,7 @@
 
    A OS guarda o % (service_orders.tax_pct) ao lado do R$ (tax_amount):
    - % preenchido: o BANCO calcula o R$ (gatilho trg_calcula_imposto_pelo_pct e
-     calc_so_totals, migration 20270303100100) e o imposto acompanha o total
+     calc_so_totals, migration 20270303130100) e o imposto acompanha o total
      quando itens entram ou saem;
    - % nulo: o R$ é valor fixo, como sempre foi (imposto digitado à mão).
    A tela só mostra a prévia; o número que vale é o do banco (D15).
@@ -32,7 +32,7 @@ export function impostoPeloPct(base: number, pct: number): number {
  *  - % preenchido: vai só o %; o banco calcula o R$.
  *  - % nulo: vai o R$ (valor fixo); o % nulo só vai quando a última leitura tinha % (é ele que se solta).
  *    Quando já era valor fixo, a chave tax_pct não vai: criar ou salvar OS com imposto fixo não depende da
- *    coluna nova (a tela pode ser publicada antes da migration 20270303100100 sem quebrar o "criar OS").
+ *    coluna nova (a tela pode ser publicada antes da migration 20270303130100 sem quebrar o "criar OS").
  *    Se o banco ganhou um % depois da leitura, o gatilho solta esse % ao receber um R$ diferente do calculado.
  * `anterior` é o formulário da última leitura (leituraAnteriorRef); OS nova = null.
  */

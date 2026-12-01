@@ -21,7 +21,7 @@
 -- Nenhuma escrita de dados aqui: não há registro estragado por este defeito (ver final-piso.json, dados_existentes).
 --
 -- Corpos de produção LIDOS em 01/12/2026 (pg_get_functiondef) — chamados, não alterados:
---   public.recalc_so_totals(uuid)            md5 7e29f4c96fbccfcd3ce342fbe08c3299 (a migration 20270303100100, deste
+--   public.recalc_so_totals(uuid)            md5 7e29f4c96fbccfcd3ce342fbe08c3299 (a migration 20270303130100, deste
 --                                            ramo e ainda não aplicada, troca o corpo: passa a travar a OS com
 --                                            FOR NO KEY UPDATE e a gravar o imposto pelo %; esta função só a CHAMA e
 --                                            funciona com os dois corpos)
@@ -29,7 +29,7 @@
 --   public._os_nota_viva_nao_cancela()       md5 4ce268710a4bbdae4cea62ca822abb0d (molde da frase da nota viva)
 --   private.historico_contexto()             md5 9afa780e21cc2defcddd7a9fe1610719 (ator do service_role por x-mf-ator)
 --   private.historico_valor(text,jsonb)      md5 d4957caf4e1300ee9fb5694195146b73 ("R$ 1.234,56")
---   public.sync_collection_from_receivable() md5 83d938aa6fae4df128eeccc93fab4332 (só a ida para 'paid'; a 20270303100000
+--   public.sync_collection_from_receivable() md5 83d938aa6fae4df128eeccc93fab4332 (só a ida para 'paid'; a 20270303130000
 --                                            deste ramo faz a cobrança aberta seguir o saldo — aí o aviso abaixo some)
 -- Idempotente: create or replace; revoke/grant repetíveis.
 
@@ -412,5 +412,5 @@ revoke all on function public.os_item_alterar(uuid, uuid, text, numeric, numeric
 grant execute on function public.os_item_alterar(uuid, uuid, text, numeric, numeric, text) to service_role;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270303100200', 'os_item_alterar_com_piso')
+values ('20270303130200', 'os_item_alterar_com_piso')
 on conflict (version) do nothing;

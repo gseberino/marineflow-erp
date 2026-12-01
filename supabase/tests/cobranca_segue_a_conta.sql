@@ -1,5 +1,5 @@
 -- Prova: a cobrança aberta ligada a uma conta segue o saldo e o vencimento da conta (migration
--- 20270303100000_cobranca_segue_a_conta).
+-- 20270303130000_cobranca_segue_a_conta).
 --
 --   S1  valor: conta de 1.000 com cobrança 'sent' → conta vai a 800, a cobrança vai a 800 e segue 'sent'; conta a 1.200
 --       → 1.200 (CB-2 A: segue sempre). O histórico (trg_historico) grava a mudança da cobrança no audit_log

@@ -151,7 +151,7 @@ begin
     r::text);
 
   -- C3 conta que já tem cobrança aberta (criada pela tela, valor diferente): não cria; registra nela.
-  -- Desde 20270303100000_cobranca_segue_a_conta a cobrança nasce com o saldo da conta (800), não com o 750 digitado.
+  -- Desde 20270303130000_cobranca_segue_a_conta a cobrança nasce com o saldo da conta (800), não com o 750 digitado.
   c := pg_temp._os(v_cli);
   cc := pg_temp._conta(v_cli, c, 800);
   insert into public.collections (service_order_id, receivable_id, client_id, amount, due_date, status)
