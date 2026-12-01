@@ -41,7 +41,11 @@
 --   N7  a hora em que o dono recebe (agenda_aviso_pecas, o aviso do gestor com o lote ligado como em produção): com a ficha às 17:45 e às
 --       19:30, com a cota de exceção livre (ele respondeu ok) e gasta (o "Mantive o dia dele" das 09:00 contado): N7b no dia (17:45, 18:00,
 --       19:15, 19:30); N7c na manhã do dia da ficha (09:15, 09:30); N7d o tique das 18:00 mandando de verdade (a mensagem inteira na fila do
---       dono, ou nada, por cota); N7e o bloco do fechamento das 17:30 do dia da ficha conta a ação que ninguém mandou
+--       dono, ou nada, por cota); N7e o bloco do fechamento das 17:30 do dia da ficha conta a ação que ninguém mandou.
+--       (RT-01, 01/12/2026, 20270301120600, o NOVO-agenda-p1-19 corrigido: _agenda_lote_cota não conta mais o acorde do silêncio que manteve o
+--       dia. Com o bloco RT-01 no corpo vivo, a manhã calada continua com o "Mantive o dia dele" contado, mas a cota de exceção fica livre e o
+--       aviso SAI como na manhã do "ok"; sem ele (a bancada cortada antes da 20270301120600), a cota gasta e o aviso preso, como antes. Cada
+--       lado, com o texto exato; o RT-01 é provado de novo, sem condição, em agenda_p1_cota_manda.sql.)
 --   N8  nada vai ao técnico: em todas as cenas acima, as mensagens à equipe (texto, hora, estado, motivo, chave), a fila do WhatsApp e os
 --       avisos ao dono são IGUAIS aos do corpo de antes; a única diferença é a ação nova e o acao_id da mensagem recusada
 --
@@ -616,6 +620,10 @@ declare
   v_ig      jsonb := '{}'::jsonb;   -- por cena: o que vai ao técnico e ao dono é igual ao do corpo de antes? (N8)
   v_nov     jsonb := '{}'::jsonb;   -- por cena: quantas ações novas nasceram
   v_txt     text;
+  -- (RT-01, 01/12/2026) _agenda_lote_cota tem o bloco da 20270301120600 (o acorde do silêncio que manteve o dia não gasta a vaga da exceção)?
+  v_rt01    constant boolean := coalesce((select pp.prosrc like '%-- P1 AGENDA: (RT-01,%' from pg_proc pp
+                                           where pp.oid = to_regprocedure('public._agenda_lote_cota(date)')), false);
+  v_livre   boolean;   -- N7: a cota de exceção do dia livre (ele respondeu ok; ou, com o RT-01, também calado)
 begin
   if coalesce(current_setting('agenda_teste.fase3', true), '') = '' then
     insert into _resultado values ('N0–N8 (fixture-fase3)', true, 'PULADO: sem agenda_teste.fase3 (rode pela bancada)');
@@ -932,7 +940,8 @@ begin
   -- ── N7. A hora em que o dono recebe: o aviso do gestor (agenda_aviso_pecas) como em produção ──
   foreach v_h in array array['17:45', '19:30'] loop foreach v_m in array array['ok', 'calado'] loop
     -- a manhã: 'ok' = ele responde ok às 08:50 (nenhum acorde no dia: a cota de exceção livre); 'calado' = o "Mantive o dia dele" das
-    -- 09:00 sai e é contado (a cota de exceção do dia gasta). A manhã seguinte repete a mesma coisa.
+    -- 09:00 sai e é contado (a cota de exceção do dia gasta; com o RT-01, livre). A manhã seguinte repete a mesma coisa.
+    v_livre := v_m = 'ok' or v_rt01;
     p := jsonb_build_object('hora_ficha', v_h, 'mais_tiques', '["17:45", "18:00", "19:15", "19:30", "19:45"]'::jsonb,
                             'pecas', '["17:30", "17:45", "18:00", "19:15", "19:30", "19:45"]'::jsonb, 'manha_seguinte', v_m,
                             'manda', '["18:00"]'::jsonb,
@@ -946,9 +955,10 @@ begin
     v_res := pg_temp.ok(v_res, format('N7a (ficha às %s; de manhã %s) a cena: o lote ligado e 1 exceção por dia, como em produção; %s; a ficha de sex 06/11 nasce recusada por teto no tique das %s e a ação nasce nele (antes dele o aviso do gestor não tem nada a contar); com o corpo de antes o aviso nunca tem o que contar',
                                       v_h, case when v_m = 'ok' then 'ele responde ok' else 'ele não responde' end,
                                       case when v_m = 'ok' then 'nenhum acorde no dia, a cota de exceção de hoje livre (1)'
+                                           when v_rt01 then 'o "Mantive o dia dele" das 09:00 saiu e foi contado, mas não gasta a cota de exceção de hoje (RT-01): livre (1)'
                                            else 'o "Mantive o dia dele" das 09:00 saiu e foi contado: a cota de exceção de hoje gasta (0)' end, v_h),
       jsonb_array_length(n -> 'acoes') = 1 and x ->> 'texto' = c_teto and x ->> 'por' = 'recusa_teto'
-      and (n ->> 'acordes_contados')::int = case when v_m = 'ok' then 0 else 1 end and (n ->> 'cota')::int = case when v_m = 'ok' then 1 else 0 end
+      and (n ->> 'acordes_contados')::int = case when v_m = 'ok' then 0 else 1 end and (n ->> 'cota')::int = case when v_livre then 1 else 0 end
       and (n #>> array['tiques', v_h, 'acoes'])::int = 1 and (n #>> array['tiques', to_char(v_h::time - interval '15 minutes', 'HH24:MI'), 'acoes'])::int = 0
       and y -> '17:30' = '{"avisar": false, "motivo": "nada_mudou"}'::jsonb
       and not exists (select 1 from jsonb_each(a -> 'pecas') e where e.value <> '{"avisar": false, "motivo": "nada_mudou"}'::jsonb)
@@ -956,11 +966,12 @@ begin
       format('acordes contados no dia %s, cota %s | %s', n ->> 'acordes_contados', n ->> 'cota', n ->> 'linha'));
     if v_h = '17:45' then
       v_res := pg_temp.ok(v_res, format('N7b (ficha às 17:45; de manhã %s) NO DIA: às 17:45 o aviso espera o fechamento (a pausa de 17:25 a 18:00); %s; às 19:30 e depois a janela do aviso está fechada (fora_da_janela)',
-                                        case when v_m = 'ok' then 'ele responde ok: cota livre' else 'ele não responde: cota gasta' end,
-                                        case when v_m = 'ok' then 'às 18:00 o aviso SAI, com 1 linha — o texto da ação, como foi gravado — e continua saindo até as 19:15 se ninguém o mandar'
+                                        case when v_m = 'ok' then 'ele responde ok: cota livre' when v_rt01 then 'ele não responde: cota livre (RT-01)'
+                                             else 'ele não responde: cota gasta' end,
+                                        case when v_livre then 'às 18:00 o aviso SAI, com 1 linha — o texto da ação, como foi gravado — e continua saindo até as 19:15 se ninguém o mandar'
                                              else 'às 18:00 e às 19:15 NÃO sai: {avisar false, motivo cota}, com 1 exceção esperando' end),
         y -> '17:45' = '{"avisar": false, "motivo": "fechamento", "pendentes": 1}'::jsonb
-        and case when v_m = 'ok'
+        and case when v_livre
                  then (y #>> '{18:00,avisar}')::boolean and jsonb_array_length(y #> '{18:00,mudancas}') = 1 and y #>> '{18:00,mudancas,0,texto}' = c_teto
                       and y #>> '{18:00,cabecalho}' = 'Agenda — o que eu mudei sozinho:' and (y #>> '{19:15,avisar}')::boolean
                       and y #>> '{19:15,mudancas,0,texto}' = c_teto
@@ -978,11 +989,12 @@ begin
     v_res := pg_temp.ok(v_res, format('N7c (ficha às %s; na manhã seguinte %s) NO DIA DA FICHA (sex 06/11), se o aviso não saiu na véspera: às 09:15 a janela ainda não abriu (fora_da_janela); às 09:30 %s',
                                       v_h, case when v_m = 'ok' then 'ele responde ok' else 'ele não responde' end,
                                       case when v_m = 'ok' then 'o aviso SAI (a cota do dia livre), com o texto da ação — já com o serviço começado'
+                                           when v_rt01 then 'o aviso SAI: o "Mantive o dia dele" das 09:00 foi contado, mas não gasta a cota do dia (RT-01); o texto da ação — já com o serviço começado'
                                            else 'NÃO sai: o "Mantive o dia dele" das 09:00 gastou a cota de novo ({avisar false, motivo cota}); a linha fica para o bloco do fechamento das 17:30 desse dia' end),
       y ->> 'confirmar' = case when v_m = 'ok' then 'respondida' else 'enfileirada' end
-      and (y ->> 'acordes_contados')::int = case when v_m = 'ok' then 0 else 1 end and (y ->> 'cota')::int = case when v_m = 'ok' then 1 else 0 end
+      and (y ->> 'acordes_contados')::int = case when v_m = 'ok' then 0 else 1 end and (y ->> 'cota')::int = case when v_livre then 1 else 0 end
       and y -> '09:15' = '{"avisar": false, "motivo": "fora_da_janela", "janela": "janela", "pendentes": 1}'::jsonb
-      and case when v_m = 'ok'
+      and case when v_livre
                then (y #>> '{09:30,avisar}')::boolean and jsonb_array_length(y #> '{09:30,mudancas}') = 1 and y #>> '{09:30,mudancas,0,texto}' = c_teto
                else y -> '09:30' = '{"avisar": false, "motivo": "cota", "pendentes": 1, "excecoes": 1}'::jsonb end,
       format('confirmação %s, acordes %s, cota %s | 09:15 %s | 09:30 %s', y ->> 'confirmar', y ->> 'acordes_contados', y ->> 'cota', y ->> '09:15', left(y ->> '09:30', 260)));
@@ -990,10 +1002,11 @@ begin
       -- o tique das 18:00 mandando de verdade (as peças, o texto montado e o enfileirar, como o task-automations faz)
       y := n #> '{manda,18:00}';
       v_res := pg_temp.ok(v_res, format('N7d (ficha às 17:45; de manhã %s) o tique das 18:00 mandando: %s',
-                                        case when v_m = 'ok' then 'ele responde ok: cota livre' else 'ele não responde: cota gasta' end,
-                                        case when v_m = 'ok' then 'o aviso entra na fila do WhatsApp do DONO (1 aviso de exceção, enfileirado, para o telefone dele) com o texto exato — o cabeçalho, a linha "• Não mandei a ficha…" e o rodapé —; a ação fica contada pelo aviso e a cota de exceção do dia vai a 0'
+                                        case when v_m = 'ok' then 'ele responde ok: cota livre' when v_rt01 then 'ele não responde: cota livre (RT-01)'
+                                             else 'ele não responde: cota gasta' end,
+                                        case when v_livre then 'o aviso entra na fila do WhatsApp do DONO (1 aviso de exceção, enfileirado, para o telefone dele) com o texto exato — o cabeçalho, a linha "• Não mandei a ficha…" e o rodapé —; a ação fica contada pelo aviso e a cota de exceção do dia vai a 0'
                                              else 'nada entra na fila do dono (motivo cota), nenhum aviso é gravado e a ação segue por contar' end),
-        case when v_m = 'ok'
+        case when v_livre
              then (y #>> '{retorno,enfileirou}')::boolean and (y #>> '{retorno,acoes}')::int = 1 and jsonb_array_length(y -> 'avisos') = 1
                   and y #>> '{avisos,0,chave}' = 'excecao' and y #>> '{avisos,0,estado}' = 'enfileirada' and (y #>> '{avisos,0,na_fila}')::boolean
                   and y #>> '{avisos,0,telefone}' = '5547900000210' and y #>> '{avisos,0,hora}' = '05/11 18:00' and y #>> '{avisos,0,texto}' = c_dono

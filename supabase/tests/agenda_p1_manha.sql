@@ -7,11 +7,14 @@
 --       _agenda_terminou_da_manha), nenhum UPDATE/DELETE/INSERT, nenhum log (a manhã roda na transação só de leitura do PostgREST);
 --       agenda_aprovacoes_da_manha continua definer, stable, só service_role; tirados os 3 blocos "-- P1 AGENDA:" o corpo é o de produção de
 --       26/11/2026 (md5 sem CR c72a562b…), e tirados também os "-- TERMINOU:", o de 19/11 (2b1ce097…); as 3 saídas embrulhadas, nada mais; o
---       comentário de antes + o trecho P1 AGENDA, uma vez
+--       comentário de antes + o trecho P1 AGENDA, uma vez. (AS-01, 01/12/2026, 20270301120610: a manhã ganhou 2 blocos "-- P1 AGENDA: (AS-01,",
+--       fora dos do A5/A4, que tiram o "Mando?" e trocam o título; provados em agenda_p1_cota_manda.sql. Tirados todos os "-- P1 AGENDA:", o corpo
+--       continua o de 26/11 (c72a562b…); os blocos do A5/A4 continuam 3, e fora deles só os do AS-01. O M1 compara com a manhã sem os blocos do
+--       A5/A4 só: a de antes do A5/A4, com o AS-01 quando ele está no corpo.)
 --   P1  as recusas: sem o dia ou a hora (22004); com a chave em 0 a interna devolve p_cli como veio (até nulo), sem ler nada
 --   Sobre a fixture-fase5 (a semana de 03 a 06/11 publicada: qui 05/11 o Vanderlei, OS-00069, com o Roberto o dia todo e o Gustavo, o dono,
 --   fechando; sex 06/11 o Lenine, OS-00074, com o João de manhã e o Gustavo abrindo; a pergunta crítica do Nelson aberta) e as perguntas de teste:
---   M1  chave 0: agenda_aprovacoes_da_manha = a de antes (o corpo sem os blocos P1, rodado como pg_temp), byte a byte, nas 3 saídas (modo_cliente
+--   M1  chave 0: agenda_aprovacoes_da_manha = a de antes (o corpo sem os blocos P1 do A5/A4, rodado como pg_temp), byte a byte, nas 3 saídas (modo_cliente
 --       fora de ligado; ligado sem mensagem; ligado com a véspera do Flávio), com a conferência e as sobras presentes; chave 3: a de antes + o bloco
 --   M2  chave 3: a conferência de ontem aberta é a 1ª linha, com o texto exato e a data do dia útil anterior: sex 06/11 diz "Ontem (qui 05/11)";
 --       seg 09/11 (segunda depois de sexta) diz "Em sex 06/11" e o cabeçalho "ficou de sex 06/11"; até 3 OS no plano, "e mais N"; a de outro dia,
@@ -67,6 +70,26 @@ create function pg_temp.sem_blocos(p text, p_marca text) returns text language s
             where (dentro = 0 and not fecha) or (dentro > 0 and l ~ '^--antes:')
             order by o), E'\n')
 $st$;
+-- (AS-01, 01/12/2026, 20270301120610) Tira só os blocos do A5/A4 ("-- P1 AGENDA: (A5/A4," até o "-- P1 AGENDA: fim" seguinte), devolvendo as
+-- linhas "--antes:" de dentro deles; os outros blocos "-- P1 AGENDA:" (os do AS-01) ficam. Os do A5/A4 não se aninham nos do AS-01, nem o contrário.
+create function pg_temp.sem_a5(p text) returns text language plpgsql immutable as $st$
+declare
+  l      text;
+  fora   text[] := '{}';
+  dentro boolean := false;
+begin
+  foreach l in array string_to_array(replace(p, chr(13), ''), E'\n') loop
+    if not dentro and l ~ '^\s*-- P1 AGENDA: \(A5/A4,' then dentro := true; continue; end if;
+    if dentro then
+      if l ~ '^\s*-- P1 AGENDA: fim' then dentro := false;
+      elsif l ~ '^--antes:' then fora := fora || substr(l, 9);
+      end if;
+      continue;
+    end if;
+    fora := fora || l;
+  end loop;
+  return array_to_string(fora, E'\n');
+end $st$;
 -- A porta de uma função: "definer volatilidade | anon authenticated service_role public" (EXECUTE; t ou f).
 create function pg_temp.porta(p_assinatura text) returns text language sql stable as $f$
   select format('%s %s | %s %s %s %s', p.prosecdef, p.provolatile, has_function_privilege('anon', p.oid, 'execute'),
@@ -148,13 +171,16 @@ begin
     and regexp_replace(v_nova, '--[^\n]*', '', 'g') !~* '\m(insert\s+into|update\s+public|delete\s+from|log_app_error|perform)\M',
     (select string_agg(x, ' | ') from pg_temp.sem_where(v_nova) x));
   v_txt := coalesce(pg_temp.src(c_manha), '');
-  v_res := pg_temp.ok(v_res, 'P0d agenda_aprovacoes_da_manha sem os 3 blocos "-- P1 AGENDA:" = o corpo de produção de 26/11/2026 (md5 sem CR c72a562b…); sem eles e sem os "-- TERMINOU:", o de 19/11 (2b1ce097…)',
+  -- (AS-01, 01/12/2026) os blocos do A5/A4 continuam 3; fora deles, só os do AS-01 (20270301120610, 2 quando ela está no corpo)
+  v_res := pg_temp.ok(v_res, 'P0d agenda_aprovacoes_da_manha sem os blocos "-- P1 AGENDA:" (os 3 do A5/A4 e, com a 20270301120610, os do AS-01) = o corpo de produção de 26/11/2026 (md5 sem CR c72a562b…); sem eles e sem os "-- TERMINOU:", o de 19/11 (2b1ce097…)',
     md5(pg_temp.sem_blocos(v_txt, 'P1 AGENDA')) = 'c72a562b840b91cf02be23b722113a5c'
     and md5(pg_temp.sem_blocos(pg_temp.sem_blocos(v_txt, 'P1 AGENDA'), 'TERMINOU')) = '2b1ce097e178e73c5668fad5b44298e0'
     and md5(v_txt) <> 'c72a562b840b91cf02be23b722113a5c'
-    and (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: fim', 'g')) = 3,
-    format('%s / %s / %s blocos', md5(pg_temp.sem_blocos(v_txt, 'P1 AGENDA')), md5(pg_temp.sem_blocos(pg_temp.sem_blocos(v_txt, 'P1 AGENDA'), 'TERMINOU')),
-           (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: fim', 'g'))));
+    and (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: \(A5/A4,', 'g')) = 3
+    and (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: fim', 'g'))
+        = 3 + (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: \(AS-01,', 'g')),
+    format('%s / %s / %s blocos (%s do AS-01)', md5(pg_temp.sem_blocos(v_txt, 'P1 AGENDA')), md5(pg_temp.sem_blocos(pg_temp.sem_blocos(v_txt, 'P1 AGENDA'), 'TERMINOU')),
+           (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: fim', 'g')), (select count(*) from regexp_matches(v_txt, '-- P1 AGENDA: \(AS-01,', 'g'))));
   v_res := pg_temp.ok(v_res, 'P0e as 3 saídas embrulhadas e só elas: 3 chamadas _agenda_ontem_da_manha(public._agenda_terminou_da_manha(…), p_hoje, p_agora) e nenhuma _agenda_terminou_da_manha solta fora do --antes:',
     (select count(*) from regexp_matches(v_txt, 'return public\._agenda_ontem_da_manha\(public\._agenda_terminou_da_manha\([^\n]*, p_hoje, p_agora\), p_hoje, p_agora\);', 'g')) = 3
     and (select count(*) from regexp_matches(v_txt, '(^|\n)[ \t]+return public\._agenda_terminou_da_manha\(', 'g')) = 0
@@ -246,9 +272,10 @@ begin
   end if;
   begin
   execute current_setting('agenda_teste.fase5');
-  -- a manhã de antes: o corpo de hoje sem os blocos P1 (o de produção de 26/11), rodada como pg_temp, para o byte a byte
+  -- a manhã de antes: o corpo de hoje sem os blocos P1 do A5/A4 (o de produção de 26/11; com a 20270301120610, com o AS-01 dela), rodada como
+  -- pg_temp, para o byte a byte
   execute format('create function pg_temp.manha_antes(p_hoje date, p_agora timestamptz) returns jsonb language plpgsql stable as %L',
-                 pg_temp.sem_blocos(pg_temp.src(c_manha), 'P1 AGENDA'));
+                 pg_temp.sem_a5(pg_temp.src(c_manha)));
   select x.id into v_nelson from public.agenda_perguntas x where x.estado = 'aberta' and x.tipo = 'nao_cabe';
   v_res := pg_temp.ok(v_res, 'M0 o ponto de partida: a chave nasce 0, perguntas_vezes_max 2, modo_cliente desligado, sábado não é dia útil; aberta só a crítica do Nelson',
     (select c.manha_sobras_max = 0 and c.perguntas_vezes_max = 2 and c.modo_cliente = 'desligado' and not c.sabado_util from public.agenda_config c where c.id)

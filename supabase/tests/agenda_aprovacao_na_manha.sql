@@ -8,9 +8,12 @@
 --       a mais; nenhum UPDATE/DELETE sem WHERE nas 3 (pg_safeupdate)
 --   P1  as recusas de sempre (vale em produção, nada grava): a guarda recusa outra via (acorde) e, na manhã, linha com ação ou com prazo (22023); a leitura
 --       sem o dia ou a hora (22004); o registro com via manha numa lista vazia conta 0
---   A1  (fixture-fase5) a véspera do Flávio pedida pela rodada esperando o dono: a manhã escreve 1 linha "Flávio: o aviso da véspera de … Mando? (vence …)"
+--   A1  (fixture-fase5) a véspera do Flávio pedida pela rodada esperando o dono: a manhã escreve 1 linha "Flávio: o aviso da véspera de … (vence …)"
 --       com o prazo de valida_ate (hoje: "19h"; na véspera: "amanhã 19h"; antes: "<dia curto> 19h"), as palavras *manda cliente Flávio* e
---       *segura cliente Flávio*, e a pergunta dela em linhas[]
+--       *segura cliente Flávio*, e a pergunta dela em linhas[]. (AS-01, 01/12/2026, 20270301120610: sem o "Mando?" antes do prazo e com o título
+--       "📨 Mensagem ao cliente esperando o seu *manda*:". Com o bloco AS-01 no corpo vivo, o A1 espera o texto novo; sem ele (a bancada cortada
+--       antes da 20270301120610), o de antes, "Flávio: … Mando? (vence …)" e "… esperando o seu sim:". Cada lado, byte a byte; o texto novo é
+--       provado de novo, sem condição, em agenda_p1_cota_manda.sql.)
 --   A2  modo_cliente em teste (sombra) ou desligado: nada (total 0, texto nulo)
 --   A3  depois do prazo (valida_ate), nada; depois do *manda cliente Flávio*, nada (a aprovação saiu do "esperando o dono")
 --   A4  a manhã guardada com a fila pendente não conta; a fila manda: o tique do motor conta 1 vez, via 'manha', na hora em que saiu; nada é decidido (a
@@ -231,6 +234,9 @@ declare
   v_saiu  timestamptz;
   v_lin   jsonb;
   v_cli   jsonb;
+  -- (AS-01, 01/12/2026) o corpo vivo tem o bloco da 20270301120610? Então a linha sai sem o "Mando?" e o título pede o *manda*.
+  v_as01  constant boolean := coalesce((select p.prosrc like '%-- P1 AGENDA: (AS-01,%' from pg_proc p
+                                         where p.oid = to_regprocedure('public.agenda_aprovacoes_da_manha(date,timestamptz)')), false);
 begin
   if coalesce(current_setting('agenda_teste.fase5', true), '') = '' then
     insert into _resultado values ('A1–A4 (fixture-fase5)', true, 'PULADO: sem agenda_teste.fase5 (rode pela bancada)');
@@ -251,14 +257,17 @@ begin
     r := public.agenda_aprovacoes_da_manha(v_dia, v_manha);
     r1 := public.agenda_aprovacoes_da_manha(v_dia - 1, v_manha - interval '1 day');
     r2 := public.agenda_aprovacoes_da_manha(v_dia - 2, v_manha - interval '2 days');
-    v_res := pg_temp.ok(v_res, 'A1a a véspera pedida esperando o dono: 1 linha "Flávio: <o que>. Mando? (vence <hora>)" com o prazo de valida_ate, a pergunta dela em linhas[]',
+    v_res := pg_temp.ok(v_res, format('A1a a véspera pedida esperando o dono: 1 linha %s com o prazo de valida_ate, a pergunta dela em linhas[]',
+                                      case when v_as01 then '"Flávio: <o que> (vence <hora>)" (AS-01: sem o "Mando?")' else '"Flávio: <o que>. Mando? (vence <hora>)"' end),
       m.estado = 'aguardando_dono' and m.aprovacao = 'pedida' and (r ->> 'total')::int = 1
       and r #>> '{linhas,0,pergunta_id}' = v_q::text and r #>> '{linhas,0,mensagem_id}' = v_m::text
-      and r #>> '{linhas,0,texto}' = format('Flávio: %s. Mando? (%s)', v_oque, pg_temp.vence(m.valida_ate, v_dia))
+      and r #>> '{linhas,0,texto}' = format(case when v_as01 then 'Flávio: %s (%s)' else 'Flávio: %s. Mando? (%s)' end, v_oque, pg_temp.vence(m.valida_ate, v_dia))
       and (r #>> '{linhas,0,vence_em}')::timestamptz = m.valida_ate,
       format('%s/%s; %s', m.estado, m.aprovacao, r::text));
-    v_res := pg_temp.ok(v_res, 'A1b o bloco: o título, a linha com "• ", as palavras que já existem (*manda cliente Flávio* / *segura cliente Flávio*) e *agenda clientes*',
-      r ->> 'texto' = '📨 Mensagem ao cliente esperando o seu sim:' || E'\n' || '• ' || (r #>> '{linhas,0,texto}') || E'\n'
+    v_res := pg_temp.ok(v_res, format('A1b o bloco: o título (%s), a linha com "• ", as palavras que já existem (*manda cliente Flávio* / *segura cliente Flávio*) e *agenda clientes*',
+                                      case when v_as01 then 'AS-01: "… esperando o seu *manda*:"' else '"… esperando o seu sim:"' end),
+      r ->> 'texto' = case when v_as01 then '📨 Mensagem ao cliente esperando o seu *manda*:' else '📨 Mensagem ao cliente esperando o seu sim:' end
+                       || E'\n' || '• ' || (r #>> '{linhas,0,texto}') || E'\n'
                        || 'Para mandar: *manda cliente Flávio*. Para não mandar: *segura cliente Flávio*. O texto: *agenda clientes*.',
       r ->> 'texto');
     v_res := pg_temp.ok(v_res, 'A1c o prazo pelo dia da manhã: no dia "vence 19h", na véspera "vence amanhã 19h", antes "vence <dia curto> 19h" (a hora é a de valida_ate)',
