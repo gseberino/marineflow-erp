@@ -5643,8 +5643,8 @@ quatro estão latentes.
 - **Correção:** 20270301120610 (ramo session/cota-manda, commit `aaa28367`), decisão do dono AS-01 de 01/12/2026: o título
   vira "📨 Mensagem ao cliente esperando o seu *manda*:" (plural "Mensagens …") e a linha "• Rodrigo: Aviso ao Rodrigo sobre
   o dia 25 (vence 14h)", sem o "Mando?"; o rodapé com *manda cliente* / *segura cliente* fica igual. Provas M1–M4 de
-  `agenda_p1_cota_manda.sql`. NÃO aplicada em produção (o material está em
-  `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/`).
+  `agenda_p1_cota_manda.sql`. **Aplicada em produção em 01/12/2026 12:35** (ensaio 25/25, depois 22/22, md5 b312f768…;
+  material em `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/` e registro em `publicacao-agenda-lote3/`).
 
 ### [NOVO-agenda-p1-12] Pergunta do gestor com prazo gravado só aparece no bloco das 17:30
 
@@ -5847,8 +5847,9 @@ quatro estão latentes.
   contadores (`_agenda_lote_cota`, `agenda_vigiar`, `agenda_cliente_vigiar`) a contagem de hoje ganha `and a.depois ->>
   'motivo' is distinct from 'silencio_manteve'`; nada mais muda. Provas A, B e C de `agenda_p1_cota_manda.sql` (cada uma
   contra o corpo de antes) e N7 de `agenda_p1_ficha_nao_saiu.sql` (com o técnico calado, o aviso "Não mandei a ficha…" sai
-  às 18:00 do dia). NÃO aplicada em produção (o material está em
-  `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/`).
+  às 18:00 do dia). **Aplicada em produção em 01/12/2026 12:35** (ensaio 25/25, depois 22/22; md5 b03ff214…, bb40cbc6…,
+  db35119e…; material em `D:/IA-HBR/Trabalho/avaliacao-assistente-20261124/pacote1/agenda-lote3/` e registro em
+  `publicacao-agenda-lote3/`).
 
 ### [NOVO-agenda-p1-20] O aviso de exceção do gestor gasta a cota de urgentes, mas não a dos acordes da vigia, da rotina e do cliente
 
