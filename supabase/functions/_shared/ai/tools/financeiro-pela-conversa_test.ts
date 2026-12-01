@@ -329,17 +329,35 @@ Deno.test("cria cobrança de 2.900 da OS-00112, vence dia 20: ligada à conta a 
   const resumo = sem(await resumirCobranca(ctx(db) as never, "criar_cobranca", args));
   assertStringIncludes(resumo, "MP Motor Homes");
   assertStringIncludes(resumo, "Saldo — OS-00112");
+  // 27/11/2026 (CB-2 A): a cobrança ligada segue a conta — o vencimento dito (20/10) não vale, e isso é dito antes.
+  assertStringIncludes(resumo, "O vencimento 20/10 não vale: valor e vencimento vêm da conta a receber");
+  assertStringIncludes(resumo, "para mudar, mude a conta");
   const r = await tool(cobrancaTools, "criar_cobranca").execute(args, ctx(db));
   assertEquals(r.ok, true);
+  assertStringIncludes(r.message, "vence 05/11");
+  assertStringIncludes(r.message, "Atenção: o vencimento 20/10 não vale");
   const w = db.escritas.find((e) => e.tabela === "collections")!.valores;
   assertEquals(w.receivable_id, "r-saldo");
   assertEquals(w.service_order_id, "os112");
   assertEquals(w.amount, 2900);
-  assertEquals(w.due_date, "2026-10-20");
+  assertEquals(w.due_date, "2026-11-05");
   assertEquals(w.contact_whatsapp, "47999990000");
   assertEquals(w.status, "pending");
   assertEquals(w.created_by, "u-dono");
   assertEquals(w.standalone_amount, null);
+});
+
+Deno.test("cobrança da OS com valor diferente do saldo: grava o saldo e avisa; sem nada dito, sem aviso", async () => {
+  const db = cobrancas();
+  const args = { os: "OS-00112", valor: 2500 };
+  const resumo = sem(await resumirCobranca(ctx(db) as never, "criar_cobranca", args));
+  assertStringIncludes(resumo, "O valor R$");
+  assertStringIncludes(resumo, "2.500,00 não vale");
+  const r = await tool(cobrancaTools, "criar_cobranca").execute(args, ctx(db));
+  assertEquals(r.ok, true);
+  assertEquals(db.escritas.find((e) => e.tabela === "collections")!.valores.amount, 2900);
+  const semNada = sem(await resumirCobranca(ctx(cobrancas()) as never, "criar_cobranca", { os: "OS-00112" }));
+  assertEquals(semNada.includes("não vale"), false, semNada);
 });
 
 Deno.test("cobrança da OS com duas parcelas e sem valor que decida: pergunta qual; já cobrada: recusa", async () => {

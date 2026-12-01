@@ -128,6 +128,8 @@ export interface ServiceOrder {
   subcontract_cost_total: number;
   discount_amount: number;
   tax_amount: number;
+  /** Imposto em %: preenchido, o banco calcula tax_amount; nulo, tax_amount é valor fixo. */
+  tax_pct?: number | null;
   grand_total: number;
   invoicing_status: 'not_invoiced' | 'invoiced' | 'partially_invoiced';
   payment_status: 'unpaid' | 'partially_paid' | 'paid';

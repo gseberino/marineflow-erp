@@ -49,6 +49,9 @@ import {
 import { turnoAbertoPeloVigia } from "../_shared/ai/acompanhar.ts";
 // C4 (pacote 1, 25/11/2026): o rastro por mensagem. Uma linha "rota:<camada>" em ai_operator_audit, sem o texto.
 import { detalheComCodigo, detalheDaEntrega, noFundoDaRota, rastrearResposta, registrarRota } from "../_shared/ai/rota-da-mensagem.ts";
+// 01/12/2026: tique azul + "digitando…" enquanto o pedido do dono está na fila do Claude.
+import { depsDoBanco, sinalizarTrabalho, sinalLigado } from "../_shared/ai/sinal-de-trabalho.ts";
+import { createWhatsAppProvider } from "../_shared/whatsapp/factory.ts";
 import { verificarCronSecret } from "../_shared/cron-auth.ts";
 import { filtrarTools } from "../_shared/ai/intent-router.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -65,6 +68,7 @@ function aplicarRoteadorDeIntencao<T extends { name: string }>(
   return subset ? tools.filter((t) => subset.has(t.name)) : tools;
 }
 import { buildSystemBlocks } from "../_shared/ai/prompt.ts";
+import { juntarAliquotaDoImposto } from "../_shared/ai/aliquota-do-imposto.ts";
 import { callClaude, ClaudeApiError, type ClaudeContentBlock, type ClaudeMessage } from "../_shared/ai/anthropic.ts";
 import { MAX_ITERATIONS_WHATSAPP, MODEL_AGENT, MODEL_LITE } from "../_shared/ai/models.ts";
 import { allTools, toolsByName, type Role } from "../_shared/ai/tools/index.ts";
@@ -706,6 +710,8 @@ async function handleWhatsAppTurn(req: Request, internalSecret: string): Promise
     (settingsRows || []).forEach((r: any) => {
       if (r.key) settings[r.key] = String(r.value ?? "");
     });
+    // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+    await juntarAliquotaDoImposto(admin, settings);
 
     // Sem JWT de usuário neste canal — sb e admin são o mesmo client service-role, que leva quem pediu ao histórico
     // de documentos (o gatilho do banco não tem auth.uid() aqui).
@@ -1024,6 +1030,7 @@ async function tratarMensagemDoWhatsApp(entrada: {
   return await turnoDoModeloNoWhatsApp({
     admin, sessionId, phoneNormalized, appUser, settings, toolCtx, metadata, effectiveText, permitirMax: true,
     doVigia: entrada.doVigia,
+    mensagemId: messageId,
   });
 }
 
@@ -1049,6 +1056,28 @@ interface TurnoDoModelo {
    * pelo dono. Se o Claude não puder atender e a reserva estiver desligada, nada é dito a ele (avisarQueOMaxNaoAtende).
    */
   doVigia?: boolean;
+  /**
+   * whatsapp_messages.id da mensagem que o dono escreveu (01/12/2026). Com ela, o pedido que entra na fila do Claude
+   * ganha o tique azul e o "digitando…" (sinal-de-trabalho.ts). Sem ela (vigia, reserva), nenhum sinal.
+   */
+  mensagemId?: string | null;
+}
+
+/**
+ * Tique azul + "digitando…" no fundo (01/12/2026), só para o pedido que ENTROU na fila do Claude a partir de uma
+ * mensagem do dono: todo pedido na fila termina numa mensagem a ele (resposta, cartão, lista ou o aviso da causa). O
+ * turno do vigia fica de fora (sem mensagem dele, e com o Claude fora termina calado). Nunca lança nem atrasa o turno.
+ */
+function sinalizarNoFundo(turno: TurnoDoModelo, jobId: string): void {
+  if (!turno.mensagemId || turno.doVigia || !sinalLigado(turno.settings)) return;
+  try {
+    const deps = depsDoBanco(turno.admin, createWhatsAppProvider());
+    // noFundoDaRota é o waitUntil seguro do rastro: a promessa segue depois da resposta e nunca vira erro solto.
+    noFundoDaRota(sinalizarTrabalho(deps, { telefone: turno.phoneNormalized, mensagemId: turno.mensagemId, jobId }));
+  } catch (e) {
+    // sem as variáveis da Evolution: fica sem sinal, a resposta sai como sempre
+    console.warn(`[sinal] não começou: ${e instanceof Error ? e.name : "erro"}`);
+  }
 }
 
 /**
@@ -1186,6 +1215,7 @@ async function turnoDoModeloNoWhatsApp(turno: TurnoDoModelo): Promise<Response> 
         await admin.from("ai_operator_sessions")
           .update({ metadata, last_activity_at: new Date().toISOString() })
           .eq("id", sessionId);
+        sinalizarNoFundo(turno, jobId);
         return jr({ ok: true, session_id: sessionId, claude_max: jobId });
       } catch (e) {
         // C2: reserva desligada = o turno fecha aqui, com a causa dita. Nada vai ao OpenRouter.
@@ -1310,6 +1340,8 @@ async function handleEntregaDoMax(body: Record<string, any>): Promise<Response> 
   (settingsRows || []).forEach((r: any) => {
     if (r.key) settings[r.key] = String(r.value ?? "");
   });
+  // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+  await juntarAliquotaDoImposto(admin, settings);
 
   const interrupcao = (meta.interrupcao ?? {}) as Record<string, any>;
   // Guarda da reserva (aprovação em lote, 29/10/2026): o Max caiu DEPOIS de gravar algo ou criar pendência. Refazer pelo
@@ -1665,6 +1697,8 @@ servirComCors(async (req) => {
     (settingsRows || []).forEach((r: any) => {
       if (r.key) settings[r.key] = String(r.value ?? "");
     });
+    // a alíquota do imposto do prompt é a do botão da tela (os_aliquota_do_imposto), não app_settings.iss_rate_pct
+    await juntarAliquotaDoImposto(admin, settings);
 
     const body = await req.json().catch(() => ({}));
     const incoming: ChatMessage[] = Array.isArray(body.messages) ? body.messages : [];

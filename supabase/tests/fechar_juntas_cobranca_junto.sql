@@ -150,7 +150,8 @@ begin
           where k.receivable_id = ca and x.notes = 'Cobrar juntas (várias OS numa mensagem)') = 1,
     r::text);
 
-  -- C3 conta que já tem cobrança aberta (criada pela tela, valor diferente): não cria; registra nela
+  -- C3 conta que já tem cobrança aberta (criada pela tela, valor diferente): não cria; registra nela.
+  -- Desde 20270303130000_cobranca_segue_a_conta a cobrança nasce com o saldo da conta (800), não com o 750 digitado.
   c := pg_temp._os(v_cli);
   cc := pg_temp._conta(v_cli, c, 800);
   insert into public.collections (service_order_id, receivable_id, client_id, amount, due_date, status)
@@ -158,7 +159,7 @@ begin
   r := public.cobrar_juntas_registrar_envio(v_cli, array[ca, cc], array[a, c], null, v_adm);
   insert into _resultado values ('C3 conta com cobrança aberta: não cria outra e registra na que existe',
     (r ->> 'criadas')::int = 0 and pg_temp._abertas(cc) = 1
-    and exists (select 1 from public.collections k where k.id = k_existente and k.status = 'sent' and k.amount = 750
+    and exists (select 1 from public.collections k where k.id = k_existente and k.status = 'sent' and k.amount = 800
                  and k.last_auto_sent_at is not null),
     r::text);
 

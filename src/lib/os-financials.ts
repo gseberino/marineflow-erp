@@ -8,6 +8,8 @@
    os-financials.test.ts.
 ──────────────────────────────────────────────────────────────────────────── */
 
+import { impostoPeloPct } from './imposto-da-os';
+
 export interface InstallmentRow {
   label: string;
   services_pct: number;
@@ -32,6 +34,9 @@ export interface OsFinancialInput {
   subcontractCost: number;
   discountAmount: number;
   taxAmount: number;
+  /** Imposto em % (service_orders.tax_pct). Preenchido: o imposto é o % sobre (subtotal − desconto) e
+   *  taxAmount é ignorado — a mesma conta do calc_so_totals. Nulo/ausente: vale taxAmount (valor fixo). */
+  taxPct?: number | null;
   cardFeePassthroughEnabled: boolean;
   /** Parcelas persistidas na OS (form.card_installments), não as do simulador. */
   cardInstallments: number;
@@ -42,6 +47,8 @@ export interface OsFinancialResult {
   billableTravelCost: number;
   expensesTotal: number;
   subtotal: number;
+  /** O imposto que entra na conta: o calculado pelo % ou o valor fixo. */
+  taxAmount: number;
   /** Valor com desconto/imposto, antes de taxa de cartão repassada. */
   base: number;
   passthroughFeePercent: number;
@@ -59,7 +66,10 @@ export function computeOsFinancials(input: OsFinancialInput): OsFinancialResult 
   const subtotal =
     (input.laborCost || 0) + (input.partsCost || 0) + (input.operationalCost || 0) +
     billableTravelCost + (input.subcontractCost || 0);
-  const base = subtotal - (input.discountAmount || 0) + (input.taxAmount || 0);
+  const taxAmount = input.taxPct != null
+    ? impostoPeloPct(subtotal - (input.discountAmount || 0), Number(input.taxPct))
+    : (input.taxAmount || 0);
+  const base = subtotal - (input.discountAmount || 0) + taxAmount;
 
   const passthroughFee = input.cardFees?.find((f) => f.installments === input.cardInstallments);
   const passthroughFeePercent = Number(passthroughFee?.fee_percent || 0);
@@ -72,7 +82,7 @@ export function computeOsFinancials(input: OsFinancialInput): OsFinancialResult 
   const discountRatio = subtotal > 0 ? base / subtotal : 1;
 
   return {
-    billableTravelCost, expensesTotal, subtotal, base,
+    billableTravelCost, expensesTotal, subtotal, taxAmount, base,
     passthroughFeePercent, passthroughCardFeeAmount, grandTotal, discountRatio,
   };
 }

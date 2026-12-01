@@ -246,6 +246,12 @@ export const FORA_DA_BANCADA = new Set([
   // houver exatamente um ("esperava 1 administrador ativo (o assinante), achei 0", 26/11). Nenhuma das duas recria função da agenda.
   '20270301110000_assistente_quedas.sql',
   '20270301130000_assinatura_max_por_pessoa.sql',
+  // Item cancelado, consertos "cobrança" e "imposto" (ramo session/item-cancelado, 27/11): as duas usam o schema private, que a bancada não
+  // modela (a 1ª parava em "schema \"private\" does not exist", 01/12). A cobrança recria private.historico_item/rotulo, o gatilho da
+  // cobrança e sync_collection_from_receivable; o imposto cria service_orders.tax_pct, private.os_imposto_pelo_pct e recria calc_so_totals,
+  // recalc_so_totals, os_aliquota_do_imposto, documento_restaurar e private.historico_*. Nenhuma recria função da agenda (procurado em 01/12).
+  '20270303130000_cobranca_segue_a_conta.sql',
+  '20270303130100_imposto_acompanha_o_total.sql',
 ]);
 
 /**

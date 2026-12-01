@@ -36,6 +36,8 @@ interface Opcoes {
   estoqueV1?: boolean;
   /** erro no UPDATE de service_orders (imposto/comissão). */
   erroUpdate?: string;
+  /** tax_amount que o banco devolve depois do recálculo (o gatilho calculou pelo %). */
+  impostoNoBanco?: number;
 }
 
 const CLIENTE = { id: "c-1", name: "João Silva", generico: false };
@@ -47,6 +49,7 @@ function bancoFalso(op: Opcoes = {}) {
   const exclusoes: Array<[string, string, unknown]> = [];
   const rpcs: Array<[string, Linha]> = [];
   const leituras: Array<[string, string]> = [];
+  const atualizacoes: Array<[string, Linha]> = [];
   const clientes = op.clientes ?? [CLIENTE];
   const ativos = op.ativos ?? [ATIVO];
   const produtos = op.produtos ?? [BATERIA];
@@ -86,7 +89,10 @@ function bancoFalso(op: Opcoes = {}) {
             if (op.erroRascunho) return Promise.resolve({ data: null, error: { message: op.erroRascunho } });
             return Promise.resolve({ data: op.rascunhoRecente ? [op.rascunhoRecente] : [], error: null });
           }
-          return Promise.resolve({ data: [{ grand_total: op.grand ?? 1000 }], error: null });
+          return Promise.resolve({
+            data: [{ grand_total: op.grand ?? 1000, ...(op.impostoNoBanco != null ? { tax_amount: op.impostoNoBanco } : {}) }],
+            error: null,
+          });
         case "products":
           if (ids) return Promise.resolve({ data: produtos.filter((p) => ids!.includes(p.id)), error: null });
           if (textoIlike) return Promise.resolve({ data: [], error: null });
@@ -111,7 +117,7 @@ function bancoFalso(op: Opcoes = {}) {
       ilike: (_c: string, v: string) => { textoIlike = v; return q; },
       in: (_c: string, v: string[]) => { ids = v; return q; },
       insert: (linhas: Linha | Linha[]) => { modo = "insert"; (insercoes[tabela] ??= []).push(...(Array.isArray(linhas) ? linhas : [linhas])); return q; },
-      update: () => { modo = "update"; return q; },
+      update: (v: Linha) => { modo = "update"; atualizacoes.push([tabela, v]); return q; },
       delete: () => { modo = "delete"; return q; },
       maybeSingle: async () => {
         const r = await resolver();
@@ -143,7 +149,7 @@ function bancoFalso(op: Opcoes = {}) {
     },
   };
   return {
-    db, insercoes, exclusoes, rpcs, leituras,
+    db, insercoes, exclusoes, rpcs, leituras, atualizacoes,
     chamou: (fn: string) => rpcs.some(([n]) => n === fn),
     linhas: (tabela: string) => insercoes[tabela] ?? [],
   };
@@ -699,6 +705,17 @@ Deno.test("fakes 1d. nada gravou: o orçamento vazio é desfeito e a resposta é
   assertEquals(r.ok, undefined);
   assertStringIncludes(r.error, "Nada ficou gravado");
   assert(b.exclusoes.some(([t, , v]) => t === "service_orders" && v === "orc-novo"));
+});
+
+Deno.test("fakes 1f. imposto em %: grava tax_pct e a resposta cita o R$ que o banco gravou", async () => {
+  // o banco calculou 6% sobre a base dele (o gatilho), não sobre a conta do TS
+  const b = bancoFalso({ impostoNoBanco: 123.45 });
+  // deno-lint-ignore no-explicit-any
+  const r = await montarOrcamento({ ...BASE, items: [{ keyword: "Bateria LiFePO4 100Ah" }], tax_percent: 6 }, ctxDe(b.db)) as any;
+  const patch = b.atualizacoes.find(([t, v]) => t === "service_orders" && "tax_pct" in v)?.[1];
+  assertEquals(patch?.tax_pct, 6);
+  assertEquals(typeof patch?.tax_amount, "number"); // a prévia vai junto; o banco sobrescreve
+  assertEquals(r.encargos.imposto, 123.45);
 });
 
 Deno.test("fakes 1e. imposto que não gravou é dito, e encargos não finge o valor", async () => {

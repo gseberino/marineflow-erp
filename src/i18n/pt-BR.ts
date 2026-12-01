@@ -783,6 +783,7 @@ export const ptBR = {
       payments: 'Pagamento',
       bank_transactions: 'Transação Bancária',
       service_order_parts: 'Peça de OS',
+      collections: 'Cobrança',
     },
   },
 

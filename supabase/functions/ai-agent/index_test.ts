@@ -515,7 +515,12 @@ Deno.test("revisão B (WhatsApp): quem diz que o turno é do vigia é o pedido (
   assertEquals((fonte.match(/turnoAbertoPeloVigia\(/g) ?? []).length, 1, "decidido num ponto só");
   // só o aviso do Claude fora sem reserva olha a marca: nenhuma camada, nenhum outro aviso e nenhum caminho do modelo muda
   const usos = fonte.split("\n").map((l) => l.trim()).filter((l) => /\.doVigia\b/.test(l) && !l.startsWith("*") && !l.startsWith("//"));
-  assertEquals(usos, ["doVigia: entrada.doVigia,", "if (turno.doVigia) {"], "o repasse e o aviso, e mais ninguém");
+  // 01/12/2026: o sinal de trabalho (tique azul + digitando) também olha a marca, para NÃO sinalizar o turno do vigia
+  assertEquals(
+    usos,
+    ["doVigia: entrada.doVigia,", "if (!turno.mensagemId || turno.doVigia || !sinalLigado(turno.settings)) return;", "if (turno.doVigia) {"],
+    "o repasse, o sinal (que se cala no vigia) e o aviso, e mais ninguém",
+  );
   // a reserva que refaz o turno depois de o pedido falhar não marca vigia (segue como sempre)
   const refaz = entregaDoMax.slice(entregaDoMax.indexOf("const daReserva = await turnoDoModeloNoWhatsApp({"), entregaDoMax.indexOf("return daReserva;"));
   assert(refaz.length > 0 && !refaz.includes("doVigia"), "o turno refeito pela reserva não leva a marca do vigia");
@@ -865,4 +870,23 @@ Deno.test("C4: a entrega do Claude Max deixa a rota depois de cada envio, ligada
   assertStringIncludes(rotas[2][0], 'detalhe: "reserva"');
   // a chave `turno` não entra na rota: trabalhoNaAuditoria lê essa chave para saber o que um pedido gravou
   assert(!/registrarRota\(admin, \{[^}]*\bturno\b/.test(fonte), "a rota não usa a chave turno");
+});
+
+// Tique azul + "digitando…" (01/12/2026). A regra do dono: "o digitando só pode aparecer quando o assistente for realmente
+// responder aquela mensagem". O sinal começa UMA vez, só no caminho que enfileirou no Claude (todo pedido na fila termina
+// numa mensagem ao dono), DEPOIS do pedido existir e antes de devolver; nunca na reserva (handleEntregaDoMax), nunca no
+// vigia, nunca sem a mensagem do dono, e a chave whatsapp_digitando = 'off' desliga.
+Deno.test("sinal de trabalho: só depois de enfileirar no Claude, só com a mensagem do dono, fora do vigia e com a chave", () => {
+  assertEquals((fonte.match(/sinalizarNoFundo\(/g) ?? []).length, 2, "uma definição e uma chamada");
+  const chamada = modeloWa.indexOf("sinalizarNoFundo(turno, jobId);");
+  assert(chamada > 0, "a chamada mora no turno do modelo no WhatsApp");
+  assert(modeloWa.indexOf("const jobId = await enfileirarTurnoNoMax(admin, {") < chamada, "depois de o pedido entrar na fila");
+  assert(chamada < modeloWa.indexOf("return jr({ ok: true, session_id: sessionId, claude_max: jobId });"), "antes de devolver");
+  assert(!entregaMax.includes("sinalizarNoFundo"), "a reserva não sinaliza");
+  const def = fonte.slice(fonte.indexOf("function sinalizarNoFundo("), fonte.indexOf("function sinalizarNoFundo(") + 900);
+  assertStringIncludes(def, "if (!turno.mensagemId || turno.doVigia || !sinalLigado(turno.settings)) return;");
+  assertStringIncludes(def, "noFundoDaRota(sinalizarTrabalho(");
+  // só a chamada do dono passa a mensagem; a reserva (permitirMax: false) não
+  assert(/doVigia: entrada\.doVigia,\r?\n\s+mensagemId: messageId,/.test(turno), "o tratador passa a mensagem ao turno do modelo");
+  assert(!/permitirMax: false[^}]*mensagemId/.test(fonte), "a reserva não leva a mensagem");
 });

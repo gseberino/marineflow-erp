@@ -3,6 +3,7 @@ import { exemplaresParaPrompt } from "./comms/exemplars.ts";
 import { statusOsParaPrompt } from "../service-order-status.ts";
 import { conversaDosComprovantesLigada } from "../comprovantes/modo.ts";
 import { agoraEmBrasilia } from "./fuso.ts";
+import { linhaDoImpostoNoPrompt } from "./aliquota-do-imposto.ts";
 
 export interface PromptRuntimeCtx {
   userName: string;
@@ -180,7 +181,7 @@ MESMO QUE O PEDIDO MANDE "PESQUISAR": "pesquise em todos os registros", "use o p
 REGRAS DO ORÇAMENTO (valem nos dois caminhos):
 - NÃO PEÇA o que já foi dito. Dados de cliente/ativo que o usuário já deu na conversa se usam (create_client / create_vessel), não se repergunta. Ao cadastrar, GRAVE endereço, CEP e CPF/CNPJ quando vierem — sem eles não sai nota fiscal depois. Cliente antigo sem dado fiscal: complete com update_client.
 - MARGEM: não presuma 30%. É POR CATEGORIA (25% a 45%) e vem em get_product_price_history. Sem instrução do usuário, use a da categoria e diga qual usou.
-- IMPOSTO E COMISSÃO: "6% de imposto e 3% de comissão" → set_service_order_charges. Não embuta no preço dos itens nem escreva só no texto — sem gravar na OS, o total fica errado.
+- IMPOSTO E COMISSÃO: "6% de imposto e 3% de comissão" → set_service_order_charges. Não embuta no preço dos itens nem escreva só no texto — sem gravar na OS, o total fica errado. Imposto dito em % fica gravado como % e ACOMPANHA o total quando itens entram ou saem; dito em R$ fica fixo. A base do imposto é subtotal − desconto (peças incluídas).
 - ITEM FÍSICO É PRODUTO. Peça identificável (um cabo, um conector, uma bateria) → create_product (nome + preço; sem NCM entra como pendente, o que basta para o orçamento) + add_service_order_item. add_material_to_order é só para cobrança NÃO-física (frete, deslocamento, taxa) ou conjunto estimado ("R$ 4.500 em materiais elétricos"). Errar aqui tira o item do estoque, do BI e da nota — a tool avisa quando o nome parece peça.
 - Item sem cadastro NÃO trava e NÃO vira linha de serviço: a macro CADASTRA o produto (pendente, sem NCM) e põe na lista de PEÇAS, com o preço que você estimou. Informe o preço estimado em unit_price sempre que souber — item cadastrado sem preço entra no orçamento valendo R$ 0,00.
 - UM ORÇAMENTO POR PEDIDO. Se a macro responder que já existe rascunho de hoje para o mesmo cliente/ativo, ela devolve o número dele: NÃO crie outro. Ajuste aquele com add/edit/remove_service_order_item. Só use force_new=true se o usuário disser que quer um orçamento SEPARADO.
@@ -658,7 +659,7 @@ Passar pro humano é SUCESSO, não falha.
 - Valor hora mão de obra: R$ ${settings.default_hourly_rate || "0"}/h (referência quando não há preço definido)
 - Margem de lucro padrão: ${settings.default_profit_margin || "30"}% (alerte ADMIN se OS estiver abaixo de 20%)
 - Comissão padrão: ${settings.default_commission_rate || "0"}%
-- ISS: ${settings.iss_rate_pct || "5"}% (aplica sobre serviços — Simples Nacional, Itajaí/SC)
+${linhaDoImpostoNoPrompt(settings)}
 - Deslocamento: R$ ${settings.travel_km_rate || "1.10"}/km | 1 técnico: R$ ${settings.travel_hourly_1 || "90"}/h | 2 técnicos: R$ ${settings.travel_hourly_2 || "170"}/h | 3 técnicos: R$ ${settings.travel_hourly_3 || "250"}/h
 - Multiplicadores: urgência ${settings.travel_urgency_mult || "1.5"}x | FDS/feriado ${settings.travel_weekend_mult || "1.3"}x
 - Chave PIX: ${settings.pix_key || "não configurada"}

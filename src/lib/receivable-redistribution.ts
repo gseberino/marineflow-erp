@@ -44,6 +44,12 @@ const centavos = (n: number) => Math.round(n * 100) / 100;
 /**
  * O que gravar em cada recebível quando o total da OS passa a ser `novoTotal`.
  *
+ * ⚠ Divergência conhecida (conserto "piso", 01/12/2026): tirar/editar item PELO ASSISTENTE não passa mais por aqui — vai
+ * pela porta SQL public.os_item_alterar → private.os_recebiveis_redistribuir (atômica, piso antes de gravar). As duas
+ * regras diferem só nos casos-limite: lá, o excedente do piso individual volta às outras parcelas (achado 5), a
+ * cobertura parcial (só o sinal) encolhe na proporção e a conta sem pagamento que zeraria é recusada (MF003); aqui
+ * não. A tela e as outras tools seguem nesta regra até a F2–F4 do item cancelado.
+ *
  * Não toca no banco: devolve a intenção. Quem chama grava — e é o que torna a regra testável
  * e compartilhável entre a tela e o agente.
  *

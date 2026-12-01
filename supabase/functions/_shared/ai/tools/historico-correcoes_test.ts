@@ -11,8 +11,12 @@ import { quoteTools } from "./quotes.ts";
 // deno-lint-ignore no-explicit-any
 type Linha = Record<string, any>;
 
-function bancoFalso(tabelas: Record<string, Linha[]>) {
+// deno-lint-ignore no-explicit-any
+type RespostaDaPorta = { data?: any; error?: { code?: string; message: string } | null };
+
+function bancoFalso(tabelas: Record<string, Linha[]>, porta?: (args: Linha) => RespostaDaPorta) {
   const gravacoes: Array<{ op: string; tabela: string; valor?: unknown }> = [];
+  const chamadas: Array<{ nome: string; args: Linha }> = [];
   function consulta(tabela: string) {
     const filtros: Array<(l: Linha) => boolean> = [];
     let op: "select" | "update" | "insert" = "select";
@@ -44,7 +48,14 @@ function bancoFalso(tabelas: Record<string, Linha[]>) {
     };
     return q;
   }
-  return { from: consulta, rpc: () => Promise.resolve({ data: null, error: null }), gravacoes, tabelas };
+  // A porta os_item_alterar (conserto "piso"): a conta da linha é do banco (supabase/tests/os_item_alterar_piso.sql);
+  // aqui o teste dita a resposta e confere o que a edge mandou e o que ela devolve ao modelo.
+  const rpc = (nome: string, args: Linha) => {
+    chamadas.push({ nome, args });
+    const r = nome === "os_item_alterar" && porta ? porta(args) : {};
+    return Promise.resolve({ data: r.data ?? null, error: r.error ?? null });
+  };
+  return { from: consulta, rpc, gravacoes, tabelas, chamadas };
 }
 
 const ctxCom = (db: unknown) => ({ sb: db, admin: db, userId: "dono-1", userRole: "admin", jwt: "", appOrigin: "", settings: {} }) as never;
@@ -73,38 +84,47 @@ function orcamento(status = "draft") {
   };
 }
 
-Deno.test("historico-01: editar a quantidade da PEÇA com desconto grava preço × qtd − desconto", async () => {
-  const db = bancoFalso(orcamento());
+/** A resposta da porta para a edição: o banco grava e devolve o item depois. */
+const depoisDaPorta = (depois: Linha) => () => ({ data: { item: { depois }, recebiveis: { alteradas: [], avisos: [] } } });
+
+Deno.test("historico-01: editar a quantidade da PEÇA manda só a quantidade à porta e devolve o total que o banco gravou", async () => {
+  const db = bancoFalso(orcamento(), depoisDaPorta({ quantidade: 3, preco_unitario: 100, total: 270, desconto_da_linha: 30, nome: "Disjuntor 125A" }));
   const r = await tool("edit_service_order_item").execute({ service_order_id: OS, item_id: "p1", quantity: 3 }, ctxCom(db)) as Linha;
   assert(r.ok, JSON.stringify(r));
-  const p = db.tabelas.service_order_parts[0];
-  assertEquals(p.line_total_sale, 270); // 3 × 100 − 30 (antes: 300)
-  assertEquals(p.discount_amount, 30); // o desconto da linha não muda
-  assertEquals(p.line_total_cost, 180); // custo não leva desconto
+  assertEquals(db.chamadas.filter((c) => c.nome === "os_item_alterar").map((c) => c.args), [
+    { p_os: OS, p_item: "p1", p_acao: "editar", p_quantidade: 3, p_preco: null, p_nome: null },
+  ]);
+  // a edge não grava a linha: quem grava (3 × 100 − 30 = 270) é o banco
+  assertEquals(db.gravacoes.filter((g) => g.tabela === "service_order_parts").length, 0);
   assertEquals(r.depois.total, 270);
   assertEquals(r.depois.desconto_da_linha, 30);
+  assertEquals(r.antes.total, 170);
 });
 
-Deno.test("historico-01: editar o preço do SERVIÇO com desconto grava preço × qtd − desconto (centavos)", async () => {
-  const db = bancoFalso(orcamento());
+Deno.test("historico-01: editar o preço do SERVIÇO manda o preço e devolve o total do banco (centavos)", async () => {
+  const db = bancoFalso(orcamento(), depoisDaPorta({ quantidade: 1, preco_unitario: 899.99, total: 819.99, desconto_da_linha: 80, nome: "Instalação do inversor" }));
   const r = await tool("edit_service_order_item").execute({ service_order_id: OS, item_id: "s1", unit_price: 899.99 }, ctxCom(db)) as Linha;
   assert(r.ok, JSON.stringify(r));
-  assertEquals(db.tabelas.service_order_services.find((s) => s.id === "s1")!.line_total, 819.99); // 899,99 − 80 (antes: 899,99)
+  assertEquals(db.chamadas.find((c) => c.nome === "os_item_alterar")!.args.p_preco, 899.99);
+  assertEquals(db.gravacoes.filter((g) => g.tabela === "service_order_services").length, 0);
   assertEquals(r.depois.total, 819.99);
 });
 
-Deno.test("historico-01: linha sem desconto continua preço × qtd", async () => {
-  const db = bancoFalso(orcamento());
+Deno.test("historico-01: linha sem desconto não leva desconto_da_linha na resposta", async () => {
+  const db = bancoFalso(orcamento(), depoisDaPorta({ quantidade: 2, preco_unitario: 200, total: 400, desconto_da_linha: 0, nome: "Deslocamento" }));
   const r = await tool("edit_service_order_item").execute({ service_order_id: OS, item_id: "s2", quantity: 2 }, ctxCom(db)) as Linha;
   assert(r.ok, JSON.stringify(r));
-  assertEquals(db.tabelas.service_order_services.find((s) => s.id === "s2")!.line_total, 400);
+  assertEquals(r.depois.total, 400);
   assertEquals("desconto_da_linha" in r.depois, false);
 });
 
-Deno.test("historico-01: desconto maior que o novo bruto → recusa, nada gravado", async () => {
-  const db = bancoFalso(orcamento());
+Deno.test("historico-01: desconto maior que o novo bruto → a frase do banco, nada gravado", async () => {
+  const frase = 'A linha "Instalação do inversor" tem desconto de R$ 80,00, maior que o novo valor bruto (R$ 50,00). ' +
+    "Ajuste o desconto na tela da OS antes de baixar preço ou quantidade.";
+  const db = bancoFalso(orcamento(), () => ({ error: { code: "22023", message: frase } }));
   const r = await tool("edit_service_order_item").execute({ service_order_id: OS, item_id: "s1", unit_price: 50 }, ctxCom(db)) as Linha;
-  assertStringIncludes(String(r.error), "desconto de R$ 80.00");
+  assertEquals(r.error, `Nada foi alterado: ${frase}`);
+  assertEquals(r.nada_alterado, true);
   assertEquals(db.gravacoes.length, 0);
 });
 

@@ -72,7 +72,7 @@ function Palco({ inicial = {}, convertida = false }: {
         subtotal={1500} base={1500} grandTotal={1500} discountRatio={1}
         cardFeeAmount={0} signalAmount={null}
         discountServicesPct={0} discountPartsPct={0} applyBulkLineDiscount={vi.fn()}
-        issRatePct={0} defaultQuoteValidityDays={15}
+        impostoPct={0} taxAmount={0} defaultQuoteValidityDays={15}
         paymentPresets={PRESETS} selectedPreset={preset}
         installmentRows={[]} calcInstallmentAmount={() => 0}
         cardFees={[]} selectedInstallments={1} setSelectedInstallments={vi.fn()}
