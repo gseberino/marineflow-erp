@@ -14,11 +14,13 @@
 -- O que muda: só as 3 funções, recriadas dos corpos em vigor em produção (pg_get_functiondef sem CR, lido em 01/12/2026: agenda_vigiar
 -- bb40cbc6…, agenda_cliente_vigiar db35119e…, agenda_rotina_rodar 2eac014f…; os 2 primeiros são os da 20270301120600, o 3º o da
 -- 20270301120310), cada uma com 1 bloco "-- P1 AGENDA: (P1-20, 01/12/2026) … -- P1 AGENDA: fim" logo depois da conta de hoje (o fim do
--- bloco RT-01/A2), SÓ ACRÉSCIMO (nenhuma linha "--antes:"): v_cota := greatest(v_cota - <os avisos de exceção na fila hoje>, 0), a mesma
--- subconsulta de _agenda_lote_cota (agenda_dono_avisos, dia = hoje, fila_id não nulo, chave agenda-dono:excecao:%). Tirado o bloco, cada corpo
+-- bloco RT-01/A2), SÓ ACRÉSCIMO (nenhuma linha "--antes:"): v_cota := greatest(v_cota - <os avisos de exceção na fila hoje>, 0), a
+-- subconsulta de _agenda_lote_cota (agenda_dono_avisos, dia = hoje, fila_id não nulo, chave agenda-dono:excecao:%) MENOS o recusado
+-- (estado 'recusada': a fila desistiu e agenda_aviso_conferir o marca sem apagar o fila_id; o dono não o recebeu e as ações dele voltam
+-- ao fechamento: contá-lo deixaria o dia sem nenhum urgente; achado da revisão de 01/12/2026). Tirado o bloco, cada corpo
 -- é o de antes, byte a byte, sem CR. Nada mais muda: o "Mantive o dia dele" continua fora da cota (e, na rotina, fora do corte: fora_da_cota);
 -- a ordem e o corte (ord <= v_cota) como estão; o acorde cortado fica executado e por contar, e vai no fechamento, como o cortado de sempre.
--- Sem o lote ligado não existe chave agenda-dono:excecao: nada muda. _agenda_lote_cota não muda (já contava).
+-- Sem o lote ligado não existe chave agenda-dono:excecao: nada muda. _agenda_lote_cota não muda (já contava, em qualquer estado).
 --
 -- Nenhuma tabela, coluna, CHECK, índice, modo, teto, cron ou edge function; nenhuma mensagem nova; nada vai ao técnico.
 -- Portas: create or replace não mexe na ACL nem no dono (as 3: security definer, voláteis, só service_role; o dono, postgres).
@@ -125,10 +127,12 @@ begin
                                                 and a.depois ->> 'motivo' is distinct from 'silencio_manteve'), 0);
     -- P1 AGENDA: fim
     -- P1 AGENDA: (P1-20, 01/12/2026) o aviso de exceção do gestor que já entrou na fila hoje (agenda_dono_avisos, chave agenda-dono:excecao,
-    -- a mesma conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da vigia espera o fechamento. O "Mantive o dia
-    -- dele" continua fora da conta; a ordem e o corte, como antes.
+    -- a conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da vigia espera o fechamento. Menos o recusado (a fila
+    -- desistiu: o dono não o recebeu, e as ações dele voltam ao fechamento). O "Mantive o dia dele" continua fora da conta; a ordem e o
+    -- corte, como antes.
     v_cota := greatest(v_cota - (select count(*)::int from public.agenda_dono_avisos v
-                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'), 0);
+                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'
+                                    and v.estado <> 'recusada'), 0);
     -- P1 AGENDA: fim
     select coalesce(jsonb_agg(q.e order by q.ord), '[]'::jsonb) into v_acordes
       from (select e, row_number() over (order by (e ->> 'perda_em')::date nulls last, e ->> 'chave') as ord
@@ -237,10 +241,12 @@ begin
                                                 and a.depois ->> 'motivo' is distinct from 'silencio_manteve'), 0);
     -- P1 AGENDA: fim
     -- P1 AGENDA: (P1-20, 01/12/2026) o aviso de exceção do gestor que já entrou na fila hoje (agenda_dono_avisos, chave agenda-dono:excecao,
-    -- a mesma conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da rodada do cliente espera o fechamento. O "Mantive o dia
-    -- dele" continua fora da conta; a ordem e o corte, como antes.
+    -- a conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da rodada do cliente espera o fechamento. Menos o recusado (a fila
+    -- desistiu: o dono não o recebeu, e as ações dele voltam ao fechamento). O "Mantive o dia dele" continua fora da conta; a ordem e o
+    -- corte, como antes.
     v_cota := greatest(v_cota - (select count(*)::int from public.agenda_dono_avisos v
-                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'), 0);
+                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'
+                                    and v.estado <> 'recusada'), 0);
     -- P1 AGENDA: fim
     select coalesce(jsonb_agg(q.e order by q.ord), '[]'::jsonb) into v_acordes
       from (select jsonb_build_object('chave', 'agenda:' || a.id, 'assunto', 'cliente:' || a.service_order_id,
@@ -343,10 +349,12 @@ begin
                                                 and a.depois ->> 'motivo' is distinct from 'silencio_manteve'), 0);
     -- P1 AGENDA: fim
     -- P1 AGENDA: (P1-20, 01/12/2026) o aviso de exceção do gestor que já entrou na fila hoje (agenda_dono_avisos, chave agenda-dono:excecao,
-    -- a mesma conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da rotina da equipe espera o fechamento. O "Mantive o dia
-    -- dele" continua fora da conta; a ordem e o corte, como antes.
+    -- a conta de _agenda_lote_cota) também gasta a vaga do dia: depois dele, o acorde da rotina da equipe espera o fechamento. Menos o recusado (a fila
+    -- desistiu: o dono não o recebeu, e as ações dele voltam ao fechamento). O "Mantive o dia dele" continua fora da conta; a ordem e o
+    -- corte, como antes.
     v_cota := greatest(v_cota - (select count(*)::int from public.agenda_dono_avisos v
-                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'), 0);
+                                  where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like 'agenda-dono:excecao:%'
+                                    and v.estado <> 'recusada'), 0);
     -- P1 AGENDA: fim
     -- P1 AGENDA: (A2, 26/11/2026, conserto A) e não é cortado por ela: um acorde que saiu antes das 9h não impede o "Mantive o dia dele"
     -- (a decisão do dono é avisá-lo). Os outros acordes, na cota de sempre e na ordem de sempre (a perda mais cedo primeiro); o do
@@ -396,7 +404,7 @@ begin
   loop
     if coalesce(obj_description(to_regprocedure(r.f), 'pg_proc'), '') not like '%P1 AGENDA (P1-20%' then
       execute format('comment on function %s is %L', r.f, ltrim(coalesce(obj_description(to_regprocedure(r.f), 'pg_proc'), '')
-        || format(' P1 AGENDA (P1-20, 01/12/2026, 20270301120700): o aviso de exceção do gestor que entrou na fila hoje (agenda_dono_avisos, chave agenda-dono:excecao) também gasta a cota acordes_dia_max: depois dele, %s espera o fechamento.', r.quem)));
+        || format(' P1 AGENDA (P1-20, 01/12/2026, 20270301120700): o aviso de exceção do gestor que entrou na fila hoje (agenda_dono_avisos, chave agenda-dono:excecao; menos o recusado) também gasta a cota acordes_dia_max: depois dele, %s espera o fechamento.', r.quem)));
     end if;
   end loop;
 end

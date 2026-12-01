@@ -6,13 +6,14 @@
 --   P0  a forma (vale em produção, nada grava): as 3 recriadas com a porta de antes (definer, voláteis, só service_role), search_path=public,
 --       a ACL e o dono de antes; tirado o bloco P1-20 (só acréscimo), cada corpo é o de produção de 01/12/2026 (md5 do corpo sem CR:
 --       vigia dbd5710c…, cliente ce579802…, rotina ac10a8e1…); 1 bloco P1-20 em cada, logo depois do fim do bloco da conta de hoje, e dentro
---       dele só "v_cota := greatest(v_cota - <a subconsulta de _agenda_lote_cota>, 0);"; a subconsulta é a mesma, letra por letra, que
---       _agenda_lote_cota usa; nenhum UPDATE/DELETE sem WHERE; o comentário de cada uma é o de antes (md5) + o trecho P1-20, uma vez
+--       dele só "v_cota := greatest(v_cota - <a subconsulta de _agenda_lote_cota, menos o recusado>, 0);"; a subconsulta é a de
+--       _agenda_lote_cota, letra por letra, mais "and v.estado <> 'recusada'"; nenhum UPDATE/DELETE sem WHERE; o comentário de cada uma é o de antes (md5) + o trecho P1-20, uma vez
 --   V   (o cenário do motor: o Roberto não vem ter 03/11, visto na sex 30/10 às 09:15; o acorde da vigia de B em agenda_p1_cota_manda.sql)
 --       agenda_vigiar, com o corpo novo e com o de antes (rodado como pg_temp): V0 nada na fila hoje: o acorde sai nos dois; V1 um aviso de
 --       exceção na fila hoje às 08:00: cortado no novo (a ação fica executada e por contar: vai no fechamento), sai no de antes; V2 a
 --       mensagem da quinta (chave agenda-dono:semana) não conta: sai; V3 a exceção sem fila (fila_id nulo: não entrou) não conta: sai; V4 a
---       exceção de ontem não conta: sai; em todos, o resto da rodada (as contagens) igual ao de V0
+--       exceção de ontem não conta: sai; V5 a exceção recusada pela fila (fila_id mantido) não conta: sai; em todos, o resto da rodada (as
+--       contagens) igual ao de V0
 --   C   (fixture-fase5: o Flávio esperava a equipe amanhã, seg 02/11 às 10:15; C de agenda_p1_cota_manda.sql) agenda_cliente_vigiar: C0 e C1
 --       como V0 e V1
 --   R   (fixture-fase3: o Roberto no Vanderlei, ter 03/11, com 'manter'; S5 de agenda_p1_silencio.sql) agenda_rotina_rodar: R0 o "não vou"
@@ -105,14 +106,17 @@ create function pg_temp.sem_where(p_corpo text) returns setof text language sql 
 $f$;
 -- Um aviso do gestor ao dono como agenda_aviso_enfileirar o grava (sem mandar nada: a fila não é tocada; fila_id não tem FK). p_tipo:
 -- 'excecao' (a chave agenda-dono:excecao:<rodada>, a que conta), 'semana' (agenda-dono:semana:<dia>, a mensagem da quinta, que não conta);
--- p_fila = false: não entrou na fila (fila_id nulo, recusado), não conta.
-create function pg_temp.aviso(p_tipo text, p_dia date, p_hora text, p_fila boolean default true) returns uuid language plpgsql as $f$
+-- p_fila = false: não entrou na fila (fila_id nulo, recusado), não conta. p_recusada = true: entrou na fila e a fila desistiu
+-- (agenda_aviso_conferir marca 'recusada' e mantém o fila_id): não conta nos acordes (o dono não o recebeu).
+create function pg_temp.aviso(p_tipo text, p_dia date, p_hora text, p_fila boolean default true, p_recusada boolean default false)
+returns uuid language plpgsql as $f$
 declare
   v_id uuid;
 begin
   insert into public.agenda_dono_avisos (rodada, dia, texto, acao_ids, telefone, enviar_em, estado, recusa_motivo, fila_id, dedupe_key)
   values (pg_temp.em(p_dia, p_hora), p_dia, 'Aviso do gestor do teste.', array[gen_random_uuid()], '5547999990000', pg_temp.em(p_dia, p_hora),
-          case when p_fila then 'enfileirada' else 'recusada' end, case when p_fila then null else 'fila' end,
+          case when p_fila and not p_recusada then 'enfileirada' else 'recusada' end,
+          case when p_fila and not p_recusada then null else 'fila' end,
           case when p_fila then gen_random_uuid() end,
           case p_tipo when 'semana' then 'agenda-dono:semana:' || p_dia
                       else 'agenda-dono:excecao:' || to_char(pg_temp.em(p_dia, p_hora) at time zone 'UTC', 'YYYYMMDD"T"HH24MISS"."US') end)
@@ -127,7 +131,9 @@ declare
   r       record;
   v_s     text;
   v_com   text;
-  c_sub   constant text := 'select count(*)::int from public.agenda_dono_avisos v where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like ''agenda-dono:excecao:%''';
+  -- a conta de _agenda_lote_cota (c_base) e a dos acordes: a mesma, menos o recusado (a fila desistiu; o dono não o recebeu)
+  c_base  constant text := 'select count(*)::int from public.agenda_dono_avisos v where v.dia = p_hoje and v.fila_id is not null and v.dedupe_key like ''agenda-dono:excecao:%''';
+  c_sub   constant text := c_base || ' and v.estado <> ''recusada''';
   c_cod   constant text := 'v_cota := greatest(v_cota - (' || c_sub || '), 0);';
   c_ancora constant text := E'and a.depois ->> ''motivo'' is distinct from ''silencio_manteve''), 0);\n    -- P1 AGENDA: fim\n    -- P1 AGENDA: (P1-20, 01/12/2026)';
 begin
@@ -162,8 +168,8 @@ begin
   end loop;
   -- a subconsulta é a mesma de _agenda_lote_cota (a vaga do lote): uma conta só para a exceção
   v_s := btrim(regexp_replace(regexp_replace(coalesce(pg_temp.src('public._agenda_lote_cota(date)'), ''), '--[^\n]*', '', 'g'), '\s+', ' ', 'g'));
-  v_res := pg_temp.ok(v_res, 'P0f a subconsulta dos avisos de exceção é a mesma, letra por letra, que _agenda_lote_cota desconta',
-    position(c_sub in v_s) > 0, null);
+  v_res := pg_temp.ok(v_res, 'P0f a subconsulta dos avisos de exceção é a que _agenda_lote_cota desconta, letra por letra, mais "and v.estado <> ''recusada''" (a vaga do lote não muda)',
+    position(c_base in v_s) > 0 and position('recusada' in v_s) = 0, null);
   perform pg_temp.gravar(v_res);
 end
 $p0$;
@@ -188,7 +194,7 @@ begin
   -- a vigia de antes: o corpo de hoje sem o bloco P1-20, rodado como pg_temp
   execute format('create function pg_temp.vigiar_antes(p_hoje date, p_agora timestamptz) returns jsonb language plpgsql volatile as %L',
                  pg_temp.sem_p120(pg_temp.src('public.agenda_vigiar(date,timestamptz)')));
-  foreach v_caso in array array['nada', 'excecao', 'semana', 'sem_fila', 'ontem'] loop
+  foreach v_caso in array array['nada', 'excecao', 'semana', 'sem_fila', 'ontem', 'recusada'] loop
     foreach v_corpo in array array['novo', 'antes'] loop
       continue when v_corpo = 'antes' and v_caso not in ('nada', 'excecao');
       begin
@@ -201,6 +207,7 @@ begin
           when 'semana'   then perform pg_temp.aviso('semana', d30, '08:00');
           when 'sem_fila' then perform pg_temp.aviso('excecao', d30, '08:00', false);
           when 'ontem'    then perform pg_temp.aviso('excecao', d30 - 1, '18:00');
+          when 'recusada' then perform pg_temp.aviso('excecao', d30, '08:00', true, true);
           else null;
         end case;
         -- o Roberto não vem ter 03/11 (a perda do próximo dia útil): o replano e o acorde da vigia
@@ -242,6 +249,10 @@ begin
     and v_got #> '{semana:novo,contagens}' = v_got #> '{nada:novo,contagens}' and v_got #> '{ontem:novo,contagens}' = v_got #> '{nada:novo,contagens}',
     format('semana %s, sem_fila %s, ontem %s', jsonb_array_length(v_got #> '{semana:novo,acordes}'), jsonb_array_length(v_got #> '{sem_fila:novo,acordes}'),
            jsonb_array_length(v_got #> '{ontem:novo,acordes}')));
+  v_res := pg_temp.ok(v_res, 'V5 a exceção que entrou na fila e a fila desistiu (recusada, com o fila_id mantido, como agenda_aviso_conferir deixa): o dono não a recebeu, não conta — o acorde da vigia sai, como em V0',
+    jsonb_array_length(v_got #> '{recusada:novo,acordes}') = 1 and v_got #>> '{recusada:novo,acordes,0,texto}' = v_got #>> '{nada:novo,acordes,0,texto}'
+    and v_got #> '{recusada:novo,contagens}' = v_got #> '{nada:novo,contagens}',
+    (v_got -> 'recusada:novo')::text);
   perform pg_temp.gravar(v_res);
 end
 $v$;
