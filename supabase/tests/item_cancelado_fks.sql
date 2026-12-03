@@ -1,4 +1,4 @@
--- Prova: as FKs em volta do item cancelado estão CONGELADAS (migration 20270303150000_item_cancelado_f1_banco).
+-- Prova: as FKs em volta do item cancelado estão CONGELADAS (migration 20270304120000_item_cancelado_f1_banco).
 --
 -- Cancelar um item apaga a linha de service_order_services/parts e guarda o resto no retrato privado. Quem aponta para a
 -- linha sofre o ON DELETE da FK: CASCADE some junto (o retrato guarda), SET NULL perde o vínculo (o retrato guarda o id

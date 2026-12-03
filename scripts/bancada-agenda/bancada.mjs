@@ -29,6 +29,7 @@
 //      e a função a que uma mais nova deu default, também (FUNCOES_COM_DEFAULT_DEPOIS); (19/11/2026) a migration que termina
 //      com o próprio registro ("insert into supabase_migrations.schema_migrations …;", sem on conflict, como o dono aplica)
 //      roda na 2ª rodada sem essa linha (a bancada já registrou a versão: a linha repetida só daria chave duplicada);
+//      (02/12/2026) a migration de CALCOS_DA_BANCADA roda só o pedaço que a bancada sabe rodar (o calço, tirado do arquivo);
 //   5. com `fixture`, scripts/bancada-agenda/fixture-2310.sql (a carteira sintética de 23/10).
 //
 // O RELÓGIO DA BANCADA (correção C2 da Fase 5): o now() do PGlite é o Date.now() do Node, e a bancada o FIXA em
@@ -255,13 +256,37 @@ export const FORA_DA_BANCADA = new Set([
   // O conserto "piso" do mesmo ramo também usa o schema private (a bancada inteira parava nele, "schema \"private\" does not exist",
   // 01/12): cria private.os_recebiveis_redistribuir e recria public.os_item_alterar. Não recria função da agenda (procurado em 01/12).
   '20270303130200_os_item_alterar_com_piso.sql',
-  // Item cancelado, F1 "banco inerte" (mesmo ramo, 02/12): cria private.itens_cancelados_retrato e as funções private._item_cancelado_* e
-  // _itens_cancelados_guarda, e recria private.historico_*, documento_retrato/conteudo_impresso e _via_linhas_numeradas: usa o schema
-  // private, que a bancada não modela. Recria UMA função da agenda, _agenda_gestor_perguntas_da_revisao (+1 exists na vitrine nova
-  // public.service_order_itens_cancelados, que a bancada não tem), e _os_impedimento_para_desagrupar; com a vitrine vazia o resultado é o
-  // de antes (inércia provada no ensaio em produção, 02/12), então a bancada segue com os corpos anteriores.
-  '20270303150000_item_cancelado_f1_banco.sql',
+  // (Item cancelado, F1, 20270304120000: NÃO está aqui. Ela usa o schema private, mas recria duas funções que a bancada cobre; entra pelo
+  // calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
+
+/**
+ * Migrations que a bancada não aplica inteiras (usam o que ela não modela) mas que recriam função que ela cobre: no lugar do arquivo, a
+ * bancada roda o CALÇO, um pedaço tirado do próprio arquivo (nas duas rodadas). [arquivo]: (sql do arquivo) => sql do calço.
+ *   · Item cancelado, F1 "banco inerte" (ramo session/item-cancelado, 02/12): cria private.itens_cancelados_retrato, as funções
+ *     private._item_cancelado_* e _itens_cancelados_guarda e recria private.historico_*, documento_retrato/conteudo_impresso e
+ *     _via_linhas_numeradas (schema private, que a bancada não modela: "schema \"private\" does not exist"). Mas recria UMA função da
+ *     agenda, _agenda_gestor_perguntas_da_revisao (o "reestimar" olha a vitrine), e _os_impedimento_para_desagrupar, que
+ *     agenda_fase7a_revisao.sql e agenda_posmerge_agrupar.sql cobrem. O calço cria a vitrine public.service_order_itens_cancelados
+ *     (a tabela e o índice, como estão no arquivo; ela não aponta para o private) e roda os dois CREATE OR REPLACE do arquivo, sem a
+ *     guarda de md5 (que lê pg_get_functiondef de funções private). Assim os dois testes rodam com os corpos NOVOS (vitrine vazia).
+ */
+export const CALCOS_DA_BANCADA = {
+  '20270304120000_item_cancelado_f1_banco.sql': (sql) => {
+    const pedaco = (inicio, fim, nome) => {
+      const i = sql.indexOf(inicio);
+      const j = i < 0 ? -1 : sql.indexOf(fim, i);
+      if (i < 0 || j < 0) throw new Error(`calço da F1 do item cancelado: não achei ${nome} no arquivo`);
+      return sql.slice(i, j + fim.length);
+    };
+    return [
+      pedaco('create table if not exists public.service_order_itens_cancelados (', '\n);', 'a vitrine'),
+      pedaco('create index if not exists itens_cancelados_por_os', ';', 'o índice da vitrine'),
+      pedaco('CREATE OR REPLACE FUNCTION public._agenda_gestor_perguntas_da_revisao(', '$function$\n;', '_agenda_gestor_perguntas_da_revisao'),
+      pedaco('CREATE OR REPLACE FUNCTION public._os_impedimento_para_desagrupar(', '$function$\n;', '_os_impedimento_para_desagrupar'),
+    ].join('\n');
+  },
+};
 
 /**
  * Views que uma migration MAIS NOVA recriou com colunas a mais no fim: na 2ª rodada, a migration antiga que as define
@@ -650,7 +675,7 @@ export async function criarBancada({ ate, fixture = true, log = () => {} } = {})
           for (const v of VIEWS_RECRIADAS_DEPOIS[m] ?? []) await db.exec(`drop view if exists public.${v}`);
           for (const f of FUNCOES_COM_DEFAULT_DEPOIS[m] ?? []) await db.exec(`drop function if exists ${f}`);
         }
-        const sql = ler(join(MIG, m));
+        const sql = CALCOS_DA_BANCADA[m] ? CALCOS_DA_BANCADA[m](ler(join(MIG, m))) : ler(join(MIG, m));
         // (19/11/2026) o registro no fim da migration só vale uma vez: na 2ª rodada a linha sai (a versão já está registrada)
         await db.exec(rodada === 2 ? sql.replace(/^insert into supabase_migrations\.schema_migrations \(version, name\) values \([^;]*\);[ \t]*\r?$/gim, '') : sql);
         await db.query(

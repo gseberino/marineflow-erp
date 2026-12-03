@@ -35,7 +35,7 @@
 --     produção dcf3fa2d4b25885b17bdccfd2abbe728 → novo 2af4608a6246d6b0ddcf80e322072004
 --     id cancelado recusa com frase; reinserção da porta guarda a garantia
 --   private.documento_retrato(uuid)
---     produção 88dae02ea398fc26618672d0b511a37e → novo eb6512d62afbd768aab211aae3ed31f7
+--     produção 88dae02ea398fc26618672d0b511a37e → novo 179e733c25ec2f78f90584653e36fb37
 --     chave 'cancelados' só com cancelado
 --   private.documento_conteudo_impresso(uuid,text)
 --     produção 2419f9048c8b72ad83dcdd1d89f28143 → novo 679c3e5776b5aa2e52182570402a2468
@@ -52,6 +52,9 @@
 --   public._os_impedimento_para_desagrupar(uuid)
 --     produção b2c66cc4e916267a2384ca1c41604d29 (tem CRLF; sem os \r: b0de982bbb56144babe65a8d204bd6f2) → novo 72b1feafc67acff6c2afac2e31a5ccdb
 --     cancelado depois de agrupar recusa o desagrupar
+--   public._desagrupar_orcamentos_desfazer(uuid,uuid)
+--     produção adcdedc29aa6c1d064800d514fa76dfb → novo 42c03820178bac432b3973b6fb0492c0
+--     cancelado depois de agrupar recusa o desagrupar de orçamentos
 --   private._via_linhas_numeradas(uuid)
 --     produção 65f422915d18be814542d66d49e3d7a5 (tem CRLF; sem os \r: d244478166ae34d36c2053a41cc1570d) → novo c5f15e18aeb2c39480ebf96478e3b36c
 --     numeração conta o cancelado; devolve só os vivos
@@ -60,9 +63,17 @@
 -- via_instrucao_rascunhos) e 8 SET NULL (comprovantes, purchase_order_items x2, quote_request_items x2, os_tarefas,
 -- service_order_parts.service_order_service_id, service_order_steps). Congeladas em supabase/tests/item_cancelado_fks.sql.
 --
--- Desfazer (ensaiado): voltar os 10 corpos de produção, drop dos gatilhos, das 2 tabelas (vazias) e das 3 funções
+-- Desfazer (ensaiado): voltar os 11 corpos de produção, drop dos gatilhos, das 2 tabelas (vazias) e das 3 funções
 -- novas, delete de app_settings.item_cancelado e da linha em schema_migrations.
--- Idempotente: create ... if not exists, create or replace, drop ... if exists antes de recriar, on conflict do nothing.
+-- Idempotente: create ... if not exists, create or replace (função, gatilho), on conflict do nothing.
+--
+-- Travas: nas duas tabelas vivas o gatilho entra por CREATE OR REPLACE TRIGGER (PG 17: ShareRowExclusive, não bloqueia
+-- leitura; DROP TRIGGER pegaria ACCESS EXCLUSIVE e pararia até o SELECT da tela, do PDF e do link). As FKs da vitrine e
+-- do retrato pedem ShareRowExclusive em service_orders, products e services. Por isso lock_timeout = 3s: se alguma
+-- consulta longa segurar essas tabelas, a migration desiste em 3 s com "lock timeout" (nada fica gravado) em vez de
+-- enfileirar a leitura de todo mundo atrás dela. Recusou? Rode de novo num horário calmo.
+
+set lock_timeout = '3s';
 
 -- ── 0) guarda: os corpos de hoje são os de produção (ou os desta migration, numa 2ª rodada) ─────────────────────────────
 do $guarda$
@@ -74,12 +85,13 @@ begin
     ('private.historico_registrar()', 'bb64d1f3e934ff833a23dffc152fef5e', 'f4b4dcf9da9038331539b5af7447b83f'),
     ('private.historico_linha(public.audit_log)', '07e860c53ac208de67cadb2c80aa3ad7', '05fc8d8439c30dda65953a2e95294009'),
     ('private.historico_aplicar_insert(text,jsonb)', 'dcf3fa2d4b25885b17bdccfd2abbe728', '2af4608a6246d6b0ddcf80e322072004'),
-    ('private.documento_retrato(uuid)', '88dae02ea398fc26618672d0b511a37e', 'eb6512d62afbd768aab211aae3ed31f7'),
+    ('private.documento_retrato(uuid)', '88dae02ea398fc26618672d0b511a37e', '179e733c25ec2f78f90584653e36fb37'),
     ('private.documento_conteudo_impresso(uuid,text)', '2419f9048c8b72ad83dcdd1d89f28143', '679c3e5776b5aa2e52182570402a2468'),
     ('private.historico_comparar_retratos(jsonb,jsonb)', 'c2793a897a06b38b4b5325c810458023', '68cddb78f71267438720f8ea67b7c3cf'),
     ('public.calc_warranty_expiry()', '59b79b95a8dc9d013aeaf1bfa4b60f9d', '90fcb0b3fa29ba7176c5b4ac82deee25'),
     ('public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)', 'b062903165e508d097c2b96b4349fdae', 'ac3d30c3a5b85556e133fcaa7e015b5f'),
     ('public._os_impedimento_para_desagrupar(uuid)', 'b0de982bbb56144babe65a8d204bd6f2', '72b1feafc67acff6c2afac2e31a5ccdb'),
+    ('public._desagrupar_orcamentos_desfazer(uuid,uuid)', 'adcdedc29aa6c1d064800d514fa76dfb', '42c03820178bac432b3973b6fb0492c0'),
     ('private._via_linhas_numeradas(uuid)', 'd244478166ae34d36c2053a41cc1570d', 'c5f15e18aeb2c39480ebf96478e3b36c')
   ) as t(f, prod, novo) loop
     v_md5 := md5(replace(pg_get_functiondef(r.f::regprocedure), E'\r', ''));   -- sem os \r: checkout LF ou CRLF
@@ -198,8 +210,11 @@ create trigger trg_itens_cancelados_guarda
   before insert or update or delete on public.service_order_itens_cancelados
   for each row execute function private._itens_cancelados_guarda();
 
--- Na tabela viva: fora da porta, o id que está na vitrine não volta (23505, com a frase). "aa" para rodar antes dos
--- outros BEFORE INSERT (trg_warranty_*).
+-- Na tabela viva: fora da porta, o id que está na vitrine não volta (23505, com a frase), nem por INSERT nem trocando o
+-- id de uma linha viva por UPDATE (o authenticated tem UPDATE na tabela viva; um PATCH com {id: <id cancelado>} deixaria
+-- o mesmo item vivo e cancelado). "aa" para rodar antes dos outros BEFORE (trg_warranty_*, updated_at).
+-- O nome do item só vai na frase para quem está logado: o anon tem INSERT na tabela viva e este gatilho (definer) roda
+-- ANTES da RLS, então a frase com o nome contaria a quem não tem o link o nome de um item cancelado.
 create or replace function private._item_cancelado_nao_volta()
  returns trigger
  language plpgsql
@@ -209,25 +224,31 @@ as $function$
 declare
   v_nome text;
 begin
+  if tg_op = 'UPDATE' and new.id is not distinct from old.id then
+    return new;
+  end if;
   perform private._item_cancelado_trava(new.id);
   if coalesce(current_setting('marineflow.item_porta', true), '') = 'on' then
     return new;
   end if;
   select c.nome into v_nome from public.service_order_itens_cancelados c where c.id = new.id;
   if found then
+    if (select auth.uid()) is null then
+      raise exception 'Este item está cancelado neste documento: para trazer de volta, use Reativar.'
+        using errcode = '23505';
+    end if;
     raise exception 'O item % está cancelado neste documento: para trazer de volta, use Reativar.', v_nome
       using errcode = '23505';
   end if;
   return new;
 end $function$;
 
-drop trigger if exists trg_aa_item_cancelado_nao_volta on public.service_order_services;
-create trigger trg_aa_item_cancelado_nao_volta
-  before insert on public.service_order_services
+-- CREATE OR REPLACE TRIGGER (não drop + create): ShareRowExclusive em vez de ACCESS EXCLUSIVE; a 2ª rodada é igual.
+create or replace trigger trg_aa_item_cancelado_nao_volta
+  before insert or update of id on public.service_order_services
   for each row execute function private._item_cancelado_nao_volta();
-drop trigger if exists trg_aa_item_cancelado_nao_volta on public.service_order_parts;
-create trigger trg_aa_item_cancelado_nao_volta
-  before insert on public.service_order_parts
+create or replace trigger trg_aa_item_cancelado_nao_volta
+  before insert or update of id on public.service_order_parts
   for each row execute function private._item_cancelado_nao_volta();
 
 -- Funções novas: ninguém chama direto (gatilho não pede EXECUTE de quem dispara; a trava é da porta, definer)
@@ -241,6 +262,9 @@ grant execute on function private._item_cancelado_nao_volta() to service_role;
 -- ── 2.4) GRANT e RLS da vitrine (a tabela nova nasce com anon=arwd e authenticated=arwd pelo padrão do projeto) ──────
 alter table public.service_order_itens_cancelados enable row level security;
 revoke all on public.service_order_itens_cancelados from public, anon, authenticated;
+-- service_role também só lê: a escrita é da porta (definer). TRUNCATE nem passaria pela guarda, que é por linha.
+revoke insert, update, delete, truncate, references, trigger on public.service_order_itens_cancelados from service_role;
+grant select on public.service_order_itens_cancelados to service_role;
 grant select on public.service_order_itens_cancelados to authenticated;          -- escrita só pela porta
 grant select (id, service_order_id, tipo, ordem_em, nome, descricao, sku, imagem_url, unidade, quantidade, preco_unitario, desconto_pct, desconto_valor, total, cancelado_em)
   on public.service_order_itens_cancelados to anon;                               -- NUNCA motivo, cancelado_por, _via, ids
@@ -260,7 +284,7 @@ values ('item_cancelado', 'off',
         'porta grava; off = ninguém cancela (simular, reativar, dizer o motivo e excluir de vez continuam). Ligar pede o OK do dono.')
 on conflict (key) do nothing;
 
--- ── 2.3, 2.6, 2.8, 2.9) as 10 funções de produção, cada uma com o bloco "Item cancelado (F1)" ──────────────────────
+-- ── 2.3, 2.6, 2.8, 2.9) as 11 funções de produção, cada uma com o bloco "Item cancelado (F1)" ──────────────────────
 -- (create or replace mantém dono, grants, security definer e search_path de produção)
 
 -- private.historico_registrar(): DELETE/INSERT de item pela porta viram cancel/reopen
@@ -535,9 +559,11 @@ AS $function$
           or a.key in ('quote_validity_days', 'quote_deposit_percentage', 'card_fee_percent', 'payment_link_url'))
   )
   -- Item cancelado (F1): a chave 'cancelados' (a vitrine, na ordem do documento) entra SÓ quando houver cancelado;
-  -- vazia, ela mudaria o hash de todo documento e geraria versão nova em massa.
+  -- vazia, ela mudaria o hash de todo documento e geraria versão nova em massa. Sem motivo, quem e por onde: trocar só
+  -- o motivo não é mudança do documento (o motivo fica no retrato privado e no histórico da porta).
   || coalesce((
-      select jsonb_build_object('cancelados', jsonb_agg(to_jsonb(c) order by c.ordem_em, c.id))
+      select jsonb_build_object('cancelados', jsonb_agg(to_jsonb(c) - array['motivo', 'cancelado_por', 'cancelado_via']
+                                                        order by c.ordem_em, c.id))
         from public.service_order_itens_cancelados c
        where c.service_order_id = so.id
       having count(*) > 0), '{}'::jsonb)
@@ -1039,6 +1065,184 @@ begin
 end $function$
 ;
 
+-- public._desagrupar_orcamentos_desfazer(uuid,uuid): cancelado depois de agrupar recusa o desagrupar de orçamentos
+CREATE OR REPLACE FUNCTION public._desagrupar_orcamentos_desfazer(p_agrupado uuid, p_autor uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_ag public.service_orders;
+  v_grupo public.orcamento_agrupamentos;
+  v_destino text;
+  v_bloqueios text;
+  v_quem text;
+  v_numeros text[];
+  v_ids uuid[];
+  v_qtd integer;
+  v_motivo text;
+  n_envios integer := 0;
+  n_reativados integer := 0;
+  o record;
+begin
+  if p_autor is null then
+    raise exception 'Faça login para desagrupar orçamentos.' using errcode = '42501';
+  end if;
+  if not public.is_admin_or_financial(p_autor) then
+    raise exception 'Só administrador ou financeiro pode desagrupar orçamentos.' using errcode = '42501';
+  end if;
+  if p_agrupado is null then
+    raise exception 'Escolha o orçamento agrupado.' using errcode = '22023';
+  end if;
+
+  select so.* into v_ag from public.service_orders so where so.id = p_agrupado for update;
+  if v_ag.id is null then
+    raise exception 'Orçamento não encontrado. Recarregue a tela.' using errcode = 'P0002';
+  end if;
+
+  select g.* into v_grupo from public.orcamento_agrupamentos g
+   where g.agrupado_id = p_agrupado and g.desfeito_em is null
+   for update;
+  if v_grupo.id is null then
+    raise exception '% não é um orçamento agrupado (ou já foi desagrupado).', v_ag.service_order_number
+      using errcode = '22023';
+  end if;
+
+  -- O agrupado precisa ainda ser um orçamento em aberto, sem nada preso a ele
+  if v_ag.merged_into_id is not null then
+    select d.service_order_number into v_destino from public.service_orders d where d.id = v_ag.merged_into_id;
+    raise exception '% foi agrupado de novo em %. Desagrupe % primeiro.',
+      v_ag.service_order_number, coalesce(v_destino, 'outro orçamento'), coalesce(v_destino, 'esse')
+      using errcode = '22023';
+  end if;
+  if v_ag.status <> 'draft' or v_ag.converted_to_os_at is not null then
+    raise exception '% não é mais um orçamento em aberto (já virou OS ou foi cancelado): não dá mais para desagrupar.',
+      v_ag.service_order_number using errcode = '22023';
+  end if;
+  if v_ag.signed_at is not null
+     or exists (select 1 from public.service_order_signatures g where g.service_order_id = v_ag.id) then
+    raise exception '% já foi assinado pelo cliente: não dá para desagrupar.', v_ag.service_order_number
+      using errcode = '22023';
+  end if;
+  v_bloqueios := public._orcamento_vinculos_que_prendem(v_ag.id);
+  if v_bloqueios <> '' then
+    raise exception '% está ligado a: %. Resolva isso antes de desagrupar.', v_ag.service_order_number, v_bloqueios
+      using errcode = '22023';
+  end if;
+  -- Item cancelado (F1): o cancelado no agrupado ficaria para trás, e desagrupar devolveria a original com o item
+  -- recusado vivo (cobrando no total e com o envio reagendado). Recusa antes de mexer em qualquer coisa.
+  select string_agg(c.nome, ', ' order by c.ordem_em, c.id) into v_motivo
+    from public.service_order_itens_cancelados c
+   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;
+  if v_motivo is not null then
+    raise exception '% tem item cancelado depois de agrupar (%): reative o item antes de desagrupar.',
+      v_ag.service_order_number, v_motivo using errcode = '22023';
+  end if;
+
+  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a este agrupado
+  select array_agg(t.id) into v_ids
+    from (select so.id from public.service_orders so
+            join public.orcamento_agrupamento_origens x on x.origem_id = so.id and x.agrupamento_id = v_grupo.id
+           order by so.id for update of so) t;
+  select count(*) into v_qtd from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  if coalesce(cardinality(v_ids), 0) <> v_qtd or v_qtd = 0 then
+    raise exception 'Algum orçamento original deste agrupamento não existe mais. Nada foi desfeito.' using errcode = 'P0002';
+  end if;
+  if exists (select 1 from public.service_orders so where so.id = any(v_ids)
+              and (so.merged_into_id is distinct from v_ag.id or so.status <> 'cancelled')) then
+    raise exception 'Os originais de % não estão mais como o agrupamento deixou. Nada foi desfeito.',
+      v_ag.service_order_number using errcode = '22023';
+  end if;
+
+  select array_agg(x.numero order by x.ordem) into v_numeros
+    from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  select u.full_name into v_quem from public.app_users u where u.id = p_autor;
+  v_motivo := 'Desagrupado em ' || to_char(now() at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+           || ' por ' || coalesce(v_quem, 'sistema') || ': voltou a ser ' || array_to_string(v_numeros, ', ');
+
+  -- Auditoria antes de mexer (guarda o "antes")
+  insert into public.audit_log (table_name, record_id, action, changed_by, previous_value, new_value, reason,
+                                triggered_by_table, triggered_by_id)
+  select 'service_orders', x.origem_id, 'reopen', coalesce(v_quem, 'sistema'),
+         jsonb_build_object('status', 'cancelled', 'merged_into_id', v_ag.id, 'merged_into_number', v_ag.service_order_number),
+         jsonb_build_object('status', 'draft', 'quote_status', x.quote_status_antes, 'link_publico', 'religado'),
+         'Desagrupado de ' || v_ag.service_order_number, 'service_orders', v_ag.id
+    from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  insert into public.audit_log (table_name, record_id, action, changed_by, previous_value, new_value, reason)
+  values ('service_orders', v_ag.id, 'cancel', coalesce(v_quem, 'sistema'),
+          jsonb_build_object('status', v_ag.status, 'quote_status', v_ag.quote_status, 'grand_total', v_ag.grand_total),
+          jsonb_build_object('status', 'cancelled', 'desagrupado', to_jsonb(v_numeros), 'link_publico', 'desligado'),
+          v_motivo);
+
+  -- Origens: voltam como estavam (situação, link, cancelamento)
+  perform set_config('marineflow.agrupar_orcamentos', 'on', true);
+  for o in select x.* from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id order by x.ordem loop
+    update public.service_orders so
+       set status = 'draft',
+           quote_status = o.quote_status_antes,
+           -- F5 (P9): o Reprovado volta com o motivo de antes do reabrir (motivo_perda_antes, que _agrupar_orcamentos_reabrindo
+           -- guarda); sem ele (reaberto antes da P9), como os antigos: 'sem_motivo_antigo', por 'migracao'. O CHECK
+           -- service_orders_rejeitado_tem_motivo exige o motivo, e o gatilho da P2 só carimba a hora que vier nula.
+           motivo_perda = (case when o.quote_status_antes = 'rejected' and so.motivo_perda is null
+                                then coalesce(o.motivo_perda_antes ->> 'motivo_perda', 'sem_motivo_antigo')
+                                else so.motivo_perda end),
+           motivo_perda_por = (case when o.quote_status_antes = 'rejected' and so.motivo_perda is null
+                                    then (case when o.motivo_perda_antes ->> 'motivo_perda' is null then 'migracao'
+                                               else o.motivo_perda_antes ->> 'motivo_perda_por' end)
+                                    else so.motivo_perda_por end),
+           motivo_perda_em = (case when o.quote_status_antes = 'rejected' and so.motivo_perda is null
+                                   then (o.motivo_perda_antes ->> 'motivo_perda_em')::timestamptz
+                                   else so.motivo_perda_em end),
+           motivo_perda_nota = (case when o.quote_status_antes = 'rejected' and so.motivo_perda is null
+                                     then o.motivo_perda_antes ->> 'motivo_perda_nota'
+                                     else so.motivo_perda_nota end),
+           cancelled_at = o.cancelled_at_antes,
+           cancellation_reason = o.cancellation_reason_antes,
+           share_token = coalesce(o.share_token_antes, gen_random_uuid()),
+           merged_into_id = null
+     where so.id = o.origem_id;
+  end loop;
+  -- Agrupado: cancelado como histórico, link desligado (a guarda do agrupado deixa passar só aqui)
+  update public.service_orders so
+     set status = 'cancelled',
+         cancelled_at = now(),
+         cancellation_reason = v_motivo,
+         share_token = null
+   where so.id = v_ag.id;
+  perform set_config('marineflow.agrupar_orcamentos', '', true);
+
+  -- Totais das origens pelo banco (alguém pode ter mexido numa linha enquanto estavam canceladas)
+  for o in select x.origem_id from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id loop
+    perform public.recalc_so_totals(o.origem_id);
+  end loop;
+
+  -- Envios agendados das origens que o agrupar cancelou voltam (o link deles voltou), se a hora ainda não
+  -- passou. O número do agrupado não muda enquanto o desagrupar é possível: o texto casa exatamente.
+  update public.whatsapp_scheduled_sends w
+     set status = 'pending', last_error = null, updated_at = now()
+   where w.service_order_id = any(v_ids) and w.status = 'cancelled'
+     and w.last_error = 'Cancelado: orçamento agrupado em ' || v_ag.service_order_number
+     and w.next_run_at > now();
+  get diagnostics n_reativados = row_count;
+
+  update public.whatsapp_scheduled_sends w
+     set status = 'cancelled', last_error = 'Cancelado: orçamento desagrupado', updated_at = now()
+   where w.service_order_id = v_ag.id and w.status in ('pending', 'processing');
+  get diagnostics n_envios = row_count;
+
+  update public.orcamento_agrupamentos g
+     set desfeito_em = now(), desfeito_por = p_autor
+   where g.id = v_grupo.id;
+
+  return jsonb_build_object(
+    'agrupado_id', v_ag.id, 'agrupado', v_ag.service_order_number,
+    'origens', to_jsonb(v_numeros), 'origens_ids', (select to_jsonb(array_agg(x.origem_id order by x.ordem))
+                                                      from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id),
+    'envios_cancelados', n_envios, 'envios_reativados', n_reativados);
+end $function$
+;
+
 -- private._via_linhas_numeradas(uuid): numeração conta o cancelado; devolve só os vivos
 CREATE OR REPLACE FUNCTION private._via_linhas_numeradas(p_os uuid)
  RETURNS TABLE(linha_id uuid, numero integer)
@@ -1062,5 +1266,7 @@ $function$
 ;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270303150000', 'item_cancelado_f1_banco')
+values ('20270304120000', 'item_cancelado_f1_banco')
 on conflict do nothing;
+
+reset lock_timeout;

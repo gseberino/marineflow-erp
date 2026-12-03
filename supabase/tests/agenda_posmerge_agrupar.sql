@@ -97,6 +97,20 @@ begin
     end if;
     select replace(p.prosrc, E'\r\n', E'\n') into v_novo
       from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = v_nome;
+    -- Item cancelado, F1 (20270304120000; na bancada pelo calço de CALCOS_DA_BANCADA): a troca DECLARADA — o dia do
+    -- agrupamento e a recusa "item cancelado depois de agrupar". Só quando o corpo tem o bloco (num corte anterior, a fonte
+    -- fica como está); qualquer outra diferença continua reprovando.
+    if v_nome = '_os_impedimento_para_desagrupar' and position('-- Item cancelado (F1)' in v_novo) > 0 then
+      v_fonte := replace(v_fonte,
+        E'  v_motivo text;\nbegin',
+        E'  v_motivo text;\n  v_criado timestamptz;\nbegin');
+      v_fonte := replace(v_fonte,
+        E'  select g.id, g.saldo_criado_id into v_grupo, v_saldo from public.orcamento_agrupamentos g',
+        E'  select g.id, g.saldo_criado_id, g.criado_em into v_grupo, v_saldo, v_criado from public.orcamento_agrupamentos g');
+      v_fonte := replace(v_fonte,
+        E'  -- Lançado na agrupada DEPOIS de agrupar',
+        E'  -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.\n  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_motivo\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_criado;\n  if v_motivo is not null then\n    return format(''%s tem item cancelado depois de agrupar (%s): reative o item antes de desagrupar.'',\n                  v_ag.service_order_number, v_motivo);\n  end if;\n  -- Lançado na agrupada DEPOIS de agrupar');
+    end if;
     perform pg_temp.ok(format('C1 %s: sem os blocos "-- PÓS-MERGE: (C)", é o corpo da fonte (com pelo menos um bloco)', v_nome),
       v_fonte is not null and position('-- PÓS-MERGE: (C)' in v_novo) > 0 and pg_temp.sem_blocos(v_novo) = v_fonte,
       format('fonte %s × novo sem blocos %s caracteres', length(v_fonte), length(pg_temp.sem_blocos(v_novo))));

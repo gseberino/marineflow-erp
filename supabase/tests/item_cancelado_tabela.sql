@@ -1,43 +1,59 @@
--- Prova: item cancelado, F1 "banco inerte" (migration 20270303150000_item_cancelado_f1_banco).
+-- Prova: item cancelado, F1 "banco inerte" (migration 20270304120000_item_cancelado_f1_banco).
 --
 -- A porta (os_item_cancelar/os_item_reativar) é da F2. Aqui o teste FAZ o que a porta faria, como postgres:
 -- liga marineflow.item_porta e marineflow.historico_acao com set_config local, apaga a linha viva, grava a vitrine e o
 -- retrato (pg_temp._cancelar), e o inverso (pg_temp._reativar, pela private.historico_aplicar_insert de produção).
+-- Contrato das chaves (PLANO §3.4): elas valem para a transação, então a porta as desliga logo depois de cada DELETE e
+-- INSERT (os helpers fazem igual); o H1 apaga outro item na mesma transação depois do cancelar e espera 'delete'.
 --
 --   P1  anon: nada na tabela inteira; SELECT só nas 15 colunas públicas (nunca motivo, cancelado_por, cancelado_via,
 --       product_id, service_id)
---   P2  authenticated: SELECT sim; INSERT/UPDATE/DELETE não (escrita só pela porta)
+--   P2  authenticated: SELECT sim; INSERT/UPDATE/DELETE não (escrita só pela porta); service_role: só SELECT (nem TRUNCATE)
 --   P3  retrato privado fechado: anon e authenticated sem nada; RLS ligada
 --   P4  funções novas: sem EXECUTE para public/anon/authenticated; security definer e search_path vazio
---   P5  as 10 funções recriadas continuam sem EXECUTE para anon (create or replace manteve a ACL)
---   P6  estrutura: trg_aa_item_cancelado_nao_volta BEFORE INSERT nas duas tabelas vivas (e antes do trg_warranty_*);
---       trg_itens_cancelados_guarda na vitrine; as 2 policies
+--   P5  as 11 funções recriadas continuam sem EXECUTE para anon (create or replace manteve a ACL)
+--   P6  estrutura: trg_aa_item_cancelado_nao_volta BEFORE INSERT OR UPDATE OF id nas duas tabelas vivas (e antes do
+--       trg_warranty_*); trg_itens_cancelados_guarda na vitrine; as 2 policies
 --   P7  interruptor app_settings.item_cancelado = 'off'
 --   P8  listas fechadas: audit_log_action_check tem cancel e reopen; historico_restauraveis não conhece a vitrine
 --   G1  INSERT na vitrine fora da porta: 42501
 --   G2  UPDATE de outra coluna (mesmo com a porta): 23514
 --   G3  UPDATE do motivo fora da porta: 42501; pela porta: muda
 --   G4  DELETE fora da porta: 42501 (e a linha fica)
---   G5  INSERT na tabela viva de um id que está na vitrine (serviço e peça): 23505 com a frase do Reativar
+--   G5  INSERT na tabela viva de um id que está na vitrine (serviço e peça): 23505 com a frase do Reativar; o nome do
+--       item só vai na frase para quem está logado (auth.uid())
 --   G6  historico_aplicar_insert de um id cancelado: "está cancelado: use Reativar" e nada entra
 --   G7  CHECKs: motivo curto, peça sem produto, tipo fora da lista
---   G8  a OS apagada leva a vitrine e o retrato em cascata, sem erro
+--   G8  a OS apagada leva a vitrine e o retrato em cascata, sem erro (como postgres e como service_role)
+--   G9  UPDATE que troca o id de uma linha viva por um id da vitrine (serviço e peça): 23505; UPDATE comum passa
+--   G10 anon sem token, INSERT com o id cancelado: recusa SEM o nome do item
 --   W1  garantia: INSERT comum recalcula (hoje + meses); com marineflow.reinsercao a data guardada fica
 --   W2  reativar (aplicar_insert pela porta) devolve a linha com a garantia guardada, não "hoje + meses"
 --   H1  historico_registrar: DELETE pela porta vira 'cancel'; DELETE sem a chave continua 'delete'
 --   H2  INSERT pela porta (reativar) vira 'reopen'; INSERT sem a chave continua 'insert'
 --   H3  historico_linha: cancel = "cancelado" com o resumo (antes); reopen de item = "reativado" (depois); nenhum desfazível
 --   R1  documento_retrato: sem cancelado, sem a chave 'cancelados'; com cancelado, a chave com a linha da vitrine
+--       (sem motivo, cancelado_por e cancelado_via)
 --   R2  documento_conteudo_impresso: quote e service_order ganham 'cancelados' (id, nome, quantidade, total e o DIA em
---       Brasília; sem motivo); invoice não; o md5 do impresso muda (a Rev. sobe)
+--       Brasília; sem motivo); invoice não; é a chave que muda o md5 (o mesmo item apagado de verdade dá o impresso SEM a
+--       chave, igual ao resto); a revisão emitida sobe para Rev. 2
 --   R3  historico_comparar_retratos: vivo → cancelado vai a itens_cancelados (não removidos); cancelado → vivo vai a
 --       itens_reativados (não incluídos); sem cancelado as chaves novas não aparecem
 --   R4  a assinatura cai (D3=a): cancelar item de OS assinada pede nova assinatura
+--   R5  trocar só o motivo não muda o retrato (nem versão nova "sem diferença")
 --   N1  numeração fixa (D6-a): 3 serviços, o do meio cancelado → 1 e 3; reativado → 1, 2, 3
 --   A1  agrupar com um cancelado na origem: a conferência dura fecha (total = só os vivos); o cancelado fica na origem
---   A2  desagrupar com item cancelado na agrupada depois do agrupamento: recusa com "reative o item"
+--   A2  desagrupar OS com item cancelado na agrupada depois do agrupamento: recusa com "reative o item"
+--   A3  desagrupar ORÇAMENTOS com item cancelado no agrupado: recusa com "reative o item" e nada muda (sem o cancelado,
+--       o mesmo desagrupar passaria)
 --   E1  agenda: serviço cancelado depois da estimativa do dono dispara "reestimar"; peça cancelada não (a conta é de serviços)
 --   L1  anon com o share_token da OS lê a linha (colunas públicas); motivo dá 42501; token errado não lê nada
+--   S1  restaurar (documento_restaurar, que a F1 NÃO mexe) uma versão em que o item hoje cancelado estava vivo: ele não
+--       volta ("não voltou: está cancelado: use Reativar" em nao_desfeito) e segue na vitrine
+--   S3  comparar: item incluído E cancelado entre A e B vai só a itens_cancelados (não incluídos nem removidos)
+--   S4  historico_aplicar_insert pela porta devolve marineflow.reinsercao como estava (no sucesso e na falha)
+--   S5  garantia: com marineflow.reinsercao, o UPDATE que muda o prazo recalcula como hoje (só o INSERT guarda a data)
+--   S7  peça cancelada não mexe na numeração dos serviços; instrução com cancelado no meio; audit da peça vira cancel/reopen
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --   npx supabase@2.111.0 db query --linked -f supabase/tests/item_cancelado_tabela.sql --output json
@@ -241,7 +257,11 @@ begin
                                                                   or has_column_privilege('authenticated', v_t, c, 'insert')) then
     v_falhas := v_falhas || ' escrita por coluna';
   end if;
-  insert into _resultado values ('P2 authenticated: só SELECT', v_falhas = '', coalesce(nullif(v_falhas, ''), 'ok'));
+  if not has_table_privilege('service_role', v_t, 'select') then v_falhas := v_falhas || ' service_role sem select'; end if;
+  foreach v_c in array array['insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
+    if has_table_privilege('service_role', v_t, v_c) then v_falhas := v_falhas || ' service_role:' || v_c; end if;
+  end loop;
+  insert into _resultado values ('P2 authenticated e service_role: só SELECT (nem TRUNCATE)', v_falhas = '', coalesce(nullif(v_falhas, ''), 'ok'));
 
   insert into _resultado values ('P3 retrato privado fechado (anon e authenticated) e com RLS',
     not has_table_privilege('anon', 'private.itens_cancelados_retrato', 'select')
@@ -264,18 +284,20 @@ begin
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('_item_cancelado_trava', '_itens_cancelados_guarda', '_item_cancelado_nao_volta')));
 
-  insert into _resultado values ('P5 as 10 funções recriadas continuam sem EXECUTE para anon',
+  insert into _resultado values ('P5 as 11 funções recriadas continuam sem EXECUTE para anon',
     (select bool_and(not has_function_privilege('anon', f::regprocedure, 'execute')) from unnest(array[
       'private.historico_registrar()', 'private.historico_linha(public.audit_log)', 'private.historico_aplicar_insert(text,jsonb)',
       'private.documento_retrato(uuid)', 'private.documento_conteudo_impresso(uuid,text)',
       'private.historico_comparar_retratos(jsonb,jsonb)', 'public.calc_warranty_expiry()',
       'public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)',
-      'public._os_impedimento_para_desagrupar(uuid)', 'private._via_linhas_numeradas(uuid)']) f), 'ok se true');
+      'public._os_impedimento_para_desagrupar(uuid)', 'public._desagrupar_orcamentos_desfazer(uuid,uuid)',
+      'private._via_linhas_numeradas(uuid)']) f), 'ok se true');
 
   insert into _resultado values ('P6 gatilhos e policies no lugar',
     (select count(*) from pg_trigger t where t.tgname = 'trg_aa_item_cancelado_nao_volta' and not t.tgisinternal
         and t.tgrelid in ('public.service_order_services'::regclass, 'public.service_order_parts'::regclass)
-        and t.tgtype & 2 = 2 and t.tgtype & 4 = 4 and t.tgtype & 8 = 0 and t.tgtype & 16 = 0) = 2   -- BEFORE, só INSERT
+        and t.tgtype & 2 = 2 and t.tgtype & 4 = 4 and t.tgtype & 8 = 0 and t.tgtype & 16 = 16   -- BEFORE INSERT OR UPDATE
+        and pg_get_triggerdef(t.oid) like '%BEFORE INSERT OR UPDATE OF id ON %') = 2              -- ... OF id (só a troca do id)
     and (select min(t.tgname) from pg_trigger t where not t.tgisinternal and t.tgtype & 2 = 2 and t.tgtype & 4 = 4
           and t.tgrelid = 'public.service_order_services'::regclass) = 'trg_aa_item_cancelado_nao_volta'
     and (select min(t.tgname) from pg_trigger t where not t.tgisinternal and t.tgtype & 2 = 2 and t.tgtype & 4 = 4
@@ -304,7 +326,11 @@ declare
   v_os uuid := pg_temp._os();
   v_s uuid;
   v_p uuid;
+  v_s2 uuid;
+  v_p2 uuid;
+  v_os2 uuid;
   v_e text;
+  v_e2 text;
   v_n int;
   v_linha jsonb;
   v_res text;
@@ -347,16 +373,51 @@ begin
   v_res := pg_temp._erro_sql(format($q$insert into public.service_order_parts (id, service_order_id, product_id, quantity,
       unit_cost_snapshot, line_total_cost, unit_sale_snapshot, line_total_sale) values (%L, %L, %L, 1, 10, 10, 75, 75)$q$,
       v_p, v_os, pg_temp._id('produto')));
-  insert into _resultado values ('G5 INSERT na viva de um id cancelado (serviço e peça): 23505 com a frase do Reativar',
-    v_e like '23505%' and v_e like '%O item Serviço que o cliente recusou está cancelado neste documento: para trazer de volta, use Reativar%'
-    and v_res like '23505%' and v_res like '%está cancelado neste documento%',
-    coalesce(v_e, 'entrou') || ' | ' || coalesce(v_res, 'entrou'));
+  -- logado (auth.uid() do admin): a frase leva o nome
+  perform set_config('request.jwt.claim.sub', pg_temp._id('admin')::text, true);
+  v_e2 := pg_temp._erro_sql(format($q$insert into public.service_order_services (id, service_order_id, name_snapshot, quantity,
+      unit_price_snapshot, line_total) values (%L, %L, 'De volta por fora', 1, 10, 10)$q$, v_s, v_os));
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into _resultado values ('G5 INSERT na viva de um id cancelado (serviço e peça): 23505 com a frase do Reativar; nome só logado',
+    v_e like '23505%' and v_e like '%Este item está cancelado neste documento: para trazer de volta, use Reativar%'
+    and v_e not like '%recusou%'
+    and v_res like '23505%' and v_res like '%está cancelado neste documento%'
+    and v_e2 like '23505%' and v_e2 like '%O item Serviço que o cliente recusou está cancelado neste documento: para trazer de volta, use Reativar%',
+    coalesce(v_e, 'entrou') || ' | ' || coalesce(v_res, 'entrou') || ' | logado: ' || coalesce(v_e2, 'entrou'));
 
   -- G6
   v_res := private.historico_aplicar_insert('service_order_services', v_linha);
   select count(*) into v_n from public.service_order_services where id = v_s;
   insert into _resultado values ('G6 historico_aplicar_insert de id cancelado: "está cancelado: use Reativar" e nada entra',
     v_res = 'está cancelado: use Reativar' and v_n = 0, coalesce(v_res, 'null') || ' / linhas ' || v_n);
+
+  -- G9: trocar o id de uma linha viva pelo id cancelado (o PATCH do PostgREST com {id: ...}) não passa
+  v_s2 := pg_temp._servico(v_os, 'Serviço vivo qualquer', 1, 10);
+  v_p2 := pg_temp._peca(v_os, 1, 75);
+  v_e := pg_temp._erro_sql(format('update public.service_order_services set id = %L where id = %L', v_s, v_s2));
+  v_res := pg_temp._erro_sql(format('update public.service_order_parts set id = %L where id = %L', v_p, v_p2));
+  v_e2 := pg_temp._erro_sql(format('update public.service_order_services set id = id, quantity = 2, line_total = 20 where id = %L', v_s2));
+  insert into _resultado values ('G9 UPDATE que troca o id da linha viva por um id cancelado: 23505 (serviço e peça); UPDATE comum passa',
+    v_e like '23505%' and v_res like '23505%' and v_e2 is null
+    and (select count(*) from public.service_order_services where id = v_s) = 0
+    and (select count(*) from public.service_order_parts where id = v_p) = 0
+    and (select quantity from public.service_order_services where id = v_s2) = 2,
+    coalesce(v_e, 'trocou') || ' | ' || coalesce(v_res, 'trocou') || ' | comum: ' || coalesce(v_e2, 'ok'));
+
+  -- G10: o anon (sem token; o gatilho definer roda antes da RLS) não descobre o nome do item cancelado
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  begin
+    set local role anon;
+    insert into public.service_order_services (id, service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total)
+    values (v_s, v_os, 'Tentativa do anon', 1, 10, 10);
+    v_e := 'entrou';
+  exception when others then
+    v_e := sqlstate || ' ' || sqlerrm;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  insert into _resultado values ('G10 anon com o id cancelado: recusa sem o nome do item',
+    v_e <> 'entrou' and (v_e like '23505%' or v_e like '42501%') and v_e not like '%recusou%', v_e);
 
   -- G7
   perform set_config('marineflow.item_porta', 'on', true);
@@ -371,13 +432,27 @@ begin
     coalesce(v_e, 'entrou') || ' | ' || coalesce(v_res, 'entrou'));
   perform set_config('marineflow.item_porta', '', true);
 
-  -- G8
+  -- G8 (e como service_role, que não escreve na vitrine: a cascata roda com o dono da tabela)
+  v_os2 := pg_temp._os();
+  v_s2 := pg_temp._servico(v_os2, 'Serviço da OS que o service_role apaga', 1, 10);
+  perform pg_temp._cancelar(v_s2);
   v_e := pg_temp._erro_sql(format('delete from public.service_orders where id = %L', v_os));
-  insert into _resultado values ('G8 OS apagada leva vitrine e retrato em cascata, sem erro',
+  begin
+    set local role service_role;
+    delete from public.service_orders where id = v_os2;
+    v_e2 := null;
+  exception when others then
+    v_e2 := sqlstate || ' ' || sqlerrm;
+  end;
+  reset role;
+  insert into _resultado values ('G8 OS apagada leva vitrine e retrato em cascata, sem erro (postgres e service_role)',
     v_e is null and not exists (select 1 from public.service_order_itens_cancelados where service_order_id = v_os)
-    and not exists (select 1 from private.itens_cancelados_retrato where service_order_id = v_os),
-    coalesce(v_e, 'ok'));
+    and not exists (select 1 from private.itens_cancelados_retrato where service_order_id = v_os)
+    and v_e2 is null and not exists (select 1 from public.service_order_itens_cancelados where service_order_id = v_os2)
+    and not exists (select 1 from private.itens_cancelados_retrato where service_order_id = v_os2),
+    coalesce(v_e, 'ok') || ' | service_role: ' || coalesce(v_e2, 'ok'));
 exception when others then
+  reset role;
   insert into _resultado values ('G', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
@@ -487,6 +562,9 @@ declare
   c01 jsonb;
   c12 jsonb;
   c00 jsonb;
+  i_del jsonb;
+  v_rev1 integer;
+  v_rev2 integer;
   v_vazia uuid := pg_temp._os();   -- OS sem cancelado (criada antes: função STABLE não vê o que nasce no mesmo comando)
 begin
   v_s := pg_temp._servico(v_os, 'Substituição de lona do toldo externo', 1, 4950);
@@ -494,23 +572,36 @@ begin
   v_p := pg_temp._peca(v_os, 1, 75);
   r0 := private.documento_retrato(v_os);
   i0q := md5(private.documento_conteudo_impresso(v_os, 'quote')::text);
+  v_rev1 := (private.documento_revisao_emitir(v_os, 'quote')).revisao;
   -- 27/11 01:30 UTC = 26/11 22:30 em Brasília: o papel diz 26/11
   perform pg_temp._cancelar(v_s, timestamptz '2026-11-27 01:30:00+00');
   r1 := private.documento_retrato(v_os);
   i1 := private.documento_conteudo_impresso(v_os, 'quote');
   i1s := private.documento_conteudo_impresso(v_os, 'service_order');
   i1i := private.documento_conteudo_impresso(v_os, 'invoice');
+  -- o MESMO estado, mas com o item apagado de verdade (some da vitrine): numa subtransação desfeita
+  begin
+    perform set_config('marineflow.item_porta', 'on', true);
+    delete from public.service_order_itens_cancelados where id = v_s;
+    perform set_config('marineflow.item_porta', '', true);
+    i_del := private.documento_conteudo_impresso(v_os, 'quote');
+    raise exception using errcode = 'MF001', message = 'desfaz';
+  exception when sqlstate 'MF001' then
+    null;
+  end;
+  v_rev2 := (private.documento_revisao_emitir(v_os, 'quote')).revisao;
 
   insert into _resultado values ('R1 retrato: sem cancelado, sem a chave; com cancelado, a linha da vitrine (e fora de servicos)',
     not (r0 ? 'cancelados')
     and jsonb_array_length(r1 -> 'cancelados') = 1 and r1 -> 'cancelados' -> 0 ->> 'id' = v_s::text
     and r1 -> 'cancelados' -> 0 ->> 'nome' = 'Substituição de lona do toldo externo'
+    and not (r1 -> 'cancelados' -> 0 ?| array['motivo', 'cancelado_por', 'cancelado_via'])
     and not exists (select 1 from jsonb_array_elements(r1 -> 'servicos') s where s ->> 'id' = v_s::text)
     and not (private.documento_conteudo_impresso(v_vazia, 'quote') ? 'cancelados')
     and not (private.documento_retrato(v_vazia) ? 'cancelados'),
     coalesce((r1 -> 'cancelados')::text, 'sem a chave'));
 
-  insert into _resultado values ('R2 impresso: quote e OS com id, nome, quantidade, total e o dia em Brasília (sem motivo); fatura não; Rev. sobe',
+  insert into _resultado values ('R2 impresso: quote e OS com id, nome, quantidade, total e o dia em Brasília (sem motivo); fatura não; a chave muda o md5; Rev. 2',
     (select array_agg(k order by k) from jsonb_object_keys(i1 -> 'cancelados' -> 0) k) = array['cancelado_em', 'id', 'nome', 'quantidade', 'total']
     and i1 -> 'cancelados' -> 0 ->> 'cancelado_em' = '2026-11-26'
     and i1 -> 'cancelados' -> 0 ->> 'id' = v_s::text
@@ -518,8 +609,12 @@ begin
     and (i1 -> 'cancelados' -> 0 ->> 'quantidade')::numeric = 1
     and (i1s -> 'cancelados') = (i1 -> 'cancelados')
     and not (i1i ? 'cancelados')
-    and md5(i1::text) <> i0q,
-    coalesce((i1 -> 'cancelados')::text, 'sem a chave') || ' | fatura: ' || (i1i ? 'cancelados')::text);
+    and md5(i1::text) <> i0q
+    -- a chave é o que muda: o mesmo item apagado de verdade dá o impresso SEM a chave e igual no resto
+    and i_del is not null and not (i_del ? 'cancelados') and (i1 - 'cancelados') = i_del and md5(i1::text) <> md5(i_del::text)
+    and v_rev1 = 1 and v_rev2 = 2,
+    coalesce((i1 -> 'cancelados')::text, 'sem a chave') || ' | fatura: ' || (i1i ? 'cancelados')::text
+      || format(' | rev %s -> %s | apagado igual sem a chave: %s', v_rev1, v_rev2, (i1 - 'cancelados') = i_del));
 
   perform pg_temp._reativar(v_s);
   r2 := private.documento_retrato(v_os);
@@ -545,6 +640,18 @@ begin
   insert into _resultado values ('R4 cancelar item de OS assinada pede nova assinatura (D3=a)',
     (select requires_resignature from public.service_orders where id = v_os),
     (select requires_resignature::text from public.service_orders where id = v_os));
+
+  -- R5: trocar só o motivo (pela porta) não é mudança do documento
+  r1 := private.documento_retrato(v_os);
+  perform set_config('marineflow.item_porta', 'on', true);
+  update public.service_order_itens_cancelados set motivo = 'achou caro demais' where id = v_p;
+  perform set_config('marineflow.item_porta', '', true);
+  r2 := private.documento_retrato(v_os);
+  insert into _resultado values ('R5 trocar só o motivo não muda o retrato nem o impresso',
+    md5(r1::text) = md5(r2::text)
+    and (private.historico_comparar_retratos(r1, r2) ->> 'sem_diferenca')::boolean
+    and (select motivo from public.service_order_itens_cancelados where id = v_p) = 'achou caro demais',
+    format('retrato igual: %s', md5(r1::text) = md5(r2::text)));
 exception when others then
   insert into _resultado values ('R', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
@@ -615,6 +722,49 @@ begin
     format('antes: %s | depois: %s | desfazer: %s', coalesce(v_imp, 'livre'), public._os_impedimento_para_desagrupar(v_g), coalesce(v_e, 'desagrupou')));
 exception when others then
   insert into _resultado values ('A', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- A3: desagrupar ORÇAMENTOS (o agrupado é um draft vivo: a F2 deixa cancelar item nele)
+do $$
+declare
+  v_a uuid := pg_temp._os('draft');
+  v_b uuid := pg_temp._os('draft');
+  v_g uuid;
+  v_sg uuid;
+  r jsonb;
+  v_livre text;
+  v_e text;
+  v_antes text;
+  v_depois text;
+begin
+  perform pg_temp._servico(v_a, 'Serviço orçamento A', 2, 150);
+  perform pg_temp._servico(v_b, 'Serviço orçamento B', 1, 300);
+  r := public._agrupar_orcamentos_montar(array[v_a, v_b], null, 'ORÇ-T' || upper(pg_temp._letras(6)), pg_temp._id('admin'), null);
+  v_g := (r ->> 'service_order_id')::uuid;
+  -- sem cancelado, o mesmo desagrupar passaria (numa subtransação desfeita)
+  begin
+    perform public._desagrupar_orcamentos_desfazer(v_g, pg_temp._id('admin'));
+    raise exception using errcode = 'MF001', message = 'desfaz';
+  exception
+    when sqlstate 'MF001' then v_livre := 'passaria';
+    when others then v_livre := sqlstate || ' ' || sqlerrm;
+  end;
+  select id into v_sg from public.service_order_services where service_order_id = v_g order by created_at, id limit 1;
+  perform pg_temp._cancelar(v_sg, clock_timestamp());   -- o agrupamento nasceu nesta transação (now() igual)
+  select string_agg(so.id || ':' || so.status || ':' || coalesce(so.merged_into_id::text, '-'), ',' order by so.id) into v_antes
+    from public.service_orders so where so.id in (v_a, v_b, v_g);
+  v_e := pg_temp._erro_sql(format('select public._desagrupar_orcamentos_desfazer(%L, %L)', v_g, pg_temp._id('admin')));
+  select string_agg(so.id || ':' || so.status || ':' || coalesce(so.merged_into_id::text, '-'), ',' order by so.id) into v_depois
+    from public.service_orders so where so.id in (v_a, v_b, v_g);
+  insert into _resultado values ('A3 desagrupar orçamentos com item cancelado no agrupado: recusa com "reative o item" e nada muda',
+    v_g is not null and v_livre = 'passaria'
+    and v_e like '22023%tem item cancelado depois de agrupar (Serviço orçamento _): reative o item antes de desagrupar.'
+    and v_antes = v_depois
+    and exists (select 1 from public.orcamento_agrupamentos g where g.agrupado_id = v_g and g.desfeito_em is null)
+    and exists (select 1 from public.service_order_itens_cancelados where id = v_sg),
+    format('sem cancelado: %s | com cancelado: %s', v_livre, coalesce(v_e, 'desagrupou')));
+exception when others then
+  insert into _resultado values ('A3', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ E agenda: reestimar ═════════════════════════════════════════════════════════════════════════════════
@@ -703,6 +853,131 @@ begin
 exception when others then
   reset role;
   insert into _resultado values ('L', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ S decisões técnicas da F1 que o PLANO não descreve linha a linha (congeladas aqui) ═══════════════════
+
+-- S1 restaurar: a F1 deixou documento_restaurar como está (a guarda 2.7 é da F2). Uma versão em que o item hoje cancelado
+-- estava vivo NÃO o ressuscita: historico_aplicar_insert devolve "está cancelado: use Reativar" e ele vai a nao_desfeito.
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_x uuid;
+  v_v integer;
+  r jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Serviço que fica no restaurar', 1, 100);
+  v_x := pg_temp._servico(v_os, 'Serviço cancelado depois da versão', 1, 200);
+  v_v := private.documento_versionar(v_os, 'teste item cancelado S1');
+  perform pg_temp._cancelar(v_x);
+  r := public.documento_restaurar(v_os::text, v_v, null, 'teste S1', false, null, pg_temp._id('admin'));
+  insert into _resultado values ('S1 restaurar versão com o item hoje cancelado: não volta (nao_desfeito "está cancelado") e segue na vitrine',
+    v_v is not null
+    and exists (select 1 from jsonb_array_elements(r -> 'nao_desfeito') n where n ->> 'motivo' = 'não voltou: está cancelado: use Reativar')
+    and not exists (select 1 from public.service_order_services where id = v_x)
+    and exists (select 1 from public.service_order_itens_cancelados where id = v_x)
+    and (select count(*) from public.service_order_services where service_order_id = v_os) = 1,
+    left(coalesce(r::text, 'sem resposta'), 400));
+exception when others then
+  insert into _resultado values ('S1', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- S3 comparar, a borda: incluído E cancelado entre A e B só aparece em itens_cancelados
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_x uuid;
+  a jsonb;
+  b jsonb;
+  c jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Serviço de sempre', 1, 100);
+  a := private.documento_retrato(v_os);
+  v_x := pg_temp._servico(v_os, 'Serviço incluído e já cancelado', 1, 50);
+  perform pg_temp._cancelar(v_x);
+  b := private.documento_retrato(v_os);
+  c := private.historico_comparar_retratos(a, b);
+  insert into _resultado values ('S3 comparar: incluído e cancelado entre A e B = só itens_cancelados',
+    jsonb_array_length(c -> 'itens_cancelados') = 1 and c -> 'itens_cancelados' -> 0 ->> 'item' = 'Serviço: Serviço incluído e já cancelado'
+    and jsonb_array_length(c -> 'itens_incluidos') = 0 and jsonb_array_length(c -> 'itens_removidos') = 0
+    and not (c ? 'itens_reativados') and not (c ->> 'sem_diferenca')::boolean,
+    c::text);
+exception when others then
+  insert into _resultado values ('S3', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- S4 historico_aplicar_insert pela porta liga marineflow.reinsercao só em volta do INSERT e devolve o valor de antes
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_ok text;
+  v_falha text;
+  v_k1 text;
+  v_k2 text;
+begin
+  perform set_config('marineflow.reinsercao', 'valor-de-antes', true);
+  perform set_config('marineflow.item_porta', 'on', true);
+  v_ok := private.historico_aplicar_insert('service_order_services', jsonb_build_object('id', gen_random_uuid(),
+            'service_order_id', v_os, 'name_snapshot', 'Reinserido pela porta', 'quantity', 1, 'unit_price_snapshot', 10, 'line_total', 10));
+  v_k1 := current_setting('marineflow.reinsercao', true);
+  v_falha := private.historico_aplicar_insert('service_order_services', jsonb_build_object('id', gen_random_uuid(),
+            'service_order_id', gen_random_uuid(), 'name_snapshot', 'OS que não existe', 'quantity', 1, 'unit_price_snapshot', 10, 'line_total', 10));
+  v_k2 := current_setting('marineflow.reinsercao', true);
+  perform set_config('marineflow.item_porta', '', true);
+  perform set_config('marineflow.reinsercao', '', true);
+  insert into _resultado values ('S4 aplicar_insert pela porta devolve marineflow.reinsercao como estava (sucesso e falha)',
+    v_ok is null and v_falha is not null and v_k1 = 'valor-de-antes' and v_k2 = 'valor-de-antes'
+    and exists (select 1 from public.service_order_services where service_order_id = v_os and name_snapshot = 'Reinserido pela porta'),
+    format('sucesso=%s chave=%s | falha=%s chave=%s', coalesce(v_ok, 'ok'), v_k1, v_falha, v_k2));
+exception when others then
+  insert into _resultado values ('S4', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- S5 garantia: a chave da reinserção só vale no INSERT; o UPDATE que muda o prazo recalcula como hoje
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_a uuid;
+  v_d date;
+begin
+  insert into public.service_order_services (service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total, warranty_months)
+  values (v_os, 'Garantia que muda de prazo', 1, 10, 10, 6) returning id into v_a;
+  perform set_config('marineflow.reinsercao', 'on', true);
+  update public.service_order_services set warranty_months = 12, warranty_expires_at = date '2025-01-15' where id = v_a
+  returning warranty_expires_at into v_d;
+  perform set_config('marineflow.reinsercao', '', true);
+  insert into _resultado values ('S5 garantia: com a chave ligada, o UPDATE do prazo recalcula (hoje + meses)',
+    v_d = (current_date + interval '12 months')::date, format('data %s', v_d));
+exception when others then
+  insert into _resultado values ('S5', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- S7 peça cancelada não mexe na numeração dos serviços; instrução com cancelado no meio; audit da peça vira cancel/reopen
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  s1 uuid; s2 uuid; s3 uuid; p uuid;
+  a text; b text; c text;
+  n_c int; n_r int;
+begin
+  s1 := pg_temp._servico(v_os, 'Um', 1, 10, now() - interval '3 hours');
+  p  := pg_temp._peca(v_os, 1, 75);
+  s2 := pg_temp._servico(v_os, 'Dois', 1, 10, now() - interval '2 hours');
+  s3 := pg_temp._servico(v_os, 'Tres', 1, 10, now() - interval '1 hour');
+  update public.service_order_parts set created_at = now() - interval '150 minutes' where id = p;
+  perform pg_temp._cancelar(p);
+  select string_agg(n.numero::text, ',' order by n.numero) into a from private._via_linhas_numeradas(v_os) n;
+  perform pg_temp._cancelar(s2);
+  select string_agg(n.numero::text, ',' order by n.numero) into b from private._via_linhas_numeradas(v_os) n;
+  select string_agg(n.numero::text, ',' order by n.numero) into c from private._via_instrucao_linhas(v_os) n;
+  perform pg_temp._reativar(p);
+  select count(*) into n_c from public.audit_log where record_id = p and action = 'cancel';
+  select count(*) into n_r from public.audit_log where record_id = p and action = 'reopen';
+  insert into _resultado values ('S7 peça cancelada não mexe na numeração; instrução com cancelado no meio; audit da peça cancel/reopen',
+    a = '1,2,3' and b = '1,3' and c = '1,3' and n_c = 1 and n_r = 1,
+    format('peça cancelada: %s | s2 cancelado: %s | instrução: %s | audit peça cancel=%s reopen=%s', a, b, c, n_c, n_r));
+exception when others then
+  insert into _resultado values ('S7', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ok nulo (asserção que deu NULL) conta como falha
