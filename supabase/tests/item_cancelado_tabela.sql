@@ -8,13 +8,15 @@
 --
 --   P1  anon: nada na tabela inteira; SELECT só nas 15 colunas públicas (nunca motivo, cancelado_por, cancelado_via,
 --       product_id, service_id)
---   P2  authenticated: SELECT sim; INSERT/UPDATE/DELETE não (escrita só pela porta); service_role: só SELECT (nem TRUNCATE)
+--   P2  authenticated: SELECT sim; INSERT/UPDATE/DELETE não (escrita só pela porta); service_role: só SELECT (nem TRUNCATE nem MAINTAIN)
 --   P3  retrato privado fechado: anon e authenticated sem nada; RLS ligada
 --   P4  funções novas: sem EXECUTE para public/anon/authenticated; security definer e search_path vazio
---   P5  as 11 funções recriadas continuam sem EXECUTE para anon (create or replace manteve a ACL)
+--   P5  as 12 funções recriadas continuam sem EXECUTE para anon (create or replace manteve a ACL)
 --   P6  estrutura: trg_aa_item_cancelado_nao_volta BEFORE INSERT OR UPDATE OF id nas duas tabelas vivas (e antes do
 --       trg_warranty_*); trg_itens_cancelados_guarda na vitrine; as 2 policies
 --   P7  interruptor app_settings.item_cancelado = 'off'
+--   P7b só o administrador liga ou desliga o interruptor: financeiro ativo (não-admin) recebe 42501 no UPDATE e no DELETE;
+--       o administrador passa (desfeito); outra chave do financeiro continua livre para ele
 --   P8  listas fechadas: audit_log_action_check tem cancel e reopen; historico_restauraveis não conhece a vitrine
 --   G1  INSERT na vitrine fora da porta: 42501
 --   G2  UPDATE de outra coluna (mesmo com a porta): 23514
@@ -56,6 +58,7 @@
 --   A3  desagrupar ORÇAMENTOS com item cancelado no agrupado: recusa com "reative o item" e nada muda (sem o cancelado,
 --       o mesmo desagrupar passaria)
 --   E1  agenda: serviço cancelado depois da estimativa do dono dispara "reestimar"; peça cancelada não (a conta é de serviços)
+--   E1b agenda: serviço cancelado ANTES da estimativa não pede reestimar (o filtro de tempo segura)
 --   L1  anon com o share_token da OS lê a linha (colunas públicas); motivo dá 42501; token errado não lê nada
 --   S1  restaurar (documento_restaurar, que a F1 NÃO mexe) uma versão em que o item hoje cancelado estava vivo: ele não
 --       volta ("não voltou: está cancelado: use Reativar" em nao_desfeito) e segue na vitrine
@@ -285,7 +288,7 @@ begin
     v_falhas := v_falhas || ' escrita por coluna';
   end if;
   if not has_table_privilege('service_role', v_t, 'select') then v_falhas := v_falhas || ' service_role sem select'; end if;
-  foreach v_c in array array['insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
+  foreach v_c in array array['insert', 'update', 'delete', 'truncate', 'references', 'trigger', 'maintain'] loop
     if has_table_privilege('service_role', v_t, v_c) then v_falhas := v_falhas || ' service_role:' || v_c; end if;
   end loop;
   insert into _resultado values ('P2 authenticated e service_role: só SELECT (nem TRUNCATE)', v_falhas = '', coalesce(nullif(v_falhas, ''), 'ok'));
@@ -311,14 +314,14 @@ begin
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('_item_cancelado_trava', '_itens_cancelados_guarda', '_item_cancelado_nao_volta')));
 
-  insert into _resultado values ('P5 as 11 funções recriadas continuam sem EXECUTE para anon',
+  insert into _resultado values ('P5 as 12 funções recriadas continuam sem EXECUTE para anon',
     (select bool_and(not has_function_privilege('anon', f::regprocedure, 'execute')) from unnest(array[
       'private.historico_registrar()', 'private.historico_linha(public.audit_log)', 'private.historico_aplicar_insert(text,jsonb)',
       'private.documento_retrato(uuid)', 'private.documento_conteudo_impresso(uuid,text)',
       'private.historico_comparar_retratos(jsonb,jsonb)', 'public.calc_warranty_expiry()',
       'public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)',
       'public._desagrupar_os_desfazer(uuid,uuid)', 'public._desagrupar_orcamentos_desfazer(uuid,uuid)',
-      'private._via_linhas_numeradas(uuid)']) f), 'ok se true');
+      'private._via_linhas_numeradas(uuid)', 'public._app_settings_chaves_do_dono()']) f), 'ok se true');
 
   insert into _resultado values ('P6 gatilhos e policies no lugar',
     (select count(*) from pg_trigger t where t.tgname = 'trg_aa_item_cancelado_nao_volta' and not t.tgisinternal
@@ -345,6 +348,42 @@ begin
     and private.historico_restauraveis('service_order_itens_cancelados') = '{}'::text[], 'ok se true');
 exception when others then
   insert into _resultado values ('P', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+
+-- ═══ P7b o interruptor é do dono ════════════════════════════════════════════════════════════════════════
+do $$
+declare
+  v_fin uuid := pg_temp._usuario('financial');
+  v_up text;
+  v_del text;
+  v_outra text;
+  v_adm text;
+  v_ins text;
+  v_ren text;
+  c_frase constant text := '42501 Só o administrador liga ou desliga o cancelar item do orçamento.';
+begin
+  -- chave de apoio (como postgres, sem uid) para o caso "renomear outra chave para item_cancelado"
+  insert into public.app_settings (key, value) values ('teste_item_cancelado_p7b_r', 'x');
+  perform set_config('request.jwt.claim.sub', v_fin::text, true);
+  v_up := pg_temp._erro_sql_desfeito('update public.app_settings set value = ''on'' where key = ''item_cancelado''');
+  v_del := pg_temp._erro_sql_desfeito('delete from public.app_settings where key = ''item_cancelado''');
+  v_outra := pg_temp._erro_sql_desfeito('insert into public.app_settings (key, value) values (''teste_item_cancelado_p7b'', ''x'')');
+  -- o ramo new.key: criar a chave e renomear outra para ela também recusam no gatilho (42501, antes do 23505 da PK)
+  v_ins := pg_temp._erro_sql_desfeito('insert into public.app_settings (key, value) values (''item_cancelado'', ''on'')');
+  v_ren := pg_temp._erro_sql_desfeito('update public.app_settings set key = ''item_cancelado'' where key = ''teste_item_cancelado_p7b_r''');
+  perform set_config('request.jwt.claim.sub', pg_temp._id('admin')::text, true);
+  v_adm := pg_temp._erro_sql_desfeito('update public.app_settings set value = ''on'' where key = ''item_cancelado''');
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into _resultado values ('P7b só o administrador liga ou desliga o interruptor item_cancelado',
+    v_up = c_frase and v_del = c_frase and v_ins = c_frase and v_ren = c_frase
+    and v_outra = 'passou' and v_adm = 'passou'
+    and (select value from public.app_settings where key = 'item_cancelado') = 'off',
+    format('financeiro update: %s | delete: %s | criar: %s | renomear: %s | outra chave: %s | admin: %s',
+           v_up, v_del, v_ins, v_ren, v_outra, v_adm));
+exception when others then
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into _resultado values ('P7b', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ G guardas ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -934,6 +973,27 @@ begin
            p0 -> 'reestimar', p1 -> 'reestimar'));
 exception when others then
   insert into _resultado values ('E', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- E1b: cancelado ANTES da estimativa já estava na conta do dono: não pede reestimar
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_c uuid;
+  r jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Instalação de teste', 16, 150, now() - interval '3 days');
+  v_c := pg_temp._servico(v_os, 'Outra instalação de teste', 8, 150, now() - interval '3 days');
+  perform pg_temp._cancelar(v_c, now() - interval '2 days');
+  insert into public.os_planejamento (service_order_id, dias, estimativa_fonte, estimativa_em)
+  values (v_os, 10, 'dono', now() - interval '1 day')
+  on conflict (service_order_id) do update set dias = 10, estimativa_fonte = 'dono', estimativa_em = now() - interval '1 day';
+  r := public._agenda_gestor_perguntas_da_revisao(v_os, current_date, now(), true);
+  insert into _resultado values ('E1b agenda: serviço cancelado ANTES da estimativa não pede reestimar',
+    jsonb_typeof(r -> 'reestimar') = 'null' and exists (select 1 from public.service_order_itens_cancelados where id = v_c),
+    format('reestimar: %s', coalesce(left((r -> 'reestimar')::text, 160), 'ausente')));
+exception when others then
+  insert into _resultado values ('E1b', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ L o link do cliente (anon com o share_token) ═══════════════════════════════════════════════════════

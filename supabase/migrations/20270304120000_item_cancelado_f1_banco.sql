@@ -58,6 +58,9 @@
 --   public._desagrupar_orcamentos_desfazer(uuid,uuid)
 --     produção adcdedc29aa6c1d064800d514fa76dfb → novo 42c03820178bac432b3973b6fb0492c0
 --     cancelado depois de agrupar recusa o desagrupar de orçamentos
+--   public._app_settings_chaves_do_dono()
+--     produção 29e20ce113014022697285ef1eb5111f → novo 3801c9788e636670ffc69502301f8ef2
+--     só o administrador liga ou desliga app_settings.item_cancelado (o financeiro escreve em app_settings pela RLS)
 --   private._via_linhas_numeradas(uuid)
 --     produção 65f422915d18be814542d66d49e3d7a5 (tem CRLF; sem os \r: d244478166ae34d36c2053a41cc1570d) → novo c5f15e18aeb2c39480ebf96478e3b36c
 --     numeração conta o cancelado; devolve só os vivos
@@ -66,7 +69,7 @@
 -- via_instrucao_rascunhos) e 8 SET NULL (comprovantes, purchase_order_items x2, quote_request_items x2, os_tarefas,
 -- service_order_parts.service_order_service_id, service_order_steps). Congeladas em supabase/tests/item_cancelado_fks.sql.
 --
--- Desfazer (ensaiado): voltar os 11 corpos de produção, drop dos gatilhos, das 2 tabelas (vazias) e das 3 funções
+-- Desfazer (ensaiado): voltar os 12 corpos de produção, drop dos gatilhos, das 2 tabelas (vazias) e das 3 funções
 -- novas, delete de app_settings.item_cancelado e da linha em schema_migrations. O desfazer recusa se algum corpo não for
 -- nem o da F1 nem o de produção (mudou depois da F1) ou se outra função citar a vitrine, o retrato ou a trava.
 -- Idempotente: create ... if not exists, create or replace (função, gatilho), on conflict do nothing.
@@ -96,7 +99,8 @@ begin
     ('public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)', 'b062903165e508d097c2b96b4349fdae', 'ac3d30c3a5b85556e133fcaa7e015b5f'),
     ('public._desagrupar_os_desfazer(uuid,uuid)', 'c14fba7ca96ba08f1b477e1a81f4584c', '7dc7bad0b9c03c34155cab3960845732'),
     ('public._desagrupar_orcamentos_desfazer(uuid,uuid)', 'adcdedc29aa6c1d064800d514fa76dfb', '42c03820178bac432b3973b6fb0492c0'),
-    ('private._via_linhas_numeradas(uuid)', 'd244478166ae34d36c2053a41cc1570d', 'c5f15e18aeb2c39480ebf96478e3b36c')
+    ('private._via_linhas_numeradas(uuid)', 'd244478166ae34d36c2053a41cc1570d', 'c5f15e18aeb2c39480ebf96478e3b36c'),
+    ('public._app_settings_chaves_do_dono()', '29e20ce113014022697285ef1eb5111f', '3801c9788e636670ffc69502301f8ef2')
   ) as t(f, prod, novo) loop
     v_md5 := md5(replace(pg_get_functiondef(r.f::regprocedure), E'\r', ''));   -- sem os \r: checkout LF ou CRLF
     if v_md5 is distinct from r.prod and v_md5 is distinct from r.novo then
@@ -273,7 +277,7 @@ grant execute on function private._item_cancelado_nao_volta() to service_role;
 alter table public.service_order_itens_cancelados enable row level security;
 revoke all on public.service_order_itens_cancelados from public, anon, authenticated;
 -- service_role também só lê: a escrita é da porta (definer). TRUNCATE nem passaria pela guarda, que é por linha.
-revoke insert, update, delete, truncate, references, trigger on public.service_order_itens_cancelados from service_role;
+revoke all on public.service_order_itens_cancelados from service_role;   -- "all" leva também o MAINTAIN do padrão (PG 17)
 grant select on public.service_order_itens_cancelados to service_role;
 grant select on public.service_order_itens_cancelados to authenticated;          -- escrita só pela porta
 grant select (id, service_order_id, tipo, ordem_em, nome, descricao, sku, imagem_url, unidade, quantidade, preco_unitario, desconto_pct, desconto_valor, total, cancelado_em)
@@ -293,6 +297,60 @@ values ('item_cancelado', 'off',
         'Cancelar item do orçamento/OS (o item fica riscado no documento). on = a tela e o assistente mostram "Cancelar" e a '
         'porta grava; off = ninguém cancela (simular, reativar, dizer o motivo e excluir de vez continuam). Ligar pede o OK do dono.')
 on conflict (key) do nothing;
+
+-- ── 2.5b) só o administrador liga ou desliga o interruptor (a policy de app_settings deixa o financeiro escrever) ──
+-- public._app_settings_chaves_do_dono(): corpo de produção (29e20ce113014022697285ef1eb5111f) + o bloco item_cancelado
+CREATE OR REPLACE FUNCTION public._app_settings_chaves_do_dono()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is not null and not public.is_admin(v_uid) then
+    if (tg_op <> 'INSERT' and old.key in ('salario_minimo', 'pro_labore_pelo_salario_minimo'))
+       or (tg_op <> 'DELETE' and new.key in ('salario_minimo', 'pro_labore_pelo_salario_minimo')) then
+      raise exception 'Só o administrador muda o salário mínimo e a regra do pró-labore.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'comprovante_fluxo')
+       or (tg_op <> 'DELETE' and new.key = 'comprovante_fluxo') then
+      raise exception 'Só o administrador liga ou desliga o fluxo de comprovantes.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'comprovante_conversa')
+       or (tg_op <> 'DELETE' and new.key = 'comprovante_conversa') then
+      raise exception 'Só o administrador liga ou desliga a conversa dos comprovantes.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'resumo_formato')
+       or (tg_op <> 'DELETE' and new.key = 'resumo_formato') then
+      raise exception 'Só o administrador muda o formato do resumo da manhã.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'fechamento_formato')
+       or (tg_op <> 'DELETE' and new.key = 'fechamento_formato') then
+      raise exception 'Só o administrador liga ou desliga o fechamento da tarde.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key in ('voz_unica', 'voz_unica_regras'))
+       or (tg_op <> 'DELETE' and new.key in ('voz_unica', 'voz_unica_regras')) then
+      raise exception 'Só o administrador liga a voz única do secretário ou muda as regras dela.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'acompanhar_freio')
+       or (tg_op <> 'DELETE' and new.key = 'acompanhar_freio') then
+      raise exception 'Só o administrador liga ou desliga o freio do acompanhamento.' using errcode = '42501';
+    end if;
+    if (tg_op <> 'INSERT' and old.key = 'papelada_lote')
+       or (tg_op <> 'DELETE' and new.key = 'papelada_lote') then
+      raise exception 'Só o administrador liga ou desliga o lote semanal da papelada.' using errcode = '42501';
+    end if;
+    -- Item cancelado (F1): ligar o cancelar item é decisão do dono (F6 só com OK)
+    if (tg_op <> 'INSERT' and old.key = 'item_cancelado')
+       or (tg_op <> 'DELETE' and new.key = 'item_cancelado') then
+      raise exception 'Só o administrador liga ou desliga o cancelar item do orçamento.' using errcode = '42501';
+    end if;
+  end if;
+  return coalesce(new, old);
+end $function$
+;
 
 -- ── 2.3, 2.6, 2.8, 2.9) as 11 funções de produção, cada uma com o bloco "Item cancelado (F1)" ──────────────────────
 -- (create or replace mantém dono, grants, security definer e search_path de produção)
