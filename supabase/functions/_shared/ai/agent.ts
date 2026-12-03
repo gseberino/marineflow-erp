@@ -36,6 +36,7 @@ import { desviadoPorTeste } from "../whatsapp/marcar-enviado.ts";
 import { resumirLembreteDeVencimento } from "../receivables/lembrete-de-vencimento.ts";
 import { resumirLembreteDePromessa } from "../receivables/lembrete-de-promessa.ts";
 import { resumirLembreteDoSinal } from "../receivables/lembrete-do-sinal.ts";
+import { resumirRegua } from "../receivables/regua-de-cobranca.ts";
 // histórico de documentos (16/11/2026): o cartão do "sim" é a simulação da restauração (o que muda, total, assinatura).
 import { resumirRestauracao } from "./tools/historico-documento.ts";
 import {
@@ -208,6 +209,8 @@ const TOOL_LABELS_PT: Record<string, string> = {
   enviar_lembrete_de_vencimento: "Lembrete antes do vencimento (WhatsApp)",
   enviar_lembrete_de_promessa: "Lembrete da promessa de pagamento (WhatsApp)",
   enviar_lembrete_do_sinal: "Lembrete do sinal do orçamento (WhatsApp)",
+  ligar_regua_de_cobranca: "Ligar a régua de cobrança (WhatsApp)",
+  parar_regua_de_cobranca: "Parar a régua de cobrança",
   // Desde 26/09/2026 o padrão é o PDF anexado; o formato vai no resumo da confirmação.
   send_service_order_link: "Enviar orçamento/OS ao cliente (WhatsApp)",
   schedule_whatsapp_message: "Agendar WhatsApp a cliente",
@@ -336,6 +339,8 @@ const FIELD_LABELS_PT: Record<string, string> = {
   receivable_id: "Recebível",
   // a promessa de pagamento do lembrete da promessa (01/12/2026)
   contato_id: "Promessa",
+  cobrado_a_mao_em: "Cobrado à mão em",
+  ritmo: "Ritmo",
   payable_id: "Conta a pagar",
   service_order_id: "OS/Orçamento",
   po_id: "Pedido de compra",
@@ -546,6 +551,8 @@ RESUMO_QUE_RESOLVE.add("enviar_lembrete_de_vencimento");
 RESUMO_QUE_RESOLVE.add("enviar_lembrete_de_promessa");
 // lembrete do sinal (01/12/2026): não aguarda sinal, sinal pago, menos de 2 dias úteis, entrada esperando, sem Pix — "⚠️": recusa.
 RESUMO_QUE_RESOLVE.add("enviar_lembrete_do_sinal");
+// régua de cobrança (02/12/2026): sem vencido, régua já ligada, Extrato, passos que já passaram — "⚠️": recusa.
+RESUMO_QUE_RESOLVE.add("ligar_regua_de_cobranca");
 // "Sim, é do X" (leva 8, revisão de 23/10/2026): entrada confirmada sem cliente sugerido, cliente fora do cadastro ou
 // leitura que falha — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
 RESUMO_QUE_RESOLVE.add("aprovar_propostas_de_lancamento");
@@ -907,6 +914,18 @@ export async function buildPendingSummary(
     } catch (e) {
       const motivo = String((e as { message?: string })?.message ?? e).replace(/\s*\n+\s*/g, " ");
       return `⚠️ Não consegui conferir o orçamento agora (${motivo}). Nada foi enviado; tente de novo.`;
+    }
+  }
+  // Régua de cobrança (02/12/2026): o cartão com o valor, as 3 datas e o texto exato de cada passo. Trava vira "⚠️".
+  if (toolName === "ligar_regua_de_cobranca") {
+    try {
+      const teste = desviadoPorTeste((quem.settings ?? {}) as Record<string, string>);
+      const r = await resumirRegua(admin, args, { teste });
+      if (quem.retrato === null && !r.trim().startsWith("⚠️")) return "⚠️ Não consegui conferir a régua agora. Nada foi ligado; tente de novo.";
+      return r;
+    } catch (e) {
+      const motivo = String((e as { message?: string })?.message ?? e).replace(/\s*\n+\s*/g, " ");
+      return `⚠️ Não consegui conferir a régua agora (${motivo}). Nada foi ligado; tente de novo.`;
     }
   }
   // Restaurar orçamento/OS (16/11/2026): o "sim" é sobre a SIMULAÇÃO do banco — o que muda, o total antes e depois, o que

@@ -80,6 +80,8 @@ import { lembreteDeVencimentoTools } from "./lembrete-de-vencimento.ts";
 import { lembreteDePromessaTools } from "./lembrete-de-promessa.ts";
 // Lembrete do SINAL do orçamento aprovado (01/12/2026): 2 dias úteis aguardando, com a chave Pix e o "sim" do dono.
 import { lembreteDoSinalTools } from "./lembrete-do-sinal.ts";
+// Régua de cobrança aprovada uma vez por cliente (02/12/2026): ligar (sempre com o "sim") e parar.
+import { reguaDeCobrancaTools } from "./regua-de-cobranca.ts";
 // O lote semanal da papelada (16/10/2026, secretário Passo 5): só pela pendência do comando *lote*.
 import { papeladaTools } from "./papelada.ts";
 // O cartão do retorno rápido (F2): só pela pendência do cartão
@@ -176,6 +178,8 @@ export const allTools: ToolDef[] = [
   ...lembreteDePromessaTools,
   // lembrete do sinal com o "sim" do dono (01/12/2026)
   ...lembreteDoSinalTools,
+  // régua de cobrança (02/12/2026)
+  ...reguaDeCobrancaTools,
   // o ditado do retorno rápido (F2)
   ...retornoTools,
   // histórico de documentos (16/11/2026)

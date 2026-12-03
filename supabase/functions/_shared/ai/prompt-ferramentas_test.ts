@@ -144,6 +144,8 @@ NAO_SAO_TOOLS.add("conferir_codigo");
 NAO_SAO_TOOLS.add("receivable_id");
 // o id da promessa no lembrete da promessa (01/12/2026)
 NAO_SAO_TOOLS.add("contato_id");
+// quando o dono já cobrou à mão, na régua de cobrança (02/12/2026)
+NAO_SAO_TOOLS.add("cobrado_a_mao_em");
 
 /** A conversa dos comprovantes ligada (F2): as linhas dos CMPs só entram no prompt assim. */
 const CONVERSA_LIGADA = { comprovante_fluxo: "dono", comprovante_conversa: "on" };

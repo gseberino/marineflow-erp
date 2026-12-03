@@ -17,6 +17,7 @@
 import { aReceberNaPrevisao, type ContaParaAPrevisao } from "./a-receber-na-previsao.ts";
 import { type EntradaEsperando, lerDinheiroEsperando } from "./dinheiro-esperando.ts";
 import { brl, ddmm, diasEntre, nomeDoDia, quandoEmPalavras, somarDias, umaLinha } from "../secretario/base.ts";
+import { lerReguasDaLista, linhasDaReguaNaLista } from "./regua-de-cobranca.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -82,6 +83,8 @@ export interface ListaACobrar {
   ate: string;
   /** tudo (vencido ou vencendo) já no Extrato: falta só a baixa */
   foraPeloExtrato: string[];
+  /** o bloco da régua de cobrança (02/12/2026): "ligar", as ligadas e as que pararam desde ontem */
+  regua?: string[];
 }
 
 const centavos = (v: number) => Math.round((Number(v) || 0) * 100);
@@ -125,7 +128,7 @@ const somar = (xs: Array<{ valor?: number; aCobrar?: number }>) => xs.reduce((s,
 
 /** A regra (pura). `contas`: TODAS as contas abertas: a entrada do Extrato cobre a mais antiga primeiro. */
 export function listaACobrar(
-  contas: ContaAberta[], esperando: EntradaEsperando[], contatos: ContatoDeCobranca[], hoje: string,
+  contas: ContaAberta[], esperando: EntradaEsperando[], contatos: ContatoDeCobranca[], hoje: string, regua: string[] = [],
 ): ListaACobrar {
   const cobertas = new Map(aReceberNaPrevisao(contas, esperando, hoje).contas.map((c) => [c.id, c]));
   const noBancoDe = (id: string) => centavos(cobertas.get(id)?.noBanco ?? 0);
@@ -162,6 +165,7 @@ export function listaACobrar(
   return {
     hoje, clientes, total: somar(clientes), venceHoje, totalHoje: somar(venceHoje), venceNaSemana, totalSemana: somar(venceNaSemana), ate,
     foraPeloExtrato: [...fora].sort((a, b) => a.localeCompare(b)),
+    regua,
   };
 }
 
@@ -193,7 +197,8 @@ function linhasAVencer(xs: ClienteAVencer[], hoje: string, comDia: boolean): str
 
 /** O texto da mensagem. Nada vencido, nada vencendo e ninguém esperando baixa = null (não sai mensagem). */
 export function mensagemACobrar(l: ListaACobrar): string | null {
-  if (!l.clientes.length && !l.venceHoje.length && !l.venceNaSemana.length && !l.foraPeloExtrato.length) return null;
+  const regua = l.regua ?? [];
+  if (!l.clientes.length && !l.venceHoje.length && !l.venceNaSemana.length && !l.foraPeloExtrato.length && !regua.length) return null;
   const linhas: string[] = [`*A cobrar — ${minusculo(l.hoje)}, ${ddmm(l.hoje)}*`];
   if (l.clientes.length) {
     linhas.push("", `*Vencido:* ${brl(l.total)} (${plural(l.clientes.length, "cliente", "clientes")})`);
@@ -222,6 +227,7 @@ export function mensagemACobrar(l: ListaACobrar): string | null {
       ...linhasAVencer(l.venceNaSemana, l.hoje, true),
     );
   }
+  if (regua.length) linhas.push("", "*Régua de cobrança:*", ...regua);
   if (l.foraPeloExtrato.length) {
     linhas.push("", `Fora da lista — o dinheiro já está no Extrato, falta a baixa: ${juntar(l.foraPeloExtrato)}.`);
   }
@@ -278,7 +284,14 @@ export async function lerListaACobrar(admin: Db, hoje: string): Promise<ListaACo
       }
     }
   }
-  return listaACobrar(contas, esperando, contatos, hoje);
+  // A régua (02/12/2026) não derruba a lista: sem a leitura dela, a lista sai e diz que o bloco faltou.
+  let regua: string[];
+  try {
+    regua = linhasDaReguaNaLista(await lerReguasDaLista(admin, hoje), hoje);
+  } catch {
+    regua = ["• não consegui ler as réguas agora (veja de novo mais tarde)"];
+  }
+  return listaACobrar(contas, esperando, contatos, hoje, regua);
 }
 
 export type ResultadoDaLista =

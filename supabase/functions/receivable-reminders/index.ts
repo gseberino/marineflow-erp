@@ -17,7 +17,19 @@
 // (01/12/2026, cobrança fatia 4b) A rodada pergunta também o lembrete da PROMESSA de pagamento (véspera e dia da data
 // prometida), na MESMA leva. Interruptor próprio: app_settings.lembrete_promessa_ativo ('off' desliga; ausente = ligado).
 // E o lembrete do SINAL (orçamento aprovado aguardando o sinal há 2 dias úteis, até 30 dias): app_settings.lembrete_sinal_ativo.
+//
+// (02/12/2026) A RÉGUA DE COBRANÇA: o dono aprova uma vez por cliente (ligar_regua_de_cobranca) e esta rotina MANDA sozinha o
+// passo do dia (D+1, D+3, D+7 do vencimento; no máximo 1 mensagem por dia ao cliente), para a régua quando ele paga,
+// responde, promete, entra dinheiro no Extrato ou paga só parte, e avisa o dono de cada envio e de cada parada
+// (_shared/receivables/regua-de-cobranca.ts). Roda antes dos pedidos de "sim" e não depende deles (dono ocupado não a
+// segura: ela não pergunta nada). Interruptor: app_settings.regua_cobranca_ativa ('off' desliga a de todos; ausente = ligada).
+//
+// (02/12/2026, 21h35) O ritmo "3 por dia" (9h, 13h e 17h): o cron regua-cobranca-horarios chama ?so_regua=1 nesses horários
+// (migration 20270304100100). Essa chamada SÓ roda a régua das réguas "3 por dia" — não pergunta nada ao dono, por isso vale
+// também dentro da janela da manhã (9h) — e respeita o interruptor, o dia útil e o modo de teste sem número.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { logEdgeError } from "../_shared/log-error.ts";
+import { CHAVE_DO_INTERRUPTOR_DA_REGUA, type ResultadoDaRodadaDaRegua, rodarReguas } from "../_shared/receivables/regua-de-cobranca.ts";
 import { verificarCronSecret } from "../_shared/cron-auth.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
 import { diaLocal } from "../_shared/whatsapp/idempotencia.ts";
@@ -44,16 +56,42 @@ const jr = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s,
 
 const ligado = (v: string | undefined) => (v ?? "on").trim().toLowerCase().replace(/"/g, "") !== "off";
 
+// deno-lint-ignore no-explicit-any
+type Db = any;
+
+/**
+ * O dono: o primeiro admin ativo com o assistente no WhatsApp. Um só, de propósito: a mesma mensagem em duas conversas seria
+ * aprovada duas vezes.
+ */
+async function lerDono(admin: Db): Promise<{ id: string; phone: string } | null> {
+  const { data: donos, error: eD } = await admin.from("app_users").select("id, phone_normalized")
+    .eq("role", "admin").eq("active", true).eq("ai_whatsapp_enabled", true).not("phone_normalized", "is", null)
+    .order("created_at", { ascending: true }).limit(1);
+  if (eD) throw new Error(`Falha ao ler o dono: ${eD.message}`);
+  return donos?.[0] ? { id: donos[0].id as string, phone: donos[0].phone_normalized as string } : null;
+}
+
+/** O que a resposta mostra da régua. */
+function resumoDaRegua(r: ResultadoDaRodadaDaRegua | { erro: string } | null, dry: boolean) {
+  if (!r) return { desligada: true };
+  if ("erro" in r) return { erro: r.erro };
+  return dry
+    ? { sairia: r.sairia, paradas: r.paradas, adiados: r.adiados, erros: r.erros }
+    : { enviados: r.enviados.length, paradas: r.paradas.length, adiados: r.adiados.length, erros: r.erros.length };
+}
+
 servirComCors(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   // Era fail-OPEN (`if (cronSecret) { ... }`): sem o env var, a função ficava aberta.
   const recusa = verificarCronSecret(req, corsHeaders, "receivable-reminders");
   if (recusa) return recusa;
 
-  const dry = new URL(req.url).searchParams.get("dry") === "1";
+  const url = new URL(req.url);
+  const dry = url.searchParams.get("dry") === "1";
+  const soRegua = url.searchParams.get("so_regua") === "1";
   const agora = new Date();
-  // Janela da manhã (07:30–09:30): só a manhã pergunta. O ?dry=1 roda a qualquer hora.
-  if (!dry && !depoisDaJanelaDaManha(agora)) return jr({ ok: true, fora_da_janela: true });
+  // Janela da manhã (07:30–09:30): só a manhã pergunta. O ?dry=1 roda a qualquer hora; a rodada só da régua não pergunta nada.
+  if (!dry && !soRegua && !depoisDaJanelaDaManha(agora)) return jr({ ok: true, fora_da_janela: true });
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -66,7 +104,9 @@ servirComCors(async (req) => {
     const vencimentoLigado = ligado(settings.lembrete_vencimento_ativo);
     const promessaLigada = ligado(settings.lembrete_promessa_ativo);
     const sinalLigado = ligado(settings.lembrete_sinal_ativo);
-    if (!vencimentoLigado && !promessaLigada && !sinalLigado) return jr({ ok: true, desligado: true });
+    const reguaLigada = ligado(settings[CHAVE_DO_INTERRUPTOR_DA_REGUA]);
+    if (!vencimentoLigado && !promessaLigada && !sinalLigado && !reguaLigada) return jr({ ok: true, desligado: true });
+    if (soRegua && !reguaLigada) return jr({ ok: true, so_regua: true, desligado: true });
     // Modo de teste sem número: o envio iria ao cliente de verdade — nem pergunta.
     if (modoDeTesteSemNumero(settings)) return jr({ ok: false, reason: "test_mode_no_number" });
 
@@ -78,6 +118,24 @@ servirComCors(async (req) => {
       if (util !== true) return jr({ ok: true, dia_util: false, hoje });
     }
 
+    // A régua primeiro: manda o passo do dia sem perguntar (o "sim" foi dado ao ligar). Erro dela não segura os lembretes.
+    const dono = await lerDono(admin);
+    let regua: ResultadoDaRodadaDaRegua | { erro: string } | null = null;
+    if (reguaLigada) {
+      try {
+        regua = await rodarReguas(admin, { agora, hoje, settings, dono, dry, soComHorario: soRegua });
+      } catch (e) {
+        regua = { erro: String((e as Error)?.message ?? e).slice(0, 500) };
+      }
+      const erros = "erro" in regua ? [regua.erro] : regua.erros;
+      if (erros.length && !dry) {
+        await logEdgeError(admin, { context: "receivable-reminders", action: "regua_cobranca", message: `régua de cobrança: ${erros.join(" | ")}`.slice(0, 1000), details: {} });
+      }
+    }
+    const reguaResumo = resumoDaRegua(regua, dry);
+    // As rodadas das 9h, 13h e 17h: só a régua.
+    if (soRegua) return jr({ ok: true, so_regua: true, dry, hoje, regua: reguaResumo });
+
     const diasAntes = parseInt(settings.receivable_reminder_days_before || "3", 10);
     const rodada = vencimentoLigado
       ? await proporLembretesDeVencimento(admin, { hoje, diasAntes: Number.isFinite(diasAntes) ? diasAntes : 3, agora })
@@ -87,7 +145,7 @@ servirComCors(async (req) => {
     const teste = numeroDeTesteAtivo(settings) !== null;
     if (dry) {
       return jr({
-        ok: true, dry: true, hoje,
+        ok: true, dry: true, hoje, regua: reguaResumo,
         propostas: rodada.propostas.map((l) => ({ conta: l.conta.id, cliente: l.nomeDoCliente, cartao: cartaoDoLembreteDeVencimento(l, { teste }) })),
         pulados: rodada.pulados,
         ja_pedidas: rodada.jaPedidas,
@@ -107,20 +165,14 @@ servirComCors(async (req) => {
     const todas = [...promessas.propostas, ...sinais.propostas, ...rodada.propostas];
     if (!todas.length) {
       return jr({
-        ok: true, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia,
+        ok: true, regua: reguaResumo, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia,
         promessas_puladas: promessas.pulados.length, promessas_ja_pedidas: promessas.jaPedidas,
         sinais_pulados: sinais.pulados.length, sinais_ja_pedidos: sinais.jaPedidas,
       });
     }
 
-    // Quem aprova: o primeiro admin ativo com o assistente no WhatsApp (o dono). Um só, de propósito: a mesma mensagem em
-    // duas conversas seria aprovada duas vezes.
-    const { data: donos, error: eD } = await admin.from("app_users").select("id, phone_normalized")
-      .eq("role", "admin").eq("active", true).eq("ai_whatsapp_enabled", true).not("phone_normalized", "is", null)
-      .order("created_at", { ascending: true }).limit(1);
-    if (eD) throw new Error(`Falha ao ler o dono: ${eD.message}`);
-    const dono = donos?.[0] ? { id: donos[0].id as string, phone: donos[0].phone_normalized as string } : null;
-    if (!dono) return jr({ ok: true, sem_dono: true, propostas: todas.length });
+    // Quem aprova: o dono (lerDono, lido antes da régua).
+    if (!dono) return jr({ ok: true, regua: reguaResumo, sem_dono: true, propostas: todas.length });
 
     const sessao = await resolveOrCreateWhatsAppSession(admin, dono.phone, dono.id);
     const { data: s } = await admin.from("ai_operator_sessions").select("metadata").eq("id", sessao).maybeSingle();
@@ -129,7 +181,7 @@ servirComCors(async (req) => {
     const conversaLigada = conversaDosComprovantesLigada(settings);
     const ocupado = await donoOcupadoParaPerguntar(admin, { phone: dono.phone, metadata, ligada: conversaLigada, agora });
     if (ocupado.ocupado) {
-      return jr({ ok: true, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
+      return jr({ ok: true, regua: reguaResumo, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
     }
 
     const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, { teste, conversaLigada, agora });
@@ -139,7 +191,7 @@ servirComCors(async (req) => {
         ? `Lembretes a clientes para aprovar: ${ids.length}.`
         : `Lembretes antes do vencimento para aprovar: ${ids.length}.`), agora);
     return jr({
-      ok: true, propostas: ids.length, promessas: promessas.propostas.length, sinais: sinais.propostas.length,
+      ok: true, regua: reguaResumo, propostas: ids.length, promessas: promessas.propostas.length, sinais: sinais.propostas.length,
       pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length,
       ja_pedidas: rodada.jaPedidas,
     });

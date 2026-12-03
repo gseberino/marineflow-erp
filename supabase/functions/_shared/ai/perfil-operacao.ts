@@ -327,6 +327,9 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
  * para PERFIL_OPERACAO.
  */
 export const SO_PELA_REDE: ReadonlySet<string> = new Set([
+  // — Régua de cobrança (02/12/2026): "para a régua do Fulano". Uso raro e o perfil do admin está no teto: fica na rede e
+  //   pede o "sim" (escrita). Ligar é de risco alto (entra no turno de todo jeito). O prompt ensina as duas. —
+  "parar_regua_de_cobranca",
   // — Pagamentos da semana (24/11/2026): o dono diz UMA vez em que grupo de prioridade um fornecedor entra ("a Unifique é
   //   internet"). Uso raro por natureza (uma vez por fornecedor) e o perfil do admin está no teto: fica na rede e pede o
   //   "sim" (escrita). O prompt a ensina (FECHAMENTO E INADIMPLÊNCIA) e list_payables_due devolve a fila já na ordem. —

@@ -38,7 +38,15 @@ export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = 
         if (op === "is") return (x ?? null) === v;
         if (op === "gte") return x != null && String(x) >= String(v);
         if (op === "lte") return x != null && String(x) <= String(v);
-        if (op === "gt") return x != null && Number(x) > Number(v);
+        // número com número; senão texto (datas e horários ISO) — régua de cobrança, 02/12/2026
+        if (op === "gt") return x != null && (Number.isFinite(Number(x)) && Number.isFinite(Number(v)) ? Number(x) > Number(v) : String(x) > String(v));
+        if (op === "like" || op === "ilike") {
+          const alvo = op === "ilike" ? String(x ?? "").toLowerCase() : String(x ?? "");
+          const padrao = op === "ilike" ? String(v).toLowerCase() : String(v);
+          const miolo = padrao.replace(/^%|%$/g, "");
+          return padrao.startsWith("%") && padrao.endsWith("%") ? alvo.includes(miolo)
+            : padrao.startsWith("%") ? alvo.endsWith(miolo) : padrao.endsWith("%") ? alvo.startsWith(miolo) : alvo === padrao;
+        }
         if (op === "not.is") return (x ?? null) !== v;
         return true;
       });
@@ -53,6 +61,8 @@ export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = 
         lte: (c: string, v: unknown) => (filtros.push(["lte", c, v]), q),
         gt: (c: string, v: unknown) => (filtros.push(["gt", c, v]), q),
         not: (c: string, op: string, v: unknown) => (filtros.push([`not.${op}`, c, v]), q),
+        like: (c: string, v: unknown) => (filtros.push(["like", c, v]), q),
+        ilike: (c: string, v: unknown) => (filtros.push(["ilike", c, v]), q),
         maybeSingle: () => Promise.resolve({ data: erro ? null : linhas()[0] ?? null, error: erro }),
         single: () => Promise.resolve({ data: erro ? null : linhas()[0] ?? null, error: erro }),
         // deno-lint-ignore no-explicit-any
@@ -83,12 +93,13 @@ export function bancoFalso(tabelas: Record<string, Linha[]>, falhas: string[] = 
           const u: any = {
             eq: (c: string, val: unknown) => (f.push(["eq", c, val]), u),
             is: (c: string, val: unknown) => (f.push(["is", c, val]), u),
+            in: (c: string, val: unknown[]) => (f.push(["in", c, val]), u),
             // deno-lint-ignore no-explicit-any
             then: (ok: any, ko: any) => {
               chamadas.update.push([tabela, v, f]);
               if (!erro) {
                 for (const l of tabelas[tabela] ?? []) {
-                  if (f.every(([op, c, val]) => op === "eq" ? l[c] === val : (l[c] ?? null) === val)) Object.assign(l, v);
+                  if (f.every(([op, c, val]) => op === "eq" ? l[c] === val : op === "in" ? (val as unknown[]).includes(l[c]) : (l[c] ?? null) === val)) Object.assign(l, v);
                 }
               }
               return Promise.resolve({ data: null, error: erro }).then(ok, ko);

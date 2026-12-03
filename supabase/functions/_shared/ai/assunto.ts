@@ -25,6 +25,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
   enviar_lembrete_de_vencimento: ["receivable_id"],
   enviar_lembrete_de_promessa: ["contato_id"],
   enviar_lembrete_do_sinal: ["service_order_id"],
+  ligar_regua_de_cobranca: ["client_id", "cliente"],
+  parar_regua_de_cobranca: ["client_id", "cliente"],
   followup_send_touch: ["mission_id", "event_id"],
   // dinheiro: a conta
   register_payment: ["receivable_id"],
