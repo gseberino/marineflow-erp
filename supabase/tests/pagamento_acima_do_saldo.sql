@@ -9,7 +9,10 @@
 --   P6  conta já quitada: qualquer valor (até R$ 1) → recusa com "já está quitada"
 --   P7  conta a PAGAR: 1.500 numa conta de 1.000 continua entrando (fora do CD-08)
 --   P8  o valor velho da cobrança 8afdd35f (10.498,60 numa conta de 8.178,60) → recusa
---   P9  grants: anon sem EXECUTE; authenticated e service_role com EXECUTE; SECURITY DEFINER
+--   P9  grants: anon sem EXECUTE; authenticated e service_role com EXECUTE; SECURITY DEFINER; search_path=public
+--   P10 limites da faixa do dono: R$ 100,00 a mais → 'decisão do dono'; R$ 100,01 → 'Acima de R$ 100'
+--   P11 conta CANCELADA (com pagamento cancelado de 1.000): o pagamento de 1.000 recusa e a conta segue 'cancelled'
+--   P12 técnico (sem financeiro): 42501 antes de qualquer leitura, e a frase não revela o saldo
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; caminho ABSOLUTO no -f)
 --   npx supabase@2.111.0 db query --linked -f <repo>/supabase/tests/pagamento_acima_do_saldo.sql --output json
@@ -145,6 +148,29 @@ begin
   e := pg_temp._tenta(a, 1, 'pix', v_fin);
   insert into _resultado values ('P6 conta quitada: R$ 1 recusa "já está quitada"', e like '22023:%já está quitada%' and pg_temp._pagos(a) = 2, e);
 
+  -- P10
+  a := pg_temp._conta(v_cli, v_os, 1000);
+  e := pg_temp._tenta(a, 1100, 'pix', v_fin);
+  insert into _resultado values ('P10a R$ 100,00 a mais: "decisão do dono"', e like '22023:%decisão do dono%' and pg_temp._pagos(a) = 0, e);
+  e := pg_temp._tenta(a, 1100.01, 'pix', v_fin);
+  insert into _resultado values ('P10b R$ 100,01 a mais: "Acima de R$ 100"', e like '22023:%Acima de R$ 100%' and pg_temp._pagos(a) = 0, e);
+
+  -- P11
+  a := pg_temp._conta(v_cli, v_os, 1000);
+  insert into public.payments (receivable_id, amount, payment_date, payment_method, installments, card_fee_percent, net_amount, notes, status)
+  values (a, 1000, current_date, 'pix', 1, 0, 1000, 'teste cancelado', 'cancelled');
+  update public.receivables set status = 'cancelled', paid_amount = 1000 where id = a;
+  e := pg_temp._tenta(a, 1000, 'pix', v_fin);
+  select * into r from public.receivables where id = a;
+  insert into _resultado values ('P11 conta cancelada: pagamento recusa e ela segue cancelada',
+    e like '22023:%está cancelada%' and r.status = 'cancelled'
+      and (select count(*) from public.payments where receivable_id = a and status = 'confirmed') = 0, e || ' / ' || r.status);
+
+  -- P12
+  a := pg_temp._conta(v_cli, v_os, 1000);
+  e := pg_temp._tenta(a, 1200, 'pix', pg_temp._usuario('technician'));
+  insert into _resultado values ('P12 técnico: 42501 e a frase não fala de saldo', e like '42501:%' and e not ilike '%saldo%' and pg_temp._pagos(a) = 0, e);
+
   -- P8
   a := pg_temp._conta(v_cli, v_os, 8178.60);
   e := pg_temp._tenta(a, 10498.60, 'pix', v_fin);
@@ -179,7 +205,7 @@ begin
   insert into _resultado values ('P9 grants: anon sem EXECUTE; authenticated e service_role com; SECURITY DEFINER',
     not has_function_privilege('anon', v_f, 'execute') and has_function_privilege('authenticated', v_f, 'execute')
     and has_function_privilege('service_role', v_f, 'execute')
-    and (select p.prosecdef from pg_proc p where p.oid = v_f::regprocedure), 'ok se true');
+    and (select p.prosecdef and p.proconfig = array['search_path=public'] from pg_proc p where p.oid = v_f::regprocedure), 'ok se true');
 exception when others then
   insert into _resultado values ('P9', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;

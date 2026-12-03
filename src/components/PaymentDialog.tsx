@@ -89,7 +89,7 @@ export function PaymentDialog({ open, onOpenChange, receivable, payable }: Payme
       });
       toast.success(t.financial.markAsPaid);
       onOpenChange(false);
-    } catch { toast.error('Erro ao registrar pagamento'); }
+    } catch (e) { toast.error((e as { message?: string } | null)?.message || 'Erro ao registrar pagamento'); }
     finally { submittingRef.current = false; }
   };
 
@@ -112,7 +112,7 @@ export function PaymentDialog({ open, onOpenChange, receivable, payable }: Payme
       });
       toast.success(t.financial.registerPayment);
       onOpenChange(false);
-    } catch { toast.error('Erro ao registrar pagamento'); }
+    } catch (e) { toast.error((e as { message?: string } | null)?.message || 'Erro ao registrar pagamento'); }
     finally { submittingRef.current = false; }
   };
 

@@ -5,14 +5,17 @@
 -- (ex.: confirmar a cobrança 8afdd35f com o valor velho lançaria R$ 10.498,60 numa conta de R$ 8.178,60). A fatura
 -- (fatura_receber) já recusava. Agora a conta a receber segue a MESMA régua (dono, 02/10/2026):
 --   - em dinheiro (cash): nada a mais. O que passa do saldo é troco.
---   - Pix/transferência/cartão: até R$ 10 a mais entra (é receita, como na fatura). De R$ 10 a R$ 100 a mais é decisão
---     do dono. Acima de R$ 100 é preciso avaliar o porquê. Nos dois casos a frase diz o que perguntar.
+--   - Pix/transferência/cartão/cheque: até R$ 10 a mais entra (é receita, como no Pix da fatura; aqui fica como
+--     paid_amount acima do valor da conta, que o saldo, a OS e a cobrança já tratam com >= e GREATEST). De R$ 10 a R$ 100
+--     a mais é decisão do dono. Acima de R$ 100 é preciso avaliar o porquê. Nos dois casos a frase diz o que perguntar.
+--   - conta a receber CANCELADA não recebe pagamento (achado da revisão: o corpo antigo a devolvia a 'paid'; é o mesmo
+--     padrão de aplicar_entrada_em_contas e conciliar_lancamento).
 -- Contas a PAGAR (p_payable_id) ficam como estavam: pagar fornecedor com juros/multa é caso real e não está no CD-08.
 --
 -- Partindo do corpo de PRODUÇÃO (md5 8799daac245ba7694b0b047e3a770bb2 em 02/12/2026). Mudanças:
 --   1. a conta é travada (FOR UPDATE) e o saldo calculado ANTES do INSERT do pagamento: dois pagamentos ao mesmo tempo
 --      não passam juntos pela régua;
---   2. a régua acima, só para conta a receber;
+--   2. a régua acima e a recusa da conta cancelada, só para conta a receber;
 --   3. o resto do corpo é o mesmo (soma dos confirmados, status, balance_amount, retorno).
 -- Assinatura, grants e SECURITY DEFINER não mudam (create or replace com a mesma assinatura mantém o ACL).
 
@@ -35,6 +38,7 @@ DECLARE
   v_ja_pago         NUMERIC;
   v_saldo           NUMERIC;
   v_sobra           NUMERIC;
+  v_status_conta    TEXT;
 BEGIN
   -- Autorização: admin ou financeiro — o usuário da sessão ou, pelo assistente, quem pediu.
   PERFORM public._autor_do_financeiro(p_autor);
@@ -50,9 +54,13 @@ BEGIN
 
   -- Conta a receber: trava a conta e confere o valor contra o saldo ANTES de gravar o pagamento (CD-08).
   IF p_receivable_id IS NOT NULL THEN
-    SELECT r.amount INTO v_original_amount
+    SELECT r.amount, r.status INTO v_original_amount, v_status_conta
       FROM public.receivables r WHERE r.id = p_receivable_id FOR UPDATE;
     IF FOUND THEN
+      IF v_status_conta = 'cancelled' THEN
+        RAISE EXCEPTION 'Esta conta a receber está cancelada: o pagamento de % não entra. Se o cliente pagou, lance na conta certa dele.',
+          public._brl(p_amount) USING ERRCODE = '22023';
+      END IF;
       SELECT COALESCE(SUM(pg.amount), 0) INTO v_ja_pago
         FROM public.payments pg
        WHERE pg.receivable_id = p_receivable_id AND pg.status = 'confirmed';
@@ -72,7 +80,7 @@ BEGIN
           RAISE EXCEPTION 'O pagamento (%) passa do saldo da conta (%) em %. Entre R$ 10 e R$ 100 a mais é decisão do dono: pergunte se a sobra é sinal/adiantamento ou se o Pix também paga outra conta.',
             public._brl(p_amount), public._brl(v_saldo), public._brl(v_sobra) USING ERRCODE = '22023';
         END IF;
-        -- até R$ 10 a mais (fora dinheiro): entra, como na fatura — a sobra é receita da conta.
+        -- até R$ 10 a mais (fora dinheiro): entra — a sobra é receita da conta (paid_amount passa do valor).
       END IF;
     END IF;
   END IF;
