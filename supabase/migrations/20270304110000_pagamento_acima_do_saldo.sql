@@ -135,4 +135,4 @@ END;
 $function$;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270303140000', 'pagamento_acima_do_saldo') on conflict do nothing;
+values ('20270304110000', 'pagamento_acima_do_saldo') on conflict do nothing;

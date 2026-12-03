@@ -1,5 +1,5 @@
 -- Prova: pagamento confirmado acima do saldo da conta a receber é recusado com a régua da fatura (migration
--- 20270303140000_pagamento_acima_do_saldo, CD-08).
+-- 20270304110000_pagamento_acima_do_saldo, CD-08).
 --
 --   P1  conta de 1.000: Pix de 1.000 → paga; Pix de 1.005 (R$ 5 a mais, receita) → paga com 1.005
 --   P2  Pix de 1.010,01 (R$ 10,01 a mais) → recusa 22023 com "decisão do dono"; nada gravado (0 pagamentos)
