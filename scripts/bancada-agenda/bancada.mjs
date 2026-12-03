@@ -255,6 +255,12 @@ export const FORA_DA_BANCADA = new Set([
   // O conserto "piso" do mesmo ramo também usa o schema private (a bancada inteira parava nele, "schema \"private\" does not exist",
   // 01/12): cria private.os_recebiveis_redistribuir e recria public.os_item_alterar. Não recria função da agenda (procurado em 01/12).
   '20270303130200_os_item_alterar_com_piso.sql',
+  // Item cancelado, F1 "banco inerte" (mesmo ramo, 02/12): cria private.itens_cancelados_retrato e as funções private._item_cancelado_* e
+  // _itens_cancelados_guarda, e recria private.historico_*, documento_retrato/conteudo_impresso e _via_linhas_numeradas: usa o schema
+  // private, que a bancada não modela. Recria UMA função da agenda, _agenda_gestor_perguntas_da_revisao (+1 exists na vitrine nova
+  // public.service_order_itens_cancelados, que a bancada não tem), e _os_impedimento_para_desagrupar; com a vitrine vazia o resultado é o
+  // de antes (inércia provada no ensaio em produção, 02/12), então a bancada segue com os corpos anteriores.
+  '20270303150000_item_cancelado_f1_banco.sql',
 ]);
 
 /**

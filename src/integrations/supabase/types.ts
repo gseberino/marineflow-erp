@@ -9499,6 +9499,153 @@ export type Database = {
           },
         ]
       }
+      service_order_itens_cancelados: {
+        Row: {
+          cancelado_em: string
+          cancelado_por: string | null
+          cancelado_via: string
+          desconto_pct: number
+          desconto_valor: number
+          descricao: string | null
+          id: string
+          imagem_url: string | null
+          motivo: string
+          nome: string
+          ordem_em: string
+          preco_unitario: number
+          product_id: string | null
+          quantidade: number
+          service_id: string | null
+          service_order_id: string
+          sku: string | null
+          tipo: string
+          total: number
+          unidade: string | null
+        }
+        Insert: {
+          cancelado_em?: string
+          cancelado_por?: string | null
+          cancelado_via: string
+          desconto_pct?: number
+          desconto_valor?: number
+          descricao?: string | null
+          id: string
+          imagem_url?: string | null
+          motivo?: string
+          nome: string
+          ordem_em: string
+          preco_unitario: number
+          product_id?: string | null
+          quantidade: number
+          service_id?: string | null
+          service_order_id: string
+          sku?: string | null
+          tipo: string
+          total: number
+          unidade?: string | null
+        }
+        Update: {
+          cancelado_em?: string
+          cancelado_por?: string | null
+          cancelado_via?: string
+          desconto_pct?: number
+          desconto_valor?: number
+          descricao?: string | null
+          id?: string
+          imagem_url?: string | null
+          motivo?: string
+          nome?: string
+          ordem_em?: string
+          preco_unitario?: number
+          product_id?: string | null
+          quantidade?: number
+          service_id?: string | null
+          service_order_id?: string
+          sku?: string | null
+          tipo?: string
+          total?: number
+          unidade?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "service_order_itens_cancelados_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "product_availability"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "v_estoque_entradas_pendentes"
+            referencedColumns: ["product_id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_id_fkey"
+            columns: ["service_id"]
+            isOneToOne: false
+            referencedRelation: "services"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_id_fkey"
+            columns: ["service_id"]
+            isOneToOne: false
+            referencedRelation: "v_services_fiscal_efetivo"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "service_orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "service_orders_tecnico"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "v_maintenance_plans_due"
+            referencedColumns: ["os_agendada_id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "v_service_order_labor_variance"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "v_service_order_margin"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "service_order_itens_cancelados_service_order_id_fkey"
+            columns: ["service_order_id"]
+            isOneToOne: false
+            referencedRelation: "vw_os_profitability"
+            referencedColumns: ["os_id"]
+          },
+        ]
+      }
       service_order_parts: {
         Row: {
           created_at: string
