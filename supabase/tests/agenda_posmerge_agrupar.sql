@@ -97,19 +97,14 @@ begin
     end if;
     select replace(p.prosrc, E'\r\n', E'\n') into v_novo
       from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = v_nome;
-    -- Item cancelado, F1 (20270304120000; na bancada pelo calço de CALCOS_DA_BANCADA): a troca DECLARADA — o dia do
-    -- agrupamento e a recusa "item cancelado depois de agrupar". Só quando o corpo tem o bloco (num corte anterior, a fonte
-    -- fica como está); qualquer outra diferença continua reprovando.
-    if v_nome = '_os_impedimento_para_desagrupar' and position('-- Item cancelado (F1)' in v_novo) > 0 then
+    -- Item cancelado, F1 (20270304120000; na bancada pelo calço de CALCOS_DA_BANCADA): a troca DECLARADA — a recusa "item
+    -- cancelado depois de agrupar" no desagrupar de verdade (não em _os_impedimento_para_desagrupar, que o gatilho
+    -- _os_agrupada_guarda_destino usa para deixar cancelar a agrupada). Só quando o corpo tem o bloco (num corte anterior, a
+    -- fonte fica como está); qualquer outra diferença continua reprovando.
+    if v_nome = '_desagrupar_os_desfazer' and position('-- Item cancelado (F1)' in v_novo) > 0 then
       v_fonte := replace(v_fonte,
-        E'  v_motivo text;\nbegin',
-        E'  v_motivo text;\n  v_criado timestamptz;\nbegin');
-      v_fonte := replace(v_fonte,
-        E'  select g.id, g.saldo_criado_id into v_grupo, v_saldo from public.orcamento_agrupamentos g',
-        E'  select g.id, g.saldo_criado_id, g.criado_em into v_grupo, v_saldo, v_criado from public.orcamento_agrupamentos g');
-      v_fonte := replace(v_fonte,
-        E'  -- Lançado na agrupada DEPOIS de agrupar',
-        E'  -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.\n  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_motivo\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_criado;\n  if v_motivo is not null then\n    return format(''%s tem item cancelado depois de agrupar (%s): reative o item antes de desagrupar.'',\n                  v_ag.service_order_number, v_motivo);\n  end if;\n  -- Lançado na agrupada DEPOIS de agrupar');
+        E'  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a esta agrupada',
+        E'  -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.\n  -- A recusa fica aqui, no desagrupar de verdade, e não em _os_impedimento_para_desagrupar: o gatilho\n  -- _os_agrupada_guarda_destino usa o impedimento para deixar cancelar a agrupada direto, e esta recusa se desfaz (reativar).\n  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_bloqueio\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;\n  if v_bloqueio is not null then\n    raise exception ''% tem item cancelado depois de agrupar (%): reative o item antes de desagrupar.'',\n      v_ag.service_order_number, v_bloqueio using errcode = ''22023'';\n  end if;\n\n  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a esta agrupada');
     end if;
     perform pg_temp.ok(format('C1 %s: sem os blocos "-- PÓS-MERGE: (C)", é o corpo da fonte (com pelo menos um bloco)', v_nome),
       v_fonte is not null and position('-- PÓS-MERGE: (C)' in v_novo) > 0 and pg_temp.sem_blocos(v_novo) = v_fonte,

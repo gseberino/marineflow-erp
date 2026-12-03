@@ -26,10 +26,16 @@
 --   G7  CHECKs: motivo curto, peça sem produto, tipo fora da lista
 --   G8  a OS apagada leva a vitrine e o retrato em cascata, sem erro (como postgres e como service_role)
 --   G9  UPDATE que troca o id de uma linha viva por um id da vitrine (serviço e peça): 23505; UPDATE comum passa
---   G10 anon sem token, INSERT com o id cancelado: recusa SEM o nome do item
+--   G10 anon sem token, INSERT com o id cancelado: o gatilho sai logo para o anon e a RLS recusa (42501) com a MESMA frase
+--       de um id qualquer (o anon não descobre se o id está cancelado nem o nome); o GRANT de INSERT existe (é a RLS)
+--   G11 a saída do anon não abre caminho: nenhuma função definer que o anon executa escreve nas tabelas de item, e
+--       nenhuma policy deixa o anon escrever nelas (lista congelada vazia)
+--   G12 a trava advisory do gatilho (hashtextextended('item_cancelado:' || id, 0)): INSERT trava o id; UPDATE que troca o
+--       id trava o novo; UPDATE comum não trava; o anon não trava
 --   W1  garantia: INSERT comum recalcula (hoje + meses); com marineflow.reinsercao a data guardada fica
 --   W2  reativar (aplicar_insert pela porta) devolve a linha com a garantia guardada, não "hoje + meses"
---   H1  historico_registrar: DELETE pela porta vira 'cancel'; DELETE sem a chave continua 'delete'
+--   H1  historico_registrar: DELETE pela porta vira 'cancel'; DELETE sem a chave continua 'delete'; com a chave ligada,
+--       outra tabela auditada da OS (service_order_steps) continua 'delete'/'insert' (cancel/reopen só nas de item)
 --   H2  INSERT pela porta (reativar) vira 'reopen'; INSERT sem a chave continua 'insert'
 --   H3  historico_linha: cancel = "cancelado" com o resumo (antes); reopen de item = "reativado" (depois); nenhum desfazível
 --   R1  documento_retrato: sem cancelado, sem a chave 'cancelados'; com cancelado, a chave com a linha da vitrine
@@ -40,10 +46,13 @@
 --   R3  historico_comparar_retratos: vivo → cancelado vai a itens_cancelados (não removidos); cancelado → vivo vai a
 --       itens_reativados (não incluídos); sem cancelado as chaves novas não aparecem
 --   R4  a assinatura cai (D3=a): cancelar item de OS assinada pede nova assinatura
---   R5  trocar só o motivo não muda o retrato (nem versão nova "sem diferença")
+--   R5  trocar só o motivo não muda o retrato nem o impresso (nem versão nova "sem diferença")
 --   N1  numeração fixa (D6-a): 3 serviços, o do meio cancelado → 1 e 3; reativado → 1, 2, 3
 --   A1  agrupar com um cancelado na origem: a conferência dura fecha (total = só os vivos); o cancelado fica na origem
---   A2  desagrupar OS com item cancelado na agrupada depois do agrupamento: recusa com "reative o item"
+--   A2  desagrupar OS com item cancelado na agrupada depois do agrupamento: _desagrupar_os_desfazer recusa com "reative o
+--       item" (22023); _os_impedimento_para_desagrupar NÃO muda (segue null)
+--   A2b cancelar a agrupada direto (UPDATE status = 'cancelled') segue barrado pelo gatilho _os_agrupada_guarda_destino
+--       (42501), sem e com o item cancelado depois de agrupar
 --   A3  desagrupar ORÇAMENTOS com item cancelado no agrupado: recusa com "reative o item" e nada muda (sem o cancelado,
 --       o mesmo desagrupar passaria)
 --   E1  agenda: serviço cancelado depois da estimativa do dono dispara "reestimar"; peça cancelada não (a conta é de serviços)
@@ -202,6 +211,24 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end $$;
 
+-- Como _erro_sql, mas SEMPRE desfeito (subtransação): 'passou' quando o comando passaria.
+create function pg_temp._erro_sql_desfeito(p_sql text) returns text language plpgsql as $$
+begin
+  execute p_sql;
+  raise exception using errcode = 'MF001', message = 'desfaz';
+exception
+  when sqlstate 'MF001' then return 'passou';
+  when others then return sqlstate || ' ' || sqlerrm;
+end $$;
+
+-- A trava advisory que o gatilho pega para o id (a mesma chave da porta), entre as desta sessão
+create function pg_temp._travado(p_id uuid) returns boolean language sql volatile as $$
+  select exists (select 1 from pg_locks l
+                  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1 and l.granted
+                    and l.classid::bigint = ((hashtextextended('item_cancelado:' || p_id::text, 0) >> 32) & 4294967295)
+                    and l.objid::bigint = (hashtextextended('item_cancelado:' || p_id::text, 0) & 4294967295))
+$$;
+
 insert into _ids values ('admin', pg_temp._usuario('admin'));
 do $$
 declare
@@ -290,7 +317,7 @@ begin
       'private.documento_retrato(uuid)', 'private.documento_conteudo_impresso(uuid,text)',
       'private.historico_comparar_retratos(jsonb,jsonb)', 'public.calc_warranty_expiry()',
       'public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)',
-      'public._os_impedimento_para_desagrupar(uuid)', 'public._desagrupar_orcamentos_desfazer(uuid,uuid)',
+      'public._desagrupar_os_desfazer(uuid,uuid)', 'public._desagrupar_orcamentos_desfazer(uuid,uuid)',
       'private._via_linhas_numeradas(uuid)']) f), 'ok se true');
 
   insert into _resultado values ('P6 gatilhos e policies no lugar',
@@ -404,7 +431,8 @@ begin
     and (select quantity from public.service_order_services where id = v_s2) = 2,
     coalesce(v_e, 'trocou') || ' | ' || coalesce(v_res, 'trocou') || ' | comum: ' || coalesce(v_e2, 'ok'));
 
-  -- G10: o anon (sem token; o gatilho definer roda antes da RLS) não descobre o nome do item cancelado
+  -- G10: o anon (sem token) com o id cancelado e com um id qualquer: o gatilho (definer, roda antes da RLS) sai logo para o
+  -- anon, e a recusa é a da RLS, a mesma frase nos dois casos (não dá para saber se o id está cancelado, nem o nome)
   perform set_config('request.jwt.claims', '{"role":"anon"}', true);
   begin
     set local role anon;
@@ -415,9 +443,21 @@ begin
     v_e := sqlstate || ' ' || sqlerrm;
   end;
   reset role;
+  begin
+    set local role anon;
+    insert into public.service_order_services (id, service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total)
+    values (gen_random_uuid(), v_os, 'Tentativa do anon', 1, 10, 10);
+    v_e2 := 'entrou';
+  exception when others then
+    v_e2 := sqlstate || ' ' || sqlerrm;
+  end;
+  reset role;
   perform set_config('request.jwt.claims', '', true);
-  insert into _resultado values ('G10 anon com o id cancelado: recusa sem o nome do item',
-    v_e <> 'entrou' and (v_e like '23505%' or v_e like '42501%') and v_e not like '%recusou%', v_e);
+  insert into _resultado values ('G10 anon com o id cancelado: 42501 da RLS, a mesma frase de um id qualquer (sem o nome, sem "cancelado")',
+    has_table_privilege('anon', 'public.service_order_services', 'insert')   -- o GRANT deixa: quem recusa é a RLS
+    and v_e like '42501 new row violates row-level security policy for table "service_order_services"%'
+    and v_e = v_e2 and v_e not like '%cancelado%' and v_e not like '%recusou%',
+    v_e || ' | id qualquer: ' || v_e2);
 
   -- G7
   perform set_config('marineflow.item_porta', 'on', true);
@@ -454,6 +494,63 @@ begin
 exception when others then
   reset role;
   insert into _resultado values ('G', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- G11: a saída do anon no gatilho não abre caminho por RPC nem por policy (listas congeladas vazias)
+do $$
+declare
+  v_rpc text;
+  v_pol text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_rpc
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where p.prosecdef and n.nspname not like 'pg\_%' and n.nspname <> 'information_schema'
+     and has_function_privilege('anon', p.oid, 'execute')
+     and p.prosrc ~* '(insert\s+into|update|delete\s+from|merge\s+into)\s+(public\.)?service_order_(services|parts)\M';
+  select string_agg(tablename || '.' || policyname || ' ' || cmd, ', ') into v_pol
+    from pg_policies
+   where schemaname = 'public' and tablename in ('service_order_services', 'service_order_parts')
+     and cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL') and ('anon' = any (roles) or 'public' = any (roles));
+  insert into _resultado values ('G11 nenhuma função definer do anon escreve nas tabelas de item; nenhuma policy deixa o anon escrever',
+    v_rpc is null and v_pol is null,
+    coalesce(nullif(coalesce('RPC: ' || v_rpc || ' ', '') || coalesce('policy: ' || v_pol, ''), ''), 'nenhuma'));
+exception when others then
+  insert into _resultado values ('G11', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- G12: a trava do gatilho trg_aa_item_cancelado_nao_volta (a mesma chave que a porta da F2 pega)
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  a uuid := gen_random_uuid();   -- a linha que o "anon" grava (sem trava)
+  b uuid := gen_random_uuid();   -- o id novo quando a linha troca de id
+  c uuid := gen_random_uuid();   -- um INSERT comum
+  t_anon boolean;
+  t_comum_upd boolean;
+  t_troca boolean;
+  t_insert boolean;
+  t_antes boolean;
+begin
+  t_antes := pg_temp._travado(a) or pg_temp._travado(b) or pg_temp._travado(c);
+  -- como postgres (passa da RLS), mas com o claim do anon: o gatilho sai logo, sem trava
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  insert into public.service_order_services (id, service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total)
+  values (a, v_os, 'Linha da trava', 1, 10, 10);
+  perform set_config('request.jwt.claims', '', true);
+  t_anon := pg_temp._travado(a);
+  update public.service_order_services set quantity = 2, line_total = 20 where id = a;   -- UPDATE comum: não trava
+  t_comum_upd := pg_temp._travado(a);
+  update public.service_order_services set id = b where id = a;                          -- troca de id: trava o novo
+  t_troca := pg_temp._travado(b);
+  insert into public.service_order_services (id, service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total)
+  values (c, v_os, 'Linha comum', 1, 10, 10);                                             -- INSERT comum: trava
+  t_insert := pg_temp._travado(c);
+  insert into _resultado values ('G12 trava advisory: INSERT trava o id; troca de id trava o novo; UPDATE comum e o anon não travam',
+    not t_antes and not t_anon and not t_comum_upd and t_troca and t_insert,
+    format('antes %s | anon %s | update comum %s | troca de id %s | insert %s', t_antes, t_anon, t_comum_upd, t_troca, t_insert));
+exception when others then
+  perform set_config('request.jwt.claims', '', true);
+  insert into _resultado values ('G12', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ W garantia ══════════════════════════════════════════════════════════════════════════════════════════
@@ -500,6 +597,8 @@ declare
   v_s uuid;
   v_x uuid;
   v_y uuid;
+  v_passo uuid;
+  v_passo_acoes text;
   l_c public.audit_log;
   l_r public.audit_log;
   j_c jsonb;
@@ -509,14 +608,25 @@ begin
   v_x := pg_temp._servico(v_os, 'Serviço apagado de verdade', 1, 50);
   perform pg_temp._cancelar(v_s);
   delete from public.service_order_services where id = v_x;
+  -- a chave ligada (como a porta deixa durante o DELETE/INSERT do item) não vale para outra tabela auditada da mesma OS
+  perform set_config('marineflow.item_porta', 'on', true);
+  perform set_config('marineflow.historico_acao', 'reopen', true);
+  insert into public.service_order_steps (service_order_id, seq, title) values (v_os, 1, 'Passo do teste H1')
+  returning id into v_passo;
+  perform set_config('marineflow.historico_acao', 'cancel', true);
+  delete from public.service_order_steps where id = v_passo;
+  perform set_config('marineflow.historico_acao', '', true);
+  perform set_config('marineflow.item_porta', '', true);
+  select string_agg(a.action, ',' order by a.action) into v_passo_acoes from public.audit_log a where a.record_id = v_passo;
   select * into l_c from public.audit_log where record_id = v_s and action = 'cancel';
-  insert into _resultado values ('H1 DELETE pela porta vira cancel; sem a chave continua delete',
+  insert into _resultado values ('H1 DELETE pela porta vira cancel; sem a chave continua delete; outra tabela da OS com a chave: delete/insert',
     l_c.id is not null and l_c.doc_id = v_os and (l_c.previous_value ->> 'name_snapshot') = 'Serviço do histórico'
     and l_c.new_value is null
     and not exists (select 1 from public.audit_log where record_id = v_s and action = 'delete')
     and exists (select 1 from public.audit_log where record_id = v_x and action = 'delete')
-    and not exists (select 1 from public.audit_log where record_id = v_x and action = 'cancel'),
-    format('cancel=%s', l_c.id is not null));
+    and not exists (select 1 from public.audit_log where record_id = v_x and action = 'cancel')
+    and v_passo_acoes = 'delete,insert',
+    format('cancel=%s | passo (service_order_steps) com a chave: %s', l_c.id is not null, coalesce(v_passo_acoes, 'sem audit')));
 
   perform pg_temp._reativar(v_s);
   v_y := pg_temp._servico(v_os, 'Serviço novo comum', 1, 20);
@@ -643,15 +753,19 @@ begin
 
   -- R5: trocar só o motivo (pela porta) não é mudança do documento
   r1 := private.documento_retrato(v_os);
+  i0q := md5(private.documento_conteudo_impresso(v_os, 'quote')::text);
   perform set_config('marineflow.item_porta', 'on', true);
   update public.service_order_itens_cancelados set motivo = 'achou caro demais' where id = v_p;
   perform set_config('marineflow.item_porta', '', true);
   r2 := private.documento_retrato(v_os);
   insert into _resultado values ('R5 trocar só o motivo não muda o retrato nem o impresso',
     md5(r1::text) = md5(r2::text)
+    and i0q = md5(private.documento_conteudo_impresso(v_os, 'quote')::text)
+    and private.documento_conteudo_impresso(v_os, 'quote') ? 'cancelados'   -- o impresso tem o cancelado (a peça)
     and (private.historico_comparar_retratos(r1, r2) ->> 'sem_diferenca')::boolean
     and (select motivo from public.service_order_itens_cancelados where id = v_p) = 'achou caro demais',
-    format('retrato igual: %s', md5(r1::text) = md5(r2::text)));
+    format('retrato igual: %s | impresso igual: %s', md5(r1::text) = md5(r2::text),
+           i0q = md5(private.documento_conteudo_impresso(v_os, 'quote')::text)));
 exception when others then
   insert into _resultado values ('R', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
@@ -695,6 +809,8 @@ declare
   r jsonb;
   v_imp text;
   v_e text;
+  v_canc0 text;
+  v_canc1 text;
 begin
   perform pg_temp._servico(v_a, 'Serviço A', 2, 150);
   v_x := pg_temp._servico(v_a, 'Serviço A recusado', 1, 990);
@@ -710,16 +826,27 @@ begin
     coalesce(r::text, 'sem resposta'));
 
   v_imp := public._os_impedimento_para_desagrupar(v_g);   -- antes de cancelar na agrupada: pode desagrupar
+  -- A2b (sem cancelado): cancelar a agrupada direto é barrado pelo gatilho (o desagrupar é possível)
+  v_canc0 := pg_temp._erro_sql_desfeito(format('update public.service_orders set status = %L where id = %L', 'cancelled', v_g));
   select id into v_sg from public.service_order_services where service_order_id = v_g order by created_at, id limit 1;
   -- clock_timestamp(): o agrupamento nasceu nesta mesma transação (now() igual); na vida real é outra transação
   perform pg_temp._cancelar(v_sg, clock_timestamp());
   v_e := pg_temp._erro_sql(format('select public._desagrupar_os_desfazer(%L, %L)', v_g, pg_temp._id('admin')));
-  insert into _resultado values ('A2 desagrupar com item cancelado depois do agrupamento: recusa com "reative o item"',
+  v_canc1 := pg_temp._erro_sql_desfeito(format('update public.service_orders set status = %L where id = %L', 'cancelled', v_g));
+  insert into _resultado values ('A2 desagrupar com item cancelado depois do agrupamento: _desagrupar_os_desfazer recusa (22023); o impedimento não muda',
     v_imp is null
-    and public._os_impedimento_para_desagrupar(v_g) like '%tem item cancelado depois de agrupar (Serviço _): reative o item antes de desagrupar.'
-    and v_e like '%reative o item antes de desagrupar%'
-    and exists (select 1 from public.service_order_itens_cancelados where id = v_sg),
-    format('antes: %s | depois: %s | desfazer: %s', coalesce(v_imp, 'livre'), public._os_impedimento_para_desagrupar(v_g), coalesce(v_e, 'desagrupou')));
+    and public._os_impedimento_para_desagrupar(v_g) is null   -- o impedimento não conhece o cancelado (ver A2b)
+    and v_e like '22023 % tem item cancelado depois de agrupar (Serviço _): reative o item antes de desagrupar.'
+    and exists (select 1 from public.service_order_itens_cancelados where id = v_sg)
+    and exists (select 1 from public.orcamento_agrupamentos g where g.agrupado_id = v_g and g.desfeito_em is null),
+    format('antes: %s | depois: %s | desfazer: %s', coalesce(v_imp, 'livre'),
+           coalesce(public._os_impedimento_para_desagrupar(v_g), 'livre'), coalesce(v_e, 'desagrupou')));
+  insert into _resultado values ('A2b cancelar a agrupada direto segue barrado (42501), sem e com item cancelado depois de agrupar',
+    (select converted_to_os_at is not null and status <> 'cancelled' from public.service_orders where id = v_g)
+    and v_canc0 like '42501 Esta OS reúne %' and v_canc1 like '42501 Esta OS reúne %'
+    and position('service_order_itens_cancelados' in (select p.prosrc from pg_proc p
+          where p.oid = 'public._os_impedimento_para_desagrupar(uuid)'::regprocedure)) = 0,
+    format('sem cancelado: %s | com cancelado: %s', v_canc0, v_canc1));
 exception when others then
   insert into _resultado values ('A', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;

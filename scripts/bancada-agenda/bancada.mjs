@@ -266,8 +266,9 @@ export const FORA_DA_BANCADA = new Set([
  *   · Item cancelado, F1 "banco inerte" (ramo session/item-cancelado, 02/12): cria private.itens_cancelados_retrato, as funções
  *     private._item_cancelado_* e _itens_cancelados_guarda e recria private.historico_*, documento_retrato/conteudo_impresso e
  *     _via_linhas_numeradas (schema private, que a bancada não modela: "schema \"private\" does not exist"). Mas recria UMA função da
- *     agenda, _agenda_gestor_perguntas_da_revisao (o "reestimar" olha a vitrine), e _os_impedimento_para_desagrupar, que
- *     agenda_fase7a_revisao.sql e agenda_posmerge_agrupar.sql cobrem. O calço cria a vitrine public.service_order_itens_cancelados
+ *     agenda, _agenda_gestor_perguntas_da_revisao (o "reestimar" olha a vitrine), e _desagrupar_os_desfazer (a recusa "item
+ *     cancelado depois de agrupar"; desde 03/12 fora de _os_impedimento_para_desagrupar, que o gatilho _os_agrupada_guarda_destino
+ *     usa para deixar cancelar a agrupada), que agenda_fase7a_revisao.sql e agenda_posmerge_agrupar.sql cobrem. O calço cria a vitrine public.service_order_itens_cancelados
  *     (a tabela e o índice, como estão no arquivo; ela não aponta para o private) e roda os dois CREATE OR REPLACE do arquivo, sem a
  *     guarda de md5 (que lê pg_get_functiondef de funções private). Assim os dois testes rodam com os corpos NOVOS (vitrine vazia).
  */
@@ -283,7 +284,7 @@ export const CALCOS_DA_BANCADA = {
       pedaco('create table if not exists public.service_order_itens_cancelados (', '\n);', 'a vitrine'),
       pedaco('create index if not exists itens_cancelados_por_os', ';', 'o índice da vitrine'),
       pedaco('CREATE OR REPLACE FUNCTION public._agenda_gestor_perguntas_da_revisao(', '$function$\n;', '_agenda_gestor_perguntas_da_revisao'),
-      pedaco('CREATE OR REPLACE FUNCTION public._os_impedimento_para_desagrupar(', '$function$\n;', '_os_impedimento_para_desagrupar'),
+      pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n;', '_desagrupar_os_desfazer'),
     ].join('\n');
   },
 };

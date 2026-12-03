@@ -20,9 +20,12 @@
 --
 -- Listas fechadas conferidas e NÃO mexidas: historico_restauraveis (a vitrine não entra), linha_pede_nova_assinatura,
 -- audit_log_action_check (cancel e reopen já existem). Também não mexidas: documento_restaurar (a guarda 2.7 é da F2),
--- calc_so_totals, recalc_so_totals.
+-- calc_so_totals, recalc_so_totals e _os_impedimento_para_desagrupar: a recusa "item cancelado depois de agrupar" da OS
+-- fica em _desagrupar_os_desfazer, porque o gatilho _os_agrupada_guarda_destino deixa cancelar a agrupada direto quando o
+-- impedimento existe (todo impedimento de hoje é definitivo; este se desfaz ao reativar o item).
 --
--- Corpos de PRODUÇÃO lidos em 02/12/2026 (pg_get_functiondef; iguais aos de 27/11 da sombra). Cada função abaixo é o corpo
+-- Corpos de PRODUÇÃO lidos em 02/12/2026 (pg_get_functiondef; iguais aos de 27/11 da sombra; _desagrupar_os_desfazer lido em
+-- 03/12/2026, e os outros 10 conferidos de novo no mesmo dia, md5 iguais). Cada função abaixo é o corpo
 -- de produção + os blocos marcados "Item cancelado (F1)"; a guarda do começo recusa se o md5 de hoje não for o de
 -- produção nem o novo (o novo deixa rodar 2x):
 --   private.historico_registrar()
@@ -49,9 +52,9 @@
 --   public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)
 --     produção 93e1601a1cf3ee079ea1a3ab18333b3e (tem CRLF; sem os \r: b062903165e508d097c2b96b4349fdae) → novo ac3d30c3a5b85556e133fcaa7e015b5f
 --     cancelado depois da estimativa dispara reestimar
---   public._os_impedimento_para_desagrupar(uuid)
---     produção b2c66cc4e916267a2384ca1c41604d29 (tem CRLF; sem os \r: b0de982bbb56144babe65a8d204bd6f2) → novo 72b1feafc67acff6c2afac2e31a5ccdb
---     cancelado depois de agrupar recusa o desagrupar
+--   public._desagrupar_os_desfazer(uuid,uuid)
+--     produção 41193e0fb291b97446c9ae20f0381898 (tem CRLF; sem os \r: c14fba7ca96ba08f1b477e1a81f4584c) → novo 7dc7bad0b9c03c34155cab3960845732
+--     cancelado depois de agrupar recusa o desagrupar da OS (fora do impedimento: o cancelar da agrupada segue barrado)
 --   public._desagrupar_orcamentos_desfazer(uuid,uuid)
 --     produção adcdedc29aa6c1d064800d514fa76dfb → novo 42c03820178bac432b3973b6fb0492c0
 --     cancelado depois de agrupar recusa o desagrupar de orçamentos
@@ -64,7 +67,8 @@
 -- service_order_parts.service_order_service_id, service_order_steps). Congeladas em supabase/tests/item_cancelado_fks.sql.
 --
 -- Desfazer (ensaiado): voltar os 11 corpos de produção, drop dos gatilhos, das 2 tabelas (vazias) e das 3 funções
--- novas, delete de app_settings.item_cancelado e da linha em schema_migrations.
+-- novas, delete de app_settings.item_cancelado e da linha em schema_migrations. O desfazer recusa se algum corpo não for
+-- nem o da F1 nem o de produção (mudou depois da F1) ou se outra função citar a vitrine, o retrato ou a trava.
 -- Idempotente: create ... if not exists, create or replace (função, gatilho), on conflict do nothing.
 --
 -- Travas: nas duas tabelas vivas o gatilho entra por CREATE OR REPLACE TRIGGER (PG 17: ShareRowExclusive, não bloqueia
@@ -90,7 +94,7 @@ begin
     ('private.historico_comparar_retratos(jsonb,jsonb)', 'c2793a897a06b38b4b5325c810458023', '68cddb78f71267438720f8ea67b7c3cf'),
     ('public.calc_warranty_expiry()', '59b79b95a8dc9d013aeaf1bfa4b60f9d', '90fcb0b3fa29ba7176c5b4ac82deee25'),
     ('public._agenda_gestor_perguntas_da_revisao(uuid,date,timestamp with time zone,boolean)', 'b062903165e508d097c2b96b4349fdae', 'ac3d30c3a5b85556e133fcaa7e015b5f'),
-    ('public._os_impedimento_para_desagrupar(uuid)', 'b0de982bbb56144babe65a8d204bd6f2', '72b1feafc67acff6c2afac2e31a5ccdb'),
+    ('public._desagrupar_os_desfazer(uuid,uuid)', 'c14fba7ca96ba08f1b477e1a81f4584c', '7dc7bad0b9c03c34155cab3960845732'),
     ('public._desagrupar_orcamentos_desfazer(uuid,uuid)', 'adcdedc29aa6c1d064800d514fa76dfb', '42c03820178bac432b3973b6fb0492c0'),
     ('private._via_linhas_numeradas(uuid)', 'd244478166ae34d36c2053a41cc1570d', 'c5f15e18aeb2c39480ebf96478e3b36c')
   ) as t(f, prod, novo) loop
@@ -213,8 +217,11 @@ create trigger trg_itens_cancelados_guarda
 -- Na tabela viva: fora da porta, o id que está na vitrine não volta (23505, com a frase), nem por INSERT nem trocando o
 -- id de uma linha viva por UPDATE (o authenticated tem UPDATE na tabela viva; um PATCH com {id: <id cancelado>} deixaria
 -- o mesmo item vivo e cancelado). "aa" para rodar antes dos outros BEFORE (trg_warranty_*, updated_at).
--- O nome do item só vai na frase para quem está logado: o anon tem INSERT na tabela viva e este gatilho (definer) roda
--- ANTES da RLS, então a frase com o nome contaria a quem não tem o link o nome de um item cancelado.
+-- O anon (o link do cliente) tem INSERT na tabela viva pelo GRANT, mas nenhuma policy o deixa escrever: a RLS recusa com
+-- 42501. Este gatilho (definer) roda ANTES da RLS, então para o anon ele sai logo, sem trava e sem consulta: senão o anon
+-- descobriria se um id está cancelado (23505 × 42501) e pegaria a trava do item. Nenhuma função definer que o anon
+-- executa escreve nessas tabelas (congelado no G11 de item_cancelado_tabela.sql): a saída não abre caminho por RPC.
+-- O nome do item só vai na frase para quem está logado (auth.uid()).
 create or replace function private._item_cancelado_nao_volta()
  returns trigger
  language plpgsql
@@ -224,6 +231,9 @@ as $function$
 declare
   v_nome text;
 begin
+  if coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '') = 'anon' then
+    return new;
+  end if;
   if tg_op = 'UPDATE' and new.id is not distinct from old.id then
     return new;
   end if;
@@ -941,127 +951,245 @@ end;
 $function$
 ;
 
--- public._os_impedimento_para_desagrupar(uuid): cancelado depois de agrupar recusa o desagrupar
-CREATE OR REPLACE FUNCTION public._os_impedimento_para_desagrupar(p_agrupado uuid)
- RETURNS text
+-- public._desagrupar_os_desfazer(uuid,uuid): cancelado depois de agrupar recusa o desagrupar da OS (fora do impedimento: o cancelar da agrupada segue barrado)
+CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(p_agrupado uuid, p_autor uuid)
+ RETURNS jsonb
  LANGUAGE plpgsql
- STABLE SECURITY DEFINER
+ SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 declare
   v_ag public.service_orders;
-  v_grupo uuid;
-  v_saldo uuid;
-  v_destino text;
+  v_grupo public.orcamento_agrupamentos;
+  v_bloqueio text;
+  v_quem text;
+  v_numeros text[];
+  v_ids uuid[];
+  v_qtd integer;
   v_motivo text;
-  v_criado timestamptz;
-begin
-  select so.* into v_ag from public.service_orders so where so.id = p_agrupado;
-  if v_ag.id is null then
-    return 'OS não encontrada. Recarregue a tela.';
-  end if;
-  select g.id, g.saldo_criado_id, g.criado_em into v_grupo, v_saldo, v_criado from public.orcamento_agrupamentos g
-   where g.agrupado_id = p_agrupado and g.desfeito_em is null and g.tipo = 'os';
-  if v_grupo is null then
-    return format('%s não é uma OS agrupada (ou já foi desagrupada).', v_ag.service_order_number);
-  end if;
-  if v_ag.merged_into_id is not null then
-    select d.service_order_number into v_destino from public.service_orders d where d.id = v_ag.merged_into_id;
-    return format('%s foi agrupada de novo em %s. Desagrupe %s primeiro.',
-                  v_ag.service_order_number, coalesce(v_destino, 'outra OS'), coalesce(v_destino, 'essa'));
-  end if;
-  if v_ag.status = 'cancelled' then
-    return format('%s está cancelada: não dá mais para desagrupar.', v_ag.service_order_number);
-  end if;
-  v_motivo := public._os_execucao_iniciada(p_agrupado);
-  if v_motivo <> '' then
-    return format('%s já começou a ser executada (%s): não dá mais para desagrupar. As originais ficam como histórico.',
-                  v_ag.service_order_number, v_motivo);
-  end if;
-  -- PÓS-MERGE: (C) a agenda: o dia anotado como feito na agrupada também é execução (a mesma frase); e a data dita ao cliente
-  -- DEPOIS de agrupar é da agrupada — as originais não a têm, e desagrupar a deixaria numa OS cancelada, sem aviso.
-  v_motivo := public._os_agenda_execucao(p_agrupado);
-  if v_motivo is not null then
-    return format('%s já começou a ser executada (%s): não dá mais para desagrupar. As originais ficam como histórico.',
-                  v_ag.service_order_number, v_motivo);
-  end if;
-  if exists (select 1 from public.os_planejamento p
-              join public.orcamento_agrupamentos g on g.id = v_grupo
-             where p.service_order_id = p_agrupado and p.prometido_ate is not null and p.prometido_em > g.criado_em) then
-    return format('%s tem data dita ao cliente depois de agrupar (%s): desagrupar a deixaria numa OS cancelada e o cliente ficaria sem ela. Mantenha a %s agrupada.',
-                  v_ag.service_order_number,
-                  (select public._dia_curto(p.prometido_ate) from public.os_planejamento p where p.service_order_id = p_agrupado),
-                  v_ag.service_order_number);
-  end if;
+  n_envios integer := 0;
+  n_reativados integer := 0;
+  n_devolvidos integer := 0;
+  n_x integer;
+  o record;
+  m record;
+  v_produto uuid;
+  -- PÓS-MERGE: (C) a resposta da porta (o status de cada origem volta por ela).
+  v_porta jsonb;
   -- PÓS-MERGE: fim
-  if v_ag.signed_at is not null
-     or exists (select 1 from public.service_order_signatures s where s.service_order_id = p_agrupado) then
-    return format('%s já foi assinada pelo cliente: não dá para desagrupar.', v_ag.service_order_number);
+begin
+  if p_autor is null then
+    raise exception 'Faça login para desagrupar OS.' using errcode = '42501';
   end if;
-  v_motivo := public._os_vinculos_que_impedem(p_agrupado);
-  if v_motivo <> '' then
-    return format('%s tem %s: não dá para desagrupar.', v_ag.service_order_number, v_motivo);
+  if not public.is_admin_or_financial(p_autor) then
+    raise exception 'Só administrador ou financeiro pode desagrupar OS.' using errcode = '42501';
   end if;
-  -- O saldo que o próprio agrupar lançou é cancelado no desagrupar; com dinheiro recebido nele, não dá
-  -- (o pagamento não tem original para onde voltar).
-  if v_saldo is not null
-     and exists (select 1 from public.receivables x where x.id = v_saldo and x.status is distinct from 'cancelled'
-                   and (coalesce(x.paid_amount, 0) > 0 or x.status in ('paid', 'partially_paid'))) then
-    return format('%s já recebeu pagamento no saldo que o agrupar lançou ("Saldo — %s"): não dá para desagrupar.',
-                  v_ag.service_order_number, v_ag.service_order_number);
+  if p_agrupado is null then
+    raise exception 'Escolha a OS agrupada.' using errcode = '22023';
   end if;
+
+  select so.* into v_ag from public.service_orders so where so.id = p_agrupado for update;
+  if v_ag.id is null then
+    raise exception 'OS não encontrada. Recarregue a tela.' using errcode = 'P0002';
+  end if;
+
+  select g.* into v_grupo from public.orcamento_agrupamentos g
+   where g.agrupado_id = p_agrupado and g.desfeito_em is null and g.tipo = 'os'
+   for update;
+  if v_grupo.id is null then
+    raise exception '% não é uma OS agrupada (ou já foi desagrupada).', v_ag.service_order_number
+      using errcode = '22023';
+  end if;
+
+  v_bloqueio := public._os_impedimento_para_desagrupar(p_agrupado);
+  if v_bloqueio is not null then
+    raise exception '%', v_bloqueio using errcode = '22023';
+  end if;
+
   -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.
-  select string_agg(c.nome, ', ' order by c.ordem_em, c.id) into v_motivo
+  -- A recusa fica aqui, no desagrupar de verdade, e não em _os_impedimento_para_desagrupar: o gatilho
+  -- _os_agrupada_guarda_destino usa o impedimento para deixar cancelar a agrupada direto, e esta recusa se desfaz (reativar).
+  select string_agg(c.nome, ', ' order by c.ordem_em, c.id) into v_bloqueio
     from public.service_order_itens_cancelados c
-   where c.service_order_id = p_agrupado and c.cancelado_em > v_criado;
-  if v_motivo is not null then
-    return format('%s tem item cancelado depois de agrupar (%s): reative o item antes de desagrupar.',
-                  v_ag.service_order_number, v_motivo);
+   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;
+  if v_bloqueio is not null then
+    raise exception '% tem item cancelado depois de agrupar (%): reative o item antes de desagrupar.',
+      v_ag.service_order_number, v_bloqueio using errcode = '22023';
   end if;
-  -- Lançado na agrupada DEPOIS de agrupar (não veio de nenhuma original): ficaria preso na agrupada cancelada.
-  -- O lançamento do extrato conciliado pelo pagamento de um recebível MOVIDO não prende: volta com ele
-  -- (_desagrupar_os_desfazer).
-  select concat_ws(', ',
-    case when exists (select 1 from public.receivables x where x.service_order_id = p_agrupado and x.status is distinct from 'cancelled'
-                        and x.id is distinct from v_saldo
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'receivables' and m.registro_id = x.id)) then 'conta a receber' end,
-    case when exists (select 1 from public.collections x where x.service_order_id = p_agrupado and x.status is distinct from 'cancelled'
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'collections' and m.registro_id = x.id)) then 'cobrança' end,
-    case when exists (select 1 from public.bank_charges x where x.service_order_id = p_agrupado
-                        and coalesce(x.status, '') not in ('cancelled', 'failed')
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'bank_charges' and m.registro_id = x.id)) then 'boleto/Pix de cobrança' end,
-    case when exists (select 1 from public.payables x where x.linked_service_order_id = p_agrupado and x.status is distinct from 'cancelled'
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'payables' and m.registro_id = x.id)) then 'conta a pagar' end,
-    case when exists (select 1 from public.purchase_orders x where x.service_order_id = p_agrupado and x.status is distinct from 'cancelled'
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'purchase_orders' and m.registro_id = x.id)) then 'pedido de compra' end,
-    case when exists (select 1 from public.quote_requests x where x.service_order_id = p_agrupado and x.status is distinct from 'cancelled'
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'quote_requests' and m.registro_id = x.id)) then 'cotação a fornecedor' end,
-    case when exists (select 1 from public.comprovantes x where x.destino_os_id = p_agrupado
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'comprovantes' and m.registro_id = x.id)) then 'comprovante' end,
-    case when exists (select 1 from public.bank_transactions t where t.reconciled_service_order_id = p_agrupado
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'bank_transactions' and m.registro_id = t.id)
-                        and not exists (select 1 from public.payments p
-                                          join public.os_agrupamento_movidos m on m.agrupamento_id = v_grupo
-                                           and m.tabela = 'receivables' and m.registro_id = p.receivable_id
-                                         where p.id = t.reconciled_payment_id or p.bank_transaction_id = t.id))
-         then 'lançamento do extrato conciliado' end,
-    case when exists (select 1 from public.anotacoes_do_extrato x where x.os_id = p_agrupado and x.status is distinct from 'cancelada'
-                        and not exists (select 1 from public.os_agrupamento_movidos m where m.agrupamento_id = v_grupo
-                                          and m.tabela = 'anotacoes_do_extrato' and m.registro_id = x.id)) then 'anotação do extrato' end
-  ) into v_motivo;
-  if v_motivo <> '' then
-    return format('%s ganhou %s depois de agrupar. Cancele ou mova isso para uma das originais antes de desagrupar.',
-                  v_ag.service_order_number, v_motivo);
+
+  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a esta agrupada
+  select array_agg(t.id) into v_ids
+    from (select so.id from public.service_orders so
+            join public.orcamento_agrupamento_origens x on x.origem_id = so.id and x.agrupamento_id = v_grupo.id
+           order by so.id for update of so) t;
+  select count(*) into v_qtd from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  if coalesce(cardinality(v_ids), 0) <> v_qtd or v_qtd = 0 then
+    raise exception 'Alguma OS original deste agrupamento não existe mais. Nada foi desfeito.' using errcode = 'P0002';
   end if;
-  return null;
+  if exists (select 1 from public.service_orders so where so.id = any(v_ids)
+              and (so.merged_into_id is distinct from v_ag.id or so.status <> 'cancelled')) then
+    raise exception 'As originais de % não estão mais como o agrupamento deixou. Nada foi desfeito.',
+      v_ag.service_order_number using errcode = '22023';
+  end if;
+
+  select array_agg(x.numero order by x.ordem) into v_numeros
+    from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  select u.full_name into v_quem from public.app_users u where u.id = p_autor;
+  v_motivo := 'Desagrupada em ' || to_char(now() at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+           || ' por ' || coalesce(v_quem, 'sistema') || ': voltaram a valer ' || array_to_string(v_numeros, ', ');
+
+  -- Auditoria antes de mexer (guarda o "antes")
+  insert into public.audit_log (table_name, record_id, action, changed_by, previous_value, new_value, reason,
+                                triggered_by_table, triggered_by_id)
+  select 'service_orders', x.origem_id, 'reopen', coalesce(v_quem, 'sistema'),
+         jsonb_build_object('status', 'cancelled', 'merged_into_id', v_ag.id, 'merged_into_number', v_ag.service_order_number),
+         jsonb_build_object('status', x.status_antes, 'quote_status', x.quote_status_antes, 'link_publico', 'religado'),
+         'Desagrupada de ' || v_ag.service_order_number, 'service_orders', v_ag.id
+    from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id;
+  insert into public.audit_log (table_name, record_id, action, changed_by, previous_value, new_value, reason)
+  values ('service_orders', v_ag.id, 'cancel', coalesce(v_quem, 'sistema'),
+          jsonb_build_object('status', v_ag.status, 'quote_status', v_ag.quote_status, 'grand_total', v_ag.grand_total),
+          jsonb_build_object('status', 'cancelled', 'desagrupado', to_jsonb(v_numeros), 'link_publico', 'desligado'),
+          v_motivo);
+
+  perform set_config('marineflow.agrupar_orcamentos', 'on', true);
+  -- Origens PRIMEIRO (limpar merged_into_id): a guarda do recebível recusa recebível em origem agrupada
+  for o in select x.* from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id order by x.ordem loop
+    update public.service_orders so
+       set
+           -- PÓS-MERGE: (C) o status não muda aqui: volta pela porta única (os_transicionar_status, via desagrupar), logo depois
+           -- deste laço, com a OS já fora do agrupamento.
+           -- PÓS-MERGE: fim
+           quote_status = o.quote_status_antes,
+           cancelled_at = o.cancelled_at_antes,
+           cancellation_reason = o.cancellation_reason_antes,
+           share_token = coalesce(o.share_token_antes, gen_random_uuid()),
+           merged_into_id = null
+     where so.id = o.origem_id;
+  end loop;
+  -- PÓS-MERGE: (C) o status de antes de cada origem volta pela porta única (via desagrupar, só com a chave desta OS); a porta
+  -- recusar = nada é desfeito.
+  for o in select x.* from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id order by x.ordem loop
+    perform set_config('marineflow.desagrupar_os', o.origem_id::text, true);
+    v_porta := public.os_transicionar_status(o.origem_id, coalesce(o.status_antes, 'approved'), 'desagrupar', null, p_autor);
+    perform set_config('marineflow.desagrupar_os', '', true);
+    if not coalesce((v_porta ->> 'ok')::boolean, false) then
+      raise exception 'A porta do status não devolveu a % (%). Nada foi desfeito.', o.numero, coalesce(v_porta ->> 'texto', '?')
+        using errcode = '22023';
+    end if;
+  end loop;
+  -- PÓS-MERGE: fim
+
+  -- Cada registro movido volta à sua OS (só se ainda está na agrupada; vínculo a linha volta à linha original)
+  for m in select x.* from public.os_agrupamento_movidos x where x.agrupamento_id = v_grupo.id
+            order by x.tabela, x.coluna, x.registro_id loop
+    if m.valor_antes is not null then
+      execute format('update public.%I x set %I = $1 where x.id = $2', m.tabela, m.coluna)
+        using m.valor_antes, m.registro_id;
+    else
+      execute format('update public.%I x set %I = $1 where x.id = $2 and x.%I = $3', m.tabela, m.coluna, m.coluna)
+        using m.origem_id, m.registro_id, v_ag.id;
+    end if;
+    get diagnostics n_x = row_count;
+    n_devolvidos := n_devolvidos + n_x;
+  end loop;
+
+  -- Lançamento do extrato conciliado na agrupada DEPOIS de agrupar, pagando um recebível que acabou de voltar
+  -- (o Pix do saldo conciliado na OS-N): segue o recebível — senão o extrato diria "conciliado com a OS-N
+  -- (cancelada)". O impedimento já garantiu que os demais lançamentos conciliados na agrupada vieram das origens.
+  update public.bank_transactions t
+     set reconciled_service_order_id = r.service_order_id
+    from public.payments p
+    join public.receivables r on r.id = p.receivable_id
+   where (t.reconciled_payment_id = p.id or p.bank_transaction_id = t.id)
+     and t.reconciled_service_order_id = v_ag.id
+     and r.service_order_id is not null and r.service_order_id <> v_ag.id;
+  get diagnostics n_x = row_count;
+  n_devolvidos := n_devolvidos + n_x;
+
+  -- Origem que esperava o sinal (awaiting_deposit) e cujo sinal, movido, foi pago na agrupada: o gatilho
+  -- handle_quote_deposit_payment só age quando o recebível MUDA de situação, então quem acerta é aqui.
+  update public.service_orders so
+     set quote_status = 'approved'
+   where so.id = any(v_ids) and so.quote_status = 'awaiting_deposit'
+     and exists (select 1 from public.receivables x where x.service_order_id = so.id and x.is_deposit
+                   and x.status in ('paid', 'partially_paid'));
+
+  -- O saldo que o agrupar lançou não tem original: cancelado (o impedimento garantiu que nada foi pago nele)
+  if v_grupo.saldo_criado_id is not null then
+    update public.receivables x
+       set status = 'cancelled',
+           notes = concat_ws(E'\n', x.notes, 'Cancelado: ' || v_ag.service_order_number || ' desagrupada.')
+     where x.id = v_grupo.saldo_criado_id and x.status is distinct from 'cancelled';
+  end if;
+
+  -- Agrupada: cancelada como histórico, link desligado (a guarda da agrupada deixa passar só aqui)
+  update public.service_orders so
+     set status = 'cancelled',
+         cancelled_at = now(),
+         cancellation_reason = v_motivo,
+         share_token = null
+   where so.id = v_ag.id;
+  -- PÓS-MERGE: (C) a agenda: a agrupada sai do plano como as originais saíram no agrupar (os_saiu); o material volta com os
+  -- outros registros movidos (o laço acima) e as originais entram no próximo planejamento.
+  perform public._agenda_os_saiu_por_agrupar(v_ag.id, null,
+    format('Tirei do plano a %s, desagrupada (voltaram a valer %s): saíram {dias}. As originais entram no próximo planejamento.',
+           v_ag.service_order_number, array_to_string(v_numeros, ', ')), p_autor);
+  -- PÓS-MERGE: fim
+  perform set_config('marineflow.agrupar_orcamentos', '', true);
+
+  -- Totais das origens pelo banco (alguém pode ter mexido numa linha enquanto estavam canceladas; numa
+  -- original assinada, só um total que MUDOU de fato supera a assinatura — e aí ela tem mesmo de ser refeita)
+  for o in select x.origem_id from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id loop
+    perform public.recalc_so_totals(o.origem_id);
+    perform public._os_recalcular_payment_status(o.origem_id);
+  end loop;
+  perform public._os_recalcular_payment_status(v_ag.id);
+
+  if public.stock_model_v2_on() then
+    for v_produto in
+      select distinct p.product_id from public.service_order_parts p
+       where p.service_order_id = any(v_ids || v_ag.id) and p.product_id is not null
+    loop
+      perform public.recompute_product_reservations(v_produto);
+    end loop;
+  end if;
+
+  -- Envios agendados das origens que o agrupar cancelou voltam (o link voltou), se a hora ainda não passou
+  update public.whatsapp_scheduled_sends w
+     set status = 'pending', last_error = null, updated_at = now()
+   where w.service_order_id = any(v_ids) and w.status = 'cancelled'
+     and w.last_error = 'Cancelado: OS agrupada em ' || v_ag.service_order_number
+     and w.next_run_at > now();
+  get diagnostics n_reativados = row_count;
+
+  -- Lembrete de cobrança criado na agrupada DEPOIS de agrupar para um recebível que voltou: acompanha o
+  -- recebível (o cliente continua sendo cobrado). Os de link da agrupada, e os do saldo cancelado, morrem.
+  update public.whatsapp_scheduled_sends w
+     set service_order_id = r.service_order_id, updated_at = now()
+    from public.receivables r
+   where w.receivable_id = r.id and w.service_order_id = v_ag.id
+     and w.status in ('pending', 'processing')
+     and r.service_order_id is not null and r.service_order_id <> v_ag.id
+     and r.status is distinct from 'cancelled';
+  get diagnostics n_x = row_count;
+  n_devolvidos := n_devolvidos + n_x;
+
+  update public.whatsapp_scheduled_sends w
+     set status = 'cancelled', last_error = 'Cancelado: OS desagrupada', updated_at = now()
+   where w.service_order_id = v_ag.id and w.status in ('pending', 'processing');
+  get diagnostics n_envios = row_count;
+
+  update public.orcamento_agrupamentos g
+     set desfeito_em = now(), desfeito_por = p_autor
+   where g.id = v_grupo.id;
+
+  return jsonb_build_object(
+    'agrupado_id', v_ag.id, 'agrupado', v_ag.service_order_number,
+    'origens', to_jsonb(v_numeros), 'origens_ids', (select to_jsonb(array_agg(x.origem_id order by x.ordem))
+                                                      from public.orcamento_agrupamento_origens x where x.agrupamento_id = v_grupo.id),
+    'registros_devolvidos', n_devolvidos,
+    'envios_cancelados', n_envios, 'envios_reativados', n_reativados);
 end $function$
 ;
 
