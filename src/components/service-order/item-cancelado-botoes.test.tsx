@@ -647,9 +647,9 @@ describe('revisão: [BAIXA] um fluxo por vez (o Desfazer não corre junto de out
   });
 });
 
-// F2 rodada 2 (24aef2da): as recusas novas chegam ao dono como a frase do banco, no clique e no diálogo.
+// F2 rodadas 2 e 4 (24aef2da, 4944fd80): as recusas novas chegam ao dono como a frase do banco, no clique e no diálogo.
 describe('recusas novas da porta (F2 rodada 2)', () => {
-  const DESAGRUPE = 'A OS-00140 junta outras OS: para cancelar um item, desagrupe antes.';
+  const DESAGRUPE = 'A OS-00140 junta outras OS e as contas delas foram reunidas aqui: cancelar item não está disponível nesta OS. Para tirar o item, desagrupe antes (se ainda der) ou dê desconto na linha.';
   const MEXENDO = 'Alguém está mexendo nos itens de OS-00140 agora. Tente de novo em instantes (nada foi alterado).';
 
   it.each([[DESAGRUPE], [MEXENDO]])('no clique (simulação recusada): aviso com "%s"', async (frase) => {
