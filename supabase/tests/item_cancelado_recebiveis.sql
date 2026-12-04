@@ -1,4 +1,4 @@
--- Prova: item cancelado, F2 — contas a receber em SQL (PLANO §3.5; migration 20270304130000_item_cancelado_f2_porta).
+-- Prova: item cancelado, F2 — contas a receber em SQL (PLANO §3.5; migration 20270305110000_item_cancelado_f2_porta).
 --
 -- A porta chama private.os_recebiveis_redistribuir (a mesma do os_item_alterar) com marineflow.recebivel_zerado =
 -- 'cancelar' só em volta dela: a conta pendente sem pagamento que ficaria em R$ 0 vai a 'cancelled' (com a cobrança
@@ -15,6 +15,9 @@
 --   C7  reativar sem conta em aberto: aviso "Crie a cobrança" (perda real) e nada inventado
 --   C8  item 6 ponta a ponta: sinal pago, desconto e imposto em R$, cancelar 1 peça e 1 serviço: Σ das contas não
 --       canceladas = grand_total = Σ das linhas vivas − desconto + imposto
+--   C10 revisão F2 (5): o cancelar cancelou a única conta; reativar avisa "Crie a cobrança" (perda real)
+--   C11 revisão F2 (6): conta quitada sem pagamento novo — a cobrança aberta vai a cancelada com nota, sem paid_at falso
+--   C12 revisão F2 (11): cobertura parcial que vira completa — aviso de que a conclusão entrou nas contas
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --   npx supabase@2.111.0 db query --linked -f supabase/tests/item_cancelado_recebiveis.sql --output json
@@ -399,6 +402,78 @@ begin
     left(concat_ws(' || ', r0 -> 'precisa_responder', r1), 900));
 exception when others then
   insert into _resultado values ('C8', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ C10 revisão F2 (5): o cancelar levou a única conta; o reativar pede a cobrança ══════════════════
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_p uuid; v_r uuid;
+  r1 jsonb; r2 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Cortesia', 1, 0);
+  v_p := pg_temp._peca(v_os, 1, 1000);
+  v_r := pg_temp._conta(v_os, 1000, 0, 'Sinal');
+  r1 := pg_temp._canc(array[v_p]);
+  r2 := pg_temp._reat(array[v_p]);
+  insert into _resultado values ('C10 revisão (5) o cancelar cancelou a única conta; reativar avisa "Crie a cobrança" (perda real) e não inventa conta',
+    pg_temp._gravou(r1) and (select status from public.receivables where id = v_r) = 'cancelled'
+    and pg_temp._gravou(r2) and (r2 ->> 'perda_real')::boolean
+    and exists (select 1 from jsonb_array_elements(r2 -> 'avisos') a
+                 where (a ->> 'perda_real')::boolean and a ->> 'texto' like 'O total subiu e não há conta em aberto: faltam R$ 1.000,00 sem cobrança. Crie a cobrança.')
+    and (select count(*) from public.receivables where service_order_id = v_os) = 1,
+    left(concat_ws(' || ', r1 -> 'recebiveis', r2 -> 'avisos', r2 ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('C10', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ C11 revisão F2 (6): conta que fica paga sem pagamento novo — a cobrança aberta é cancelada, sem paid_at ═
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_s uuid; v_r uuid; v_cob uuid; v_pag uuid;
+  r1 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Fica', 1, 350);
+  v_s := pg_temp._servico(v_os, 'Sai', 1, 50);
+  v_r := pg_temp._conta(v_os, 400, 350, 'Parcela');
+  insert into public.collections (client_id, service_order_id, receivable_id, amount, due_date, status)
+  values (pg_temp._id('cliente'), v_os, v_r, 50, current_date + 10, 'sent') returning id into v_cob;
+  r1 := pg_temp._canc(array[v_s]);
+  insert into _resultado values ('C11 revisão (6) a conta fica quitada com o já pago (350): a cobrança aberta vai a cancelada, com nota, sem paid_at/paid_amount; aviso de perda real',
+    pg_temp._gravou(r1)
+    and (select (amount, status, paid_amount) from public.receivables where id = v_r) = (350::numeric, 'paid'::text, 350::numeric)
+    and (select status = 'cancelled' and paid_at is null and paid_amount is null and amount = 50
+                and notes like '%Cancelada sem pagamento: a conta ficou quitada com o que o cliente já tinha pago (o valor dela caiu).'
+           from public.collections where id = v_cob)
+    and exists (select 1 from jsonb_array_elements(r1 -> 'avisos') a
+                 where (a ->> 'perda_real')::boolean
+                   and a ->> 'texto' = 'a cobrança aberta de "Parcela" foi cancelada: a conta ficou quitada com o que o cliente já pagou'),
+    left(concat_ws(' || ', (select to_jsonb(c) from public.collections c where c.id = v_cob), r1 -> 'avisos'), 900));
+exception when others then
+  insert into _resultado values ('C11', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ C12 revisão F2 (11): cobertura parcial que vira completa — o aviso diz que a conclusão entrou nas contas ═
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_s uuid; v_sinal uuid; v_parc uuid;
+  r1 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Fica', 1, 500);
+  v_s := pg_temp._servico(v_os, 'Sai', 1, 500);
+  v_sinal := pg_temp._conta(v_os, 400, 400, 'Sinal');
+  v_parc := pg_temp._conta(v_os, 500, 0, 'Parcela');
+  r1 := pg_temp._canc(array[v_s]);
+  insert into _resultado values ('C12 revisão (11) contas cobriam 900 de 1.000: cancelar diz que agora cobrem o total inteiro e que a volta não separa a conclusão',
+    pg_temp._gravou(r1)
+    and (select amount from public.receivables where id = v_parc) = 100
+    and exists (select 1 from jsonb_array_elements(r1 -> 'avisos') a
+                 where a ->> 'texto' = 'as contas cobriam R$ 900,00 de R$ 1.000,00 (o resto vencia na conclusão); agora cobrem o novo total inteiro: se o total voltar a subir, a diferença entra nas contas em aberto, não na conclusão'),
+    left((r1 -> 'avisos')::text, 900));
+exception when others then
+  insert into _resultado values ('C12', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ C9 paridade (PLANO item 11): os casos de src/test/fixtures/item-cancelado-redistribuicao.json ═════════════════

@@ -5,12 +5,16 @@
 -- para religar no Reativar). Uma FK NOVA para essas tabelas é um vínculo que a porta (F2) ainda não sabe guardar: este
 -- teste fica vermelho e obriga a ensinar a porta (e a trava viva G4 da F2) antes.
 --
--- Lista conferida em produção em 02/12/2026: 11 FKs para as duas tabelas vivas — 3 CASCADE e 8 SET NULL:
+-- Lista conferida em produção em 02/12/2026: 11 FKs para as duas tabelas vivas — 3 CASCADE e 8 SET NULL; em 04/12/2026 a
+-- comissão por serviço (20270305100000) trouxe a 12ª (commissions, SET NULL), que a porta da F2 (20270305110000) aprendeu a
+-- guardar e religar — 3 CASCADE e 9 SET NULL:
 --   service_order_parts    ← comprovantes.so_part_id                                  SET NULL
 --                          ← os_material.service_order_part_id                        CASCADE
 --                          ← purchase_order_items.service_order_part_id               SET NULL
 --                          ← quote_request_items.service_order_part_id                SET NULL
---   service_order_services ← os_material.service_order_service_id                     CASCADE
+--   service_order_services ← commissions.service_order_service_id                      SET NULL (a viva segura o serviço:
+--                                                                                       gatilho trg_servico_com_comissao_nao_sai)
+--                          ← os_material.service_order_service_id                     CASCADE
 --                          ← os_tarefas.service_order_service_id                      SET NULL
 --                          ← purchase_order_items.service_order_service_id            SET NULL
 --                          ← quote_request_items.service_order_service_id             SET NULL
@@ -23,9 +27,9 @@
 --   retrato (private.itens_cancelados_retrato) → service_orders CASCADE; ninguém aponta para o retrato;
 --   cancelado_por e item_id SEM FK (apagar usuário não esbarra; o item_id sobrevive à linha).
 --
---   K1  as 11 FKs que apontam para as tabelas de item: exatamente estas (destino, origem, colunas, ON DELETE e o nome da
+--   K1  as 12 FKs que apontam para as tabelas de item: exatamente estas (destino, origem, colunas, ON DELETE e o nome da
 --       constraint, entre colchetes; nas outras também)
---   K2  contagem: 3 CASCADE + 8 SET NULL; nenhuma RESTRICT/NO ACTION (apagar a linha viva nunca é barrado por FK)
+--   K2  contagem: 3 CASCADE + 9 SET NULL; nenhuma RESTRICT/NO ACTION (apagar a linha viva nunca é barrado por FK)
 --   K3  vitrine → fora: exatamente service_orders (CASCADE), products (RESTRICT), services (RESTRICT)
 --   K4  ninguém aponta para a vitrine
 --   K5  retrato → fora: só service_orders (CASCADE); ninguém aponta para o retrato
@@ -74,11 +78,12 @@ end $$;
 
 do $$
 begin
-  perform pg_temp._compara('K1 as 11 FKs que apontam para service_order_services/parts', 'para_itens', array[
+  perform pg_temp._compara('K1 as 12 FKs que apontam para service_order_services/parts', 'para_itens', array[
     'service_order_parts ← comprovantes(so_part_id) SET NULL [comprovantes_so_part_id_fkey]',
     'service_order_parts ← os_material(service_order_part_id) CASCADE [os_material_service_order_part_id_fkey]',
     'service_order_parts ← purchase_order_items(service_order_part_id) SET NULL [purchase_order_items_service_order_part_id_fkey]',
     'service_order_parts ← quote_request_items(service_order_part_id) SET NULL [quote_request_items_service_order_part_id_fkey]',
+    'service_order_services ← commissions(service_order_service_id) SET NULL [commissions_service_order_service_id_fkey]',
     'service_order_services ← os_material(service_order_service_id) CASCADE [os_material_service_order_service_id_fkey]',
     'service_order_services ← os_tarefas(service_order_service_id) SET NULL [os_tarefas_service_order_service_id_fkey]',
     'service_order_services ← purchase_order_items(service_order_service_id) SET NULL [purchase_order_items_service_order_service_id_fkey]',
@@ -88,8 +93,8 @@ begin
     'service_order_services ← via_instrucao_rascunhos(linha_id) CASCADE [via_instrucao_rascunhos_linha_id_fkey]']);
 
   insert into _resultado
-  select 'K2 3 CASCADE + 8 SET NULL; nenhuma que barre o apagar da linha viva',
-         count(*) filter (where confdeltype = 'c') = 3 and count(*) filter (where confdeltype = 'n') = 8 and count(*) = 11,
+  select 'K2 3 CASCADE + 9 SET NULL; nenhuma que barre o apagar da linha viva',
+         count(*) filter (where confdeltype = 'c') = 3 and count(*) filter (where confdeltype = 'n') = 9 and count(*) = 12,
          format('CASCADE %s, SET NULL %s, outras %s', count(*) filter (where confdeltype = 'c'),
                 count(*) filter (where confdeltype = 'n'), count(*) filter (where confdeltype not in ('c', 'n')))
     from pg_constraint

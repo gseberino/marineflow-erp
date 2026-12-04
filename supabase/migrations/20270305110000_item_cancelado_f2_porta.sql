@@ -21,10 +21,24 @@
 -- desliga logo depois (set_config(..., '', true)); marineflow.recebivel_zerado = 'cancelar' só em volta da redistribuição.
 -- Nunca reescreve calado desconto fixo, imposto em R$ ou comissão digitada: vira pergunta.
 --
+-- Comissão por serviço (20270305100000, aplicada antes desta): serviço com comissão viva não sai — a porta recusa antes de
+-- gravar, também simulando (G16, P0001, com o serviço e o comissionado), no lugar do gatilho trg_servico_com_comissao_nao_sai.
+-- A 12ª FK (commissions.service_order_service_id, SET NULL) só alcança comissão já cancelada: o retrato guarda o id e o
+-- reativar a religa.
+--
+-- Revisão independente (04/12, 17 achados confirmados): p_simular nulo = simular; resposta nula/de outro tipo = 22023; o
+-- hash do cartão cobre a perda real e a assinatura que cai; piso com o imposto em R$ em aberto devolve a pergunta com a
+-- dica; reativar sem conta viva pede a cobrança; conta quitada sem pagamento novo cancela a cobrança aberta (sem paid_at);
+-- os_para_agrupar mantém pode_desagrupar = régua do Cancelar e traz desagrupar_pendente; restaurar/desfazer não trazem
+-- vivo o excluído de vez, dizem o riscado que sumiu e o cancelado de hoje; kit religa nos dois caminhos; cobertura parcial
+-- que vira completa avisa; boleto vencido barra; travas itens → linhas → contas → OS; ator/motivo do histórico desligados.
+-- Refutados na verificação (não mudados): o cabeçalho "híbrido" do restaurar (pedido explícito, mostrado na simulação;
+-- F7) e a linha 'oc' dispensada no reativar (a agenda não cria 'oc' para peça; a sincronização refaz).
+--
 -- Funções de produção alteradas (corpos lidos em 04/12/2026 com pg_get_functiondef; md5 sem \r). A guarda do começo
 -- recusa se o md5 de hoje não for o de produção nem o novo (o novo deixa rodar 2x):
 --   public.documento_restaurar(text,integer,uuid[],text,boolean,text,uuid)
---     produção 9c44b1fee7ce4d91d455ffe691d58cca → novo ac6c40b60f26114947c61d6debd9e4d3
+--     produção 9c44b1fee7ce4d91d455ffe691d58cca → novo f82b6b7c4655f1b54dcb2c44750698b8
 --     item ativo que estava cancelado na versão não sai (use Cancelar); excluído de vez não volta vivo pelo desfazer
 --   private.historico_retrato_legivel(jsonb)
 --     produção cc4dcb7dae897c9ece4237a2f07fbe6c → novo 0b162ac49803c8184dc786a85f9863cf
@@ -33,8 +47,8 @@
 --     produção e92dd433a2eb38849d3c587d213e035a → novo 3a1b556f50af5a22f0007f56acf0a98c
 --     cancel/reopen de item vindo de fora do banco recusa
 --   public.os_para_agrupar(uuid,uuid,uuid,uuid[])
---     produção ec3e388b3aec43be13f79a6bd9f6e146 → novo a1ea202fdf67a49964543a3113587e81
---     pode_desagrupar = false com item cancelado depois de agrupar (helper único)
+--     produção ec3e388b3aec43be13f79a6bd9f6e146 → novo e4ea2e50bc0f13429540c07145daae46
+--     desagrupar_pendente (frase) com item cancelado depois de agrupar (helper único); pode_desagrupar segue a guarda do Cancelar
 --   public.orcamentos_para_agrupar(uuid,uuid,uuid,uuid[])
 --     produção 77fd051090cabf8c40a64bc6f2fda1d2 → novo 26d98bfbc7a79cbf1b45f56007576f2d
 --     pode_desagrupar = false com item cancelado depois de agrupar (helper único)
@@ -45,7 +59,7 @@
 --     produção 42c03820178bac432b3973b6fb0492c0 → novo 790163d1ea86326877c72ea5425e152a
 --     a recusa do cancelado depois de agrupar pelo helper único
 --   private.os_recebiveis_redistribuir(uuid,numeric,uuid)
---     produção 5be4d160a7da22a7bedce7000408be1a → novo 3f3b6d3e040cdb2e272ed665f37eab47
+--     produção 5be4d160a7da22a7bedce7000408be1a → novo 648249d1b74da5dc11458c1e1a2d5caa
 --     com a porta (marineflow.recebivel_zerado = 'cancelar'), a conta zerada vai a 'cancelled' e a cobrança aberta dela também
 --
 -- Funções novas: 4 públicas (security definer, search_path '', execute só authenticated e service_role) e 13 internas em
@@ -63,14 +77,14 @@ declare
   v_md5 text;
 begin
   for r in select * from (values
-    ('public.documento_restaurar(text,integer,uuid[],text,boolean,text,uuid)', '9c44b1fee7ce4d91d455ffe691d58cca', 'ac6c40b60f26114947c61d6debd9e4d3'),
+    ('public.documento_restaurar(text,integer,uuid[],text,boolean,text,uuid)', '9c44b1fee7ce4d91d455ffe691d58cca', 'f82b6b7c4655f1b54dcb2c44750698b8'),
     ('private.historico_retrato_legivel(jsonb)', 'cc4dcb7dae897c9ece4237a2f07fbe6c', '0b162ac49803c8184dc786a85f9863cf'),
     ('private.audit_log_carimbar()', 'e92dd433a2eb38849d3c587d213e035a', '3a1b556f50af5a22f0007f56acf0a98c'),
-    ('public.os_para_agrupar(uuid,uuid,uuid,uuid[])', 'ec3e388b3aec43be13f79a6bd9f6e146', 'a1ea202fdf67a49964543a3113587e81'),
+    ('public.os_para_agrupar(uuid,uuid,uuid,uuid[])', 'ec3e388b3aec43be13f79a6bd9f6e146', 'e4ea2e50bc0f13429540c07145daae46'),
     ('public.orcamentos_para_agrupar(uuid,uuid,uuid,uuid[])', '77fd051090cabf8c40a64bc6f2fda1d2', '26d98bfbc7a79cbf1b45f56007576f2d'),
     ('public._desagrupar_os_desfazer(uuid,uuid)', '7dc7bad0b9c03c34155cab3960845732', 'b544a4172f0c74f3a533f76246828c77'),
     ('public._desagrupar_orcamentos_desfazer(uuid,uuid)', '42c03820178bac432b3973b6fb0492c0', '790163d1ea86326877c72ea5425e152a'),
-    ('private.os_recebiveis_redistribuir(uuid,numeric,uuid)', '5be4d160a7da22a7bedce7000408be1a', '3f3b6d3e040cdb2e272ed665f37eab47')
+    ('private.os_recebiveis_redistribuir(uuid,numeric,uuid)', '5be4d160a7da22a7bedce7000408be1a', '648249d1b74da5dc11458c1e1a2d5caa')
   ) as t(f, prod, novo) loop
     v_md5 := md5(replace(pg_get_functiondef(r.f::regprocedure), E'\r', ''));   -- sem os \r: checkout LF ou CRLF
     if v_md5 is distinct from r.prod and v_md5 is distinct from r.novo then
@@ -151,15 +165,15 @@ begin
     end if;
     if v_k in ('peca_usada', 'levar_pecas') and jsonb_typeof(v_v) <> 'boolean' then
       raise exception 'A resposta % é sim ou não (true/false).', v_k using errcode = '22023';
-    elsif v_k = 'desconto' and v_v #>> '{}' not in ('manter_valor', 'manter_percentual') then
+    elsif v_k = 'desconto' and (jsonb_typeof(v_v) is distinct from 'string' or v_v #>> '{}' not in ('manter_valor', 'manter_percentual')) then
       raise exception 'A resposta desconto é manter_valor ou manter_percentual.' using errcode = '22023';
-    elsif v_k in ('imposto', 'comissao') and v_v #>> '{}' not in ('proporcional', 'manter') then
+    elsif v_k in ('imposto', 'comissao') and (jsonb_typeof(v_v) is distinct from 'string' or v_v #>> '{}' not in ('proporcional', 'manter')) then
       raise exception 'A resposta % é proporcional ou manter.', v_k using errcode = '22023';
     end if;
   end loop;
 end $function$;
 
--- G4: a trava viva das FKs. As que apontam para as duas tabelas de item têm de ser as 11 conhecidas (a porta sabe
+-- G4: a trava viva das FKs. As que apontam para as duas tabelas de item têm de ser as 12 conhecidas (a porta sabe
 -- guardar e religar cada uma). Uma nova (ou uma que mudou a ação) devolve o nome da tabela e o cancelar para.
 create or replace function private._os_item_fks_conhecidas()
  returns text
@@ -179,7 +193,10 @@ as $function$
     ('quote_request_items', 'service_order_service_id', 'service_order_services', 'n'),
     ('os_tarefas', 'service_order_service_id', 'service_order_services', 'n'),
     ('service_order_parts', 'service_order_service_id', 'service_order_services', 'n'),
-    ('service_order_steps', 'service_order_service_id', 'service_order_services', 'n')),
+    ('service_order_steps', 'service_order_service_id', 'service_order_services', 'n'),
+    -- comissão por serviço (20270305100000): a viva segura o serviço (gatilho trg_servico_com_comissao_nao_sai; a porta
+    -- recusa antes, com a frase); o SET NULL só alcança a comissão já cancelada, que a porta guarda e o reativar religa
+    ('commissions', 'service_order_service_id', 'service_order_services', 'n')),
   hoje as (
     select cn.nspname::text as esquema, cl.relname::text as tabela, a.attname::text as coluna, cf.relname::text as alvo,
            c.confdeltype::text as acao, cardinality(c.conkey) as colunas
@@ -533,6 +550,7 @@ declare
   v_perg uuid[];
   v_msgs uuid[];
   v_tarefas uuid[] := '{}';
+  v_comis uuid[] := '{}';
   v_prod uuid;
   v_res_antes numeric;
   v_res_depois numeric;
@@ -568,6 +586,7 @@ begin
     select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'status', x.status, 'na_reason', x.na_reason) order by x.seq, x.id), '[]'::jsonb)
       into v_passos from public.service_order_steps x where x.service_order_service_id = p_id;
     select coalesce(array_agg(x.id order by x.id), '{}') into v_tarefas from public.os_tarefas x where x.service_order_service_id = p_id;
+    select coalesce(array_agg(x.id order by x.id), '{}') into v_comis from public.commissions x where x.service_order_service_id = p_id;
   end if;
   select coalesce(jsonb_agg(to_jsonb(a) order by a.os_material_id), '[]'::jsonb) into v_medidas
     from public.agenda_medidas_compra a where a.os_material_id = any (v_mat);
@@ -610,7 +629,7 @@ begin
             'material', v_material, 'medidas', v_medidas, 'rascunhos', v_rasc, 'passos', v_passos,
             'religar', jsonb_build_object('compras', to_jsonb(v_poi), 'cotacoes', to_jsonb(v_qri),
                                           'comprovantes', to_jsonb(v_comp), 'pecas_do_servico', to_jsonb(v_kit),
-                                          'sinais', v_sinais),
+                                          'sinais', v_sinais, 'comissoes', to_jsonb(v_comis)),
             'nao_volta', jsonb_build_object('perguntas', to_jsonb(v_perg), 'mensagens_fornecedor', to_jsonb(v_msgs),
                                             'tarefas', to_jsonb(v_tarefas))),
           p_motivo, p_quando, p_ator);
@@ -672,6 +691,7 @@ declare
   v_voltou uuid[] := '{}';
   v_falhou integer := 0;
   v_ids uuid[];
+  v_serv uuid;
 begin
   select * into v_ret from private.itens_cancelados_retrato x
    where x.item_id = p_id and x.reativado_em is null and x.apagado_em is null
@@ -712,6 +732,27 @@ begin
     update public.comprovantes set so_part_id = p_id
      where id in (select (e #>> '{}')::uuid from jsonb_array_elements(coalesce(v_rel -> 'comprovantes', '[]'::jsonb)) e)
        and so_part_id is null;
+    -- Kit (revisão F2): a peça que um serviço cancelado com levar_pecas = false soltou e que foi cancelada depois volta
+    -- sem vínculo na linha. Se o serviço já voltou, religa; se continua cancelado, avisa (ele a religa ao voltar).
+    if v_linha ->> 'service_order_service_id' is null then
+      select r.item_id into v_serv
+        from private.itens_cancelados_retrato r
+       where r.tipo = 'servico' and r.service_order_id = v_ret.service_order_id and r.apagado_em is null
+         and coalesce(r.dependentes -> 'religar' -> 'pecas_do_servico', '[]'::jsonb) ? p_id::text
+       order by r.cancelado_em desc
+       limit 1;
+      if v_serv is not null then
+        if exists (select 1 from public.service_order_services s
+                    where s.id = v_serv and s.service_order_id = v_ret.service_order_id) then
+          update public.service_order_parts set service_order_service_id = v_serv
+           where id = p_id and service_order_service_id is null;
+        elsif exists (select 1 from public.service_order_itens_cancelados c where c.id = v_serv) then
+          v_avisos := v_avisos || jsonb_build_object('tipo', 'coerencia', 'perda_real', false,
+            'texto', format('"%s" voltou sem o vínculo com o serviço "%s", que continua cancelado: volta a ele quando o serviço for reativado',
+                            v_nome, (select c.nome from public.service_order_itens_cancelados c where c.id = v_serv)));
+        end if;
+      end if;
+    end if;
   else
     update public.purchase_order_items set service_order_service_id = p_id
      where id in (select (e #>> '{}')::uuid from jsonb_array_elements(coalesce(v_rel -> 'compras', '[]'::jsonb)) e)
@@ -722,6 +763,13 @@ begin
     update public.service_order_parts set service_order_service_id = p_id
      where id in (select (e #>> '{}')::uuid from jsonb_array_elements(coalesce(v_rel -> 'pecas_do_servico', '[]'::jsonb)) e)
        and service_order_service_id is null and service_order_id = v_ret.service_order_id;
+    -- Kit (revisão F2): a peça que foi junto (levar_pecas = true) e voltou ANTES do serviço ficou sem vínculo (o aviso dizia
+    -- "ele continua cancelado"); com o serviço de volta, ela volta a ele.
+    update public.service_order_parts p set service_order_service_id = p_id
+     where p.service_order_id = v_ret.service_order_id and p.service_order_service_id is null
+       and exists (select 1 from private.itens_cancelados_retrato r
+                    where r.item_id = p.id and r.tipo = 'peca' and r.reativado_em >= v_ret.cancelado_em
+                      and (r.linha ->> 'service_order_service_id')::uuid = p_id);
     -- passos: voltam ao serviço; os que a porta marcou voltam ao status de antes
     update public.service_order_steps x
        set service_order_service_id = p_id,
@@ -731,6 +779,10 @@ begin
                             then p.na_reason else x.na_reason end
       from jsonb_to_recordset(coalesce(v_ret.dependentes -> 'passos', '[]'::jsonb)) as p(id uuid, status text, na_reason text)
      where x.id = p.id and x.service_order_service_id is null and x.service_order_id = v_ret.service_order_id;
+    -- comissão (já cancelada; a viva não deixa o serviço sair) que o SET NULL soltou volta a apontar para o serviço
+    update public.commissions set service_order_service_id = p_id
+     where id in (select (e #>> '{}')::uuid from jsonb_array_elements(coalesce(v_rel -> 'comissoes', '[]'::jsonb)) e)
+       and service_order_service_id is null and service_order_id = v_ret.service_order_id;
   end if;
 
   -- material e as medidas dele: todas as linhas do retrato voltam com o mesmo id; uma que falhe fica de fora com aviso
@@ -897,8 +949,10 @@ declare
   v_hash text;
   v_versao integer;
   v_gravou boolean := false;
+  v_piso_pergunta boolean := false;
 begin
   v_ator := private._os_item_quem_pode(p_autor, 'Só administrador e financeiro cancelam item.');
+  p_simular := coalesce(p_simular, true);   -- revisão F2: nulo (PostgREST manda null) é simular, nunca gravar
 
   -- G3 argumentos
   if p_itens is null or cardinality(p_itens) = 0 or cardinality(p_itens) > 30 then
@@ -939,9 +993,23 @@ begin
       using errcode = '22023';
   end if;
   v_os := v_oss[1];
-  for v_id in select x from unnest(p_itens) x order by x loop
+  -- Ordem das travas (revisão F2): itens → linhas → contas → OS. As peças do kit que vão junto (levar_pecas = true) entram
+  -- na MESMA lista ordenada, e as linhas vivas são travadas (FOR UPDATE) antes de contas e OS — assim a edição direta de
+  -- uma linha (que trava a linha e depois a OS) e outro cancelar não cruzam com esta (sem 40P01).
+  for v_id in select x from (select unnest(p_itens) as x
+                             union
+                             select p.id from public.service_order_parts p
+                              where coalesce((v_resp ->> 'levar_pecas')::boolean, false)
+                                and p.service_order_id = v_os and p.service_order_service_id = any (p_itens)) t
+              order by x loop
     perform private._item_cancelado_trava(v_id);
   end loop;
+  perform 1 from public.service_order_services s where s.id = any (p_itens) order by s.id for update;
+  perform 1 from public.service_order_parts p
+    where p.id = any (p_itens)
+       or (coalesce((v_resp ->> 'levar_pecas')::boolean, false)
+           and p.service_order_id = v_os and p.service_order_service_id = any (p_itens))
+    order by p.id for update;
   perform 1 from public.receivables r
     where r.service_order_id = v_os and r.status is distinct from 'cancelled' order by r.id for update;
   select * into v_so from public.service_orders where id = v_os for no key update;
@@ -959,6 +1027,23 @@ begin
 
   -- G6–G8
   perform private._os_item_guardas_os(v_os, true);
+
+  -- G16 serviço com comissão viva (20270305100000, item 6): o gatilho trg_servico_com_comissao_nao_sai recusaria no DELETE;
+  -- a porta recusa antes de gravar qualquer coisa (também simulando), com o nome do serviço e de quem tem a comissão
+  select format('O serviço "%s" tem comissão lançada para %s: apague a comissão antes de cancelar (Contas a Pagar › Comissões).',
+                coalesce(nullif(btrim(s.name_snapshot), ''), 'sem nome'),
+                string_agg(distinct coalesce(p.name, 'um comissionado'), ', '))
+    into v_bloq
+    from public.service_order_services s
+    join public.commissions c on c.service_order_service_id = s.id and c.modo is not null and c.status is distinct from 'cancelled'
+    left join public.payees p on p.id = c.payee_id
+   where s.id = any (v_servicos)
+   group by s.id, s.name_snapshot, s.created_at
+   order by s.created_at, s.id
+   limit 1;
+  if v_bloq is not null then
+    raise exception '%', v_bloq using errcode = 'P0001';
+  end if;
 
   -- G12 peças ligadas ao serviço que sai
   select array_agg(p.id order by p.created_at, p.id) into v_extra
@@ -1049,24 +1134,41 @@ begin
     v_perguntas := v_perguntas || (v_val -> 'perguntas');
     v_g1 := (v_val ->> 'total')::numeric;
 
-    -- G14 piso do já pago (a mesma frase do restaurar)
+    -- G14 piso do já pago (a mesma frase do restaurar). Revisão F2: com a pergunta do imposto em R$ em aberto, a conta
+    -- usou o proporcional; se "manter" o imposto passa no piso, a pergunta volta com a dica (em vez de recusar).
     if v_g1 < v_pago - 0.01 then
-      raise exception 'Cancelar deixaria o total (%) abaixo do que o cliente já pagou (%). Nada foi alterado.',
-        private.historico_valor('grand_total', to_jsonb(v_g1)), private.historico_valor('grand_total', to_jsonb(v_pago))
-        using errcode = 'P0001';
+      if v_val -> 'imposto' is not null and not (v_resp ? 'imposto')
+         and v_g1 - (v_val -> 'imposto' ->> 'para')::numeric + (v_val -> 'imposto' ->> 'de')::numeric >= v_pago - 0.01 then
+        v_piso_pergunta := true;
+        select jsonb_agg(case when q ->> 'chave' = 'imposto'
+                              then q || jsonb_build_object('dica', format(
+                                'Com "proporcional" o total (%s) fica abaixo do que o cliente já pagou (%s): só "manter" deixa cancelar.',
+                                private.historico_valor('grand_total', to_jsonb(v_g1)),
+                                private.historico_valor('grand_total', to_jsonb(v_pago))))
+                              else q end)
+          into v_perguntas from jsonb_array_elements(v_perguntas) q;
+      else
+        raise exception 'Cancelar deixaria o total (%) abaixo do que o cliente já pagou (%). Nada foi alterado.',
+          private.historico_valor('grand_total', to_jsonb(v_g1)), private.historico_valor('grand_total', to_jsonb(v_pago))
+          using errcode = 'P0001';
+      end if;
     end if;
 
-    -- contas (3.5): o pendente sem pagamento que ficaria em R$ 0 vai a 'cancelled'
-    perform set_config('marineflow.recebivel_zerado', 'cancelar', true);
-    v_rec := private.os_recebiveis_redistribuir(v_os, v_g0, v_ator);
-    perform set_config('marineflow.recebivel_zerado', '', true);
+    if v_piso_pergunta then
+      v_rec := jsonb_build_object('alteradas', '[]'::jsonb, 'avisos', '[]'::jsonb);   -- as contas esperam a resposta
+    else
+      -- contas (3.5): o pendente sem pagamento que ficaria em R$ 0 vai a 'cancelled'
+      perform set_config('marineflow.recebivel_zerado', 'cancelar', true);
+      v_rec := private.os_recebiveis_redistribuir(v_os, v_g0, v_ator);
+      perform set_config('marineflow.recebivel_zerado', '', true);
+    end if;
 
-    -- G9 boleto/Pix registrado no banco numa conta que mudou
+    -- G9 boleto/Pix registrado no banco numa conta que mudou (o vencido ainda é pagável: revisão F2)
     select string_agg(case b.kind when 'boleto' then 'boleto' when 'pix' then 'Pix' else 'boleto/Pix' end
                       || ' de ' || private.historico_valor('amount', to_jsonb(b.amount)), ', ')
       into v_bloq
       from public.bank_charges b
-     where b.status in ('pending', 'registered')
+     where b.status in ('pending', 'registered', 'overdue')
        and b.receivable_id in (select (x ->> 'id')::uuid from jsonb_array_elements(v_rec -> 'alteradas') x);
     if v_bloq is not null then
       raise exception 'Há % registrado no banco numa conta desta OS: cancele-o antes.', v_bloq using errcode = 'P0001';
@@ -1103,7 +1205,12 @@ begin
                   from jsonb_array_elements(v_itens) i),
       'total_antes', v_g0, 'total_depois', v_g1, 'recebiveis', v_res -> 'recebiveis',
       'desconto', v_val -> 'desconto', 'imposto', v_val -> 'imposto', 'comissao', v_val -> 'comissao',
-      'respostas', v_resp));
+      'respostas', v_resp,
+      -- revisão F2: o que o dono viu de perda no cartão (aviso com perda real, assinatura que cai) também entra
+      'perda_real', v_res -> 'perda_real', 'pede_nova_assinatura', v_res -> 'pede_nova_assinatura',
+      'perdas', (select coalesce(jsonb_agg(t.tipo order by t.tipo), '[]'::jsonb)
+                   from (select distinct a ->> 'tipo' as tipo from jsonb_array_elements(v_avisos) a
+                          where (a ->> 'perda_real')::boolean) t)));
     v_res := v_res || jsonb_build_object('hash', v_hash);
 
     if p_simular or jsonb_array_length(v_perguntas) > 0 then
@@ -1114,6 +1221,8 @@ begin
       raise exception '% mudou depois do pedido. Consulte de novo.', v_doc using errcode = 'P0001';
     end if;
     v_versao := private.documento_versionar(v_os, 'item cancelado');
+    perform set_config('marineflow.historico_motivo', '', true);   -- revisão F2: outra escrita na transação não herda
+    perform set_config('marineflow.historico_ator', '', true);
     v_gravou := true;
   exception when sqlstate 'MF001' then
     null;   -- simulação ou pergunta em aberto: tudo desfeito; v_res guarda o que aconteceria
@@ -1162,6 +1271,7 @@ declare
   v_gravou boolean := false;
 begin
   v_ator := private._os_item_quem_pode(p_autor, 'Só administrador e financeiro reativam item.');
+  p_simular := coalesce(p_simular, true);   -- revisão F2: nulo é simular
 
   -- G3
   if p_itens is null or cardinality(p_itens) = 0 or cardinality(p_itens) > 30 then
@@ -1194,6 +1304,17 @@ begin
   for v_id in select x from unnest(p_itens) x order by x loop
     perform private._item_cancelado_trava(v_id);
   end loop;
+  -- Ordem das travas (revisão F2): as peças vivas que voltam ao serviço reativado (o kit) antes de contas e OS
+  perform 1 from public.service_order_parts p
+   where p.service_order_id = v_os and p.service_order_service_id is null
+     and (p.id in (select (e #>> '{}')::uuid
+                     from private.itens_cancelados_retrato r,
+                          jsonb_array_elements(coalesce(r.dependentes -> 'religar' -> 'pecas_do_servico', '[]'::jsonb)) e
+                    where r.item_id = any (p_itens) and r.reativado_em is null and r.apagado_em is null)
+          or exists (select 1 from private.itens_cancelados_retrato r
+                      where r.item_id = p.id and r.tipo = 'peca' and r.reativado_em is not null
+                        and (r.linha ->> 'service_order_service_id')::uuid = any (p_itens)))
+   order by p.id for update;
   perform 1 from public.receivables r
     where r.service_order_id = v_os and r.status is distinct from 'cancelled' order by r.id for update;
   select * into v_so from public.service_orders where id = v_os for no key update;
@@ -1252,7 +1373,7 @@ begin
                       || ' de ' || private.historico_valor('amount', to_jsonb(b.amount)), ', ')
       into v_bloq
       from public.bank_charges b
-     where b.status in ('pending', 'registered')
+     where b.status in ('pending', 'registered', 'overdue')   -- o vencido ainda é pagável (revisão F2)
        and b.receivable_id in (select (x ->> 'id')::uuid from jsonb_array_elements(v_rec -> 'alteradas') x);
     if v_bloq is not null then
       raise exception 'Há % registrado no banco numa conta desta OS: cancele-o antes.', v_bloq using errcode = 'P0001';
@@ -1287,7 +1408,12 @@ begin
                   from jsonb_array_elements(v_itens) i),
       'total_antes', v_g0, 'total_depois', v_g1, 'recebiveis', v_res -> 'recebiveis',
       'desconto', v_val -> 'desconto', 'imposto', v_val -> 'imposto', 'comissao', v_val -> 'comissao',
-      'respostas', v_resp));
+      'respostas', v_resp,
+      -- revisão F2: o que o dono viu de perda no cartão (aviso com perda real, assinatura que cai) também entra
+      'perda_real', v_res -> 'perda_real', 'pede_nova_assinatura', v_res -> 'pede_nova_assinatura',
+      'perdas', (select coalesce(jsonb_agg(t.tipo order by t.tipo), '[]'::jsonb)
+                   from (select distinct a ->> 'tipo' as tipo from jsonb_array_elements(v_avisos) a
+                          where (a ->> 'perda_real')::boolean) t)));
     v_res := v_res || jsonb_build_object('hash', v_hash);
 
     if p_simular or jsonb_array_length(v_perguntas) > 0 then
@@ -1297,6 +1423,8 @@ begin
       raise exception '% mudou depois do pedido. Consulte de novo.', v_doc using errcode = 'P0001';
     end if;
     v_versao := private.documento_versionar(v_os, 'item reativado');
+    perform set_config('marineflow.historico_motivo', '', true);   -- revisão F2: outra escrita na transação não herda
+    perform set_config('marineflow.historico_ator', '', true);
     v_gravou := true;
   exception when sqlstate 'MF001' then
     null;
@@ -1352,6 +1480,7 @@ begin
           'Motivo do item cancelado' || case p_via when 'assistente' then ' (pelo assistente)' else ' (pela tela)' end,
           'service_orders', v_c.service_order_id, v_ator, v_ctx.origem, true);
   perform set_config('marineflow.historico_interno', '', true);
+  perform set_config('marineflow.historico_ator', '', true);   -- revisão F2
 
   return jsonb_build_object('item', p_item, 'nome', v_c.nome, 'de', v_c.motivo, 'motivo', v_motivo, 'mudou', true,
     'documento', (select so.service_order_number from public.service_orders so where so.id = v_c.service_order_id));
@@ -1380,6 +1509,7 @@ declare
   v_gravou boolean := false;
 begin
   v_ator := private._os_item_quem_pode(p_autor, 'Só administrador e financeiro excluem item cancelado.');
+  p_simular := coalesce(p_simular, true);   -- revisão F2: nulo é simular
   if p_via is null or p_via not in ('tela', 'assistente') then
     raise exception 'Por onde veio o pedido: tela ou assistente.' using errcode = '22023';
   end if;
@@ -1425,6 +1555,7 @@ begin
       raise exception using errcode = 'MF001', message = 'simulação';
     end if;
     v_versao := private.documento_versionar(v_c.service_order_id, 'item cancelado excluído');
+    perform set_config('marineflow.historico_ator', '', true);   -- revisão F2
     v_gravou := true;
   exception when sqlstate 'MF001' then
     null;
@@ -1568,7 +1699,14 @@ begin
         for v_item in select x - array['produto', 'sku'] from jsonb_array_elements(coalesce(v_alvo -> v_lista, '[]'::jsonb)) x loop
           v_atual := null;
           execute format('select to_jsonb(t) from public.%I t where t.id = $1', v_tab) into v_atual using (v_item ->> 'id')::uuid;
-          if v_atual is null then
+          if v_atual is null
+             and not exists (select 1 from public.service_order_itens_cancelados c where c.id = (v_item ->> 'id')::uuid)
+             and exists (select 1 from private.itens_cancelados_retrato x
+                          where x.item_id = (v_item ->> 'id')::uuid and x.apagado_em is not null) then
+            -- Item cancelado (revisão F2): cancelado e depois excluído de vez; voltar pela versão o traria VIVO (cobrando)
+            v_conf := v_conf || jsonb_build_object('item', private.historico_item(v_tab, (v_item ->> 'id')::uuid, null, v_item),
+              'motivo', 'foi cancelado e depois excluído de vez: não volta pela versão (inclua de novo, se precisar)');
+          elsif v_atual is null then
             v_falha := private.historico_aplicar_insert(v_tab, v_item || jsonb_build_object('service_order_id', v_so.id));
             if v_falha is not null then
               v_conf := v_conf || jsonb_build_object('item', private.historico_item(v_tab, (v_item ->> 'id')::uuid, null, v_item),
@@ -1584,6 +1722,17 @@ begin
           end if;
         end loop;
       end loop;
+
+      -- Item cancelado (revisão F2): o riscado da versão que hoje sumiu (excluído de vez, ou reativado e apagado) não volta
+      -- por aqui; vira conflito com a frase, em vez de "Nada a mudar".
+      select v_conf || coalesce(jsonb_agg(jsonb_build_object(
+               'item', case x ->> 'tipo' when 'peca' then 'Peça' else 'Serviço' end || ' "' || coalesce(x ->> 'nome', 'sem nome') || '"',
+               'motivo', 'estava cancelado nessa versão e hoje não está mais no documento: o riscado não volta por aqui')), '[]'::jsonb)
+        into v_conf
+        from jsonb_array_elements(coalesce(v_alvo -> 'cancelados', '[]'::jsonb)) x
+       where not exists (select 1 from public.service_order_itens_cancelados c where c.id = (x ->> 'id')::uuid)
+         and not exists (select 1 from public.service_order_services s where s.id = (x ->> 'id')::uuid)
+         and not exists (select 1 from public.service_order_parts p where p.id = (x ->> 'id')::uuid);
 
       -- 3. o que não existia na versão sai (peças antes dos serviços), avisando o que vai junto
       for v_tab, v_lista in select * from (values ('service_order_parts', 'pecas'), ('service_order_services', 'servicos')) as t(a, b) loop
@@ -1634,6 +1783,10 @@ begin
         end if;
 
         if v_ev.action = 'update' then
+          if v_atual is null and exists (select 1 from public.service_order_itens_cancelados c where c.id = v_ev.record_id) then
+            v_conf := v_conf || jsonb_build_object('item', v_nome, 'motivo', 'está cancelado: reative o item antes de desfazer esta mudança');
+            continue;
+          end if;
           if v_atual is null then
             v_conf := v_conf || jsonb_build_object('item', v_nome, 'motivo', 'o item foi removido depois');
             continue;
@@ -1661,6 +1814,11 @@ begin
           end loop;
           perform private.historico_aplicar_update(v_ev.table_name, v_ev.record_id, v_ev.previous_value, v_cols);
         elsif v_ev.action = 'insert' then
+          if v_atual is null and exists (select 1 from public.service_order_itens_cancelados c where c.id = v_ev.record_id) then
+            v_conf := v_conf || jsonb_build_object('item', v_nome,
+              'motivo', 'está cancelado (riscado no documento): para tirá-lo de vez, use Excluir de vez');
+            continue;
+          end if;
           if v_atual is null then
             continue;   -- já não existe: nada a desfazer
           end if;
@@ -1685,7 +1843,9 @@ begin
           end if;
           -- Item cancelado (F2): "excluir de vez" grava um 'delete' do item; desfazê-lo traria o item de volta VIVO
           -- (cobrando), não riscado. Não volta: inclua o item de novo, se for o caso.
+          -- (revisão F2: só o evento do próprio "Excluir de vez"; um delete comum do mesmo item segue desfazível)
           if v_ev.table_name in ('service_order_services', 'service_order_parts')
+             and v_ev.reason like 'Item cancelado excluído de vez%'
              and exists (select 1 from private.itens_cancelados_retrato x
                           where x.item_id = v_ev.record_id and x.apagado_em is not null) then
             v_conf := v_conf || jsonb_build_object('item', v_nome, 'motivo',
@@ -1855,7 +2015,7 @@ end $function$
 
 ;
 
--- public.os_para_agrupar(uuid,uuid,uuid,uuid[]): pode_desagrupar = false com item cancelado depois de agrupar (helper único)
+-- public.os_para_agrupar(uuid,uuid,uuid,uuid[]): desagrupar_pendente (frase) com item cancelado depois de agrupar (helper único); pode_desagrupar segue a guarda do Cancelar
 CREATE OR REPLACE FUNCTION public.os_para_agrupar(p_vessel_id uuid, p_client_id uuid DEFAULT NULL::uuid, p_autor uuid DEFAULT NULL::uuid, p_incluir uuid[] DEFAULT NULL::uuid[])
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -2023,9 +2183,13 @@ begin
                'total', coalesce(so.grand_total, 0),
                'origens', (select jsonb_agg(x.numero order by x.ordem)
                              from public.orcamento_agrupamento_origens x where x.agrupamento_id = g.id),
-               'pode_desagrupar', d.motivo is null and k.cancelados is null,
-               'motivo', coalesce(d.motivo, 'tem item cancelado depois de agrupar (' || k.cancelados
-                                            || '): reative o item antes de desagrupar')
+               'pode_desagrupar', d.motivo is null,
+               'motivo', d.motivo,
+               -- Item cancelado (F2, revisão): pode_desagrupar segue a régua da guarda do Cancelar da agrupada (a tela
+               -- esconde o Cancelar e mostra o Desagrupar); o cancelado depois de agrupar vai aqui, frase inteira com o número
+               'desagrupar_pendente', case when d.motivo is null and k.cancelados is not null
+                                           then so.service_order_number || ' tem item cancelado depois de agrupar (' || k.cancelados
+                                                || '): reative o item antes de desagrupar.' end
              ) as item
         from public.orcamento_agrupamentos g
         join public.service_orders so on so.id = g.agrupado_id
@@ -2721,6 +2885,7 @@ declare
   -- Item cancelado (F2, 3.5): só a porta liga; fora dela a conta zerada continua recusando (MF003)
   v_zerar boolean := coalesce(current_setting('marineflow.recebivel_zerado', true), '') = 'cancelar';
   v_canc boolean[];
+  v_fechadas integer;
 begin
   select so.grand_total into v_novo from public.service_orders so where so.id = p_os;
   if not found then
@@ -2767,7 +2932,10 @@ begin
 
   if v_ids is null then
     -- Nada a redistribuir. Total maior que as contas numa OS com cobertura completa: falta cobrança.
-    if v_vivas > 0 and v_completa and v_novo > v_soma + 0.01 then
+    -- (revisão F2: também sem conta viva quando a OS já teve conta — todas canceladas, ex.: o item cancelado levou a única)
+    if (v_vivas > 0 and v_completa
+        or v_vivas = 0 and exists (select 1 from public.receivables r where r.service_order_id = p_os))
+       and v_novo > v_soma + 0.01 then
       v_avisos := jsonb_build_array(format(
         'O total subiu e não há conta em aberto: faltam %s sem cobrança. Crie a cobrança.',
         private.historico_valor('amount', to_jsonb(round(v_novo - v_soma, 2)))));
@@ -2788,6 +2956,12 @@ begin
   end if;
 
   if not v_parcial_ok then
+    if not v_completa then
+      -- (revisão F2) a OS cobria só parte do total com contas; agora as contas cobrem o total novo inteiro
+      v_avisos := v_avisos || to_jsonb(format(
+        'as contas cobriam %s de %s (o resto vencia na conclusão); agora cobrem o novo total inteiro: se o total voltar a subir, a diferença entra nas contas em aberto, não na conclusão',
+        private.historico_valor('amount', to_jsonb(v_soma)), private.historico_valor('grand_total', to_jsonb(v_antes))));
+    end if;
     v_alvo := v_novo - v_quit;
     select coalesce(sum(x), 0) into v_acum from unnest(v_piso) x;
     v_alvo := greatest(v_alvo, v_acum);   -- nunca abaixo da soma dos pisos: o último não fica negativo
@@ -2884,6 +3058,18 @@ begin
       when v_piso[i] > 0 then 'partially_paid'
       when v_st[i] = 'overdue' then 'overdue'
       else 'pending' end;
+    if v_status = 'paid' then
+      update public.collections c
+         set status = 'cancelled',
+             notes = concat_ws(E'\n', nullif(btrim(c.notes), ''),
+                               '[' || to_char((now() at time zone 'America/Sao_Paulo')::date, 'DD/MM')
+                               || '] Cancelada sem pagamento: a conta ficou quitada com o que o cliente já tinha pago (o valor dela caiu).')
+       where c.receivable_id = v_ids[i] and c.status in ('pending', 'sent', 'viewed', 'overdue', 'disputed');
+      get diagnostics v_fechadas = row_count;
+      if v_fechadas > 0 then
+        v_avisos := v_avisos || to_jsonb(format('a cobrança aberta de "%s" foi cancelada: a conta ficou quitada com o que o cliente já pagou', v_desc[i]));
+      end if;
+    end if;
     update public.receivables
        set amount = v_novos[i],
            balance_amount = greatest(v_novos[i] - v_piso[i], 0),
@@ -2932,7 +3118,7 @@ end $function$
 ;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270304130000', 'item_cancelado_f2_porta')
+values ('20270305110000', 'item_cancelado_f2_porta')
 on conflict do nothing;
 
 reset lock_timeout;
