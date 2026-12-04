@@ -153,6 +153,7 @@ import { TravelDialog } from './service-order/travel-dialog';
 import { FinancialSection } from './service-order/financial-section';
 import { textoDaRevisao, useRevisaoDoDocumento } from '@/hooks/use-revisao-do-documento';
 import { clienteJaViuODocumento } from '@/lib/item-cancelado';
+import { releituraVemDaPorta } from '@/hooks/use-item-cancelado';
 export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const navigate = useNavigate();
   const { t, formatCurrency, formatDateTime, formatDate } = useI18n();
@@ -689,6 +690,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const { data: situacaoDaRevisao } = useRevisaoDoDocumento(isNew ? undefined : orderId, salvoEm);
   const revisaoNaTela = textoDaRevisao(situacaoDaRevisao);
   const ultimoSalvoRef = useRef<string | null>(null);
+  /** A releitura que acabou de chegar veio da porta do item cancelado e a tela estava salva: absorver como gravada. */
+  const absorverReleituraDaPortaRef = useRef(false);
   const bottomSaveRef = useRef<HTMLDivElement | null>(null);
   const [topVisible, setTopVisible] = useState(true);
   const [bottomVisible, setBottomVisible] = useState(false);
@@ -830,7 +833,17 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         card_fee_passthrough_enabled: (d as any).card_fee_passthrough_enabled || false,
         signed_at: d.signed_at || '',
       };
-      setForm((local) => mesclarReleitura(anterior?.form ?? null, local, remoto));
+      // Item cancelado (F4, revisão): a releitura depois da porta traz comissão/desconto/imposto que o BANCO refez. Se a
+      // tela não tinha edição pendente, o que chega é "o que está gravado" — o salvamento automático não pode tratá-lo
+      // como mexida da pessoa (regravaria a OS e rodaria recalcTotals → updateReceivableFromSO sobre as parcelas que a
+      // porta acertou). Com edição pendente, nada muda: ela segue para o salvamento automático, como sempre.
+      const daPorta = releituraVemDaPorta(d.id)
+        && (ultimoSalvoRef.current === null || assinaturaDe(montarPayload()) === ultimoSalvoRef.current);
+      setForm((local) => {
+        const novo = mesclarReleitura(anterior?.form ?? null, local, remoto);
+        if (daPorta) absorverReleituraDaPortaRef.current = novo !== local;
+        return novo;
+      });
 
       const parcelas: number | null = (d as any).card_installments || null;
       if (parcelas) {
@@ -2083,6 +2096,15 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     return () => clearTimeout(t);
   }, [salvarAutomatico, isNew, isLoading]);
 
+  // Item cancelado (F4, revisão): a releitura que a porta gravou vira o "já está gravado" (ver o efeito de orderData).
+  // Roda no mesmo commit em que o form mesclado chega, antes do temporizador de 1,5 s disparar.
+  useEffect(() => {
+    if (!absorverReleituraDaPortaRef.current) return;
+    absorverReleituraDaPortaRef.current = false;
+    ultimoSalvoRef.current = assinaturaDe(montarPayload());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form]);
+
   if (isLoading) return <div className="space-y-4">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-20 w-full" />)}</div>;
 
 
@@ -2717,6 +2739,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         isNew={isNew}
         orderId={orderId}
         statusDaOS={orderData?.status ?? null}
+        invoicingStatus={(orderData as any)?.invoicing_status ?? null}
         isLocked={isLocked}
         mergedIntoId={orderData?.merged_into_id ?? null}
         clienteViuODocumento={clienteViuODocumento}
@@ -2765,6 +2788,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
         isNew={isNew}
         orderId={orderId}
         statusDaOS={orderData?.status ?? null}
+        invoicingStatus={(orderData as any)?.invoicing_status ?? null}
         isLocked={isLocked}
         mergedIntoId={orderData?.merged_into_id ?? null}
         clienteViuODocumento={clienteViuODocumento}
