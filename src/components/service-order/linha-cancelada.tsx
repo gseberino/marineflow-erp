@@ -1,7 +1,8 @@
 /**
  * A linha cancelada a pedido do cliente, na tela da OS (F3 do item cancelado, 04/12/2026).
  *
- * SÓ LEITURA: sem lápis, sem 3 pontinhos, sem desconto — reativar e excluir de vez chegam na F4. Fica no lugar em que
+ * Sem lápis e sem desconto: a linha não se edita. Os botões (F4) chegam por `acoes` — "Reativar" à vista e, no menu,
+ * "Dizer o motivo" e "Excluir de vez"; sem `acoes` (técnico, OS travada) a linha é só leitura. Fica no lugar em que
  * estava (a lista intercala pela ordem `created_at`/`ordem_em`), com o número fixo quando é serviço (IC-05): nome,
  * quantidade e valores riscados; o selo "cancelado" fora do trecho riscado e fora do truncate (shrink-0), para o
  * nome longo não o esconder. Embaixo, "Cancelado em dd/mm/aaaa · motivo" — o motivo só aqui, na tela do escritório
@@ -33,7 +34,7 @@ export function SeloCancelado() {
 }
 
 export function LinhaCancelada({
-  item, numero, formatCurrency, unidade, larguraDaUnidade = 'w-20', colunaDeAcoes = true, semValores = false,
+  item, numero, formatCurrency, unidade, larguraDaUnidade = 'w-20', colunaDeAcoes = true, semValores = false, acoes,
 }: {
   item: ItemCancelado;
   /** O número fixo do serviço (só serviço). */
@@ -47,6 +48,8 @@ export function LinhaCancelada({
   colunaDeAcoes?: boolean;
   /** Técnico: sem R$ e sem motivo. */
   semValores?: boolean;
+  /** Os botões da linha cancelada (F4): Reativar e o menu. Sem eles, só leitura. */
+  acoes?: ReactNode;
 }) {
   return (
     <div className="border-b last:border-0 bg-muted/20" data-item-cancelado={item.id}>
@@ -76,7 +79,9 @@ export function LinhaCancelada({
             <div className="w-28 text-right font-semibold line-through">{formatCurrency(Number(item.total) || 0)}</div>
           </>
         )}
-        {colunaDeAcoes && <div className="w-16 shrink-0" aria-hidden />}
+        {acoes
+          ? <div className="shrink-0">{acoes}</div>
+          : colunaDeAcoes && <div className="w-16 shrink-0" aria-hidden />}
       </div>
     </div>
   );
