@@ -21,6 +21,8 @@ interface PartsSectionProps {
   orderId?: string;
   /** Item cancelado (F4): a situação GRAVADA da OS, a trava da tela e a origem de agrupamento — quando o Cancelar some. */
   statusDaOS?: string | null;
+  /** O faturamento gravado: com nota emitida a porta recusa, e o Cancelar some como ela. */
+  invoicingStatus?: string | null;
   isLocked?: boolean;
   mergedIntoId?: string | null;
   /** O cliente já recebeu o documento: o "Excluir" lembra que recusa se registra com Cancelar. */
@@ -59,12 +61,12 @@ export function PartsSection(props: PartsSectionProps) {
     addNewPartCard, cancelPartCard, handleConfirmNewPartCard, handleConfirmEditPart,
     startEditPersistedPart, applyQuickDiscountToPart,
     updatePartLine, removePart, addPart,
-    statusDaOS, isLocked, mergedIntoId, clienteViuODocumento = false,
+    statusDaOS, invoicingStatus, isLocked, mergedIntoId, clienteViuODocumento = false,
   } = props;
   const { t, formatCurrency } = useI18n();
   // Item cancelado (F4): cancelar no menu da linha (com o interruptor ligado); reativar, motivo e excluir de vez na
   // linha cancelada.
-  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, isLocked, mergedIntoId });
+  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, invoicingStatus, isLocked, mergedIntoId });
   // Excluir peça ia num clique, sem confirmar (inventário de 03/10/2026): agora no menu, confirmado.
   const { pedir, dialogo } = useConfirmacao();
   // Item cancelado (F3): a peça cancelada a pedido do cliente fica na lista, riscada, no lugar e sem botão.
@@ -199,7 +201,7 @@ export function PartsSection(props: PartsSectionProps) {
                       titulo: `Excluir ${opts.name}?`,
                       descricao: opts.isDraft
                         ? 'O item sai do rascunho.'
-                        : `O item sai da OS e o total é recalculado.${clienteViuODocumento ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
+                        : `O item sai da OS e o total é recalculado.${clienteViuODocumento && itemCancelado.podeCancelar ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
                       confirmar: 'Excluir',
                       acao: opts.onDelete,
                     }),
