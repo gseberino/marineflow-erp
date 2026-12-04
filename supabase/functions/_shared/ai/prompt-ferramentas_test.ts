@@ -154,7 +154,10 @@ NAO_SAO_TOOLS.add("cobrado_a_mao_em");
 /** A conversa dos comprovantes ligada (F2): as linhas dos CMPs só entram no prompt assim. */
 const CONVERSA_LIGADA = { comprovante_fluxo: "dono", comprovante_conversa: "on" };
 
-function textoDoPrompt(settings: Record<string, string> = CONVERSA_LIGADA): string {
+/** Item cancelado (F5): o bloco "TIRAR um item" só entra ligado; o padrão daqui liga, para as regras de nomes cobrirem. */
+const TUDO_LIGADO = { ...CONVERSA_LIGADA, item_cancelado: "on" };
+
+function textoDoPrompt(settings: Record<string, string> = TUDO_LIGADO): string {
   // Os dois canais: o bloco estável é o mesmo, mas o volátil do WhatsApp tem texto próprio. Com a
   // conversa dos comprovantes ligada (o padrão aqui), entram também as linhas dos CMPs.
   return (["panel", "whatsapp"] as const)
@@ -287,6 +290,22 @@ Deno.test("update_supplier grava display_name de fato (o patch chega no UPDATE)"
   }) as { ok: boolean; alterado: Record<string, { de: unknown; para: unknown }> };
   assertEquals(updates, [{ display_name: "Nautimar" }]);
   assertEquals(r.alterado.display_name, { de: null, para: "Nautimar" });
+});
+
+// Item cancelado, F5 (revisão, 04/12/2026): desligado (ou sem a chave), "o cliente não quer X" segue a rota de antes
+// (remover) — nem o nome da ferramenta aparece, para o modelo não gastar uma ida e uma pergunta a mais.
+Deno.test("prompt: o bloco de cancelar item só entra com item_cancelado ligado; desligado, é o 'Remover' de antes", () => {
+  for (const settings of [CONVERSA_LIGADA, { ...CONVERSA_LIGADA, item_cancelado: "off" }] as Array<Record<string, string>>) {
+    const texto = textoDoPrompt(settings);
+    assertEquals(texto.includes("cancelar_item_do_orcamento"), false, JSON.stringify(settings));
+    assertEquals(texto.includes("TIRAR um item"), false, JSON.stringify(settings));
+    assertStringIncludes(texto, "   - Remover → remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id].");
+  }
+  const ligado = textoDoPrompt();
+  assertStringIncludes(ligado, "   - TIRAR um item: escolha pelo PORQUÊ, nunca pelo hábito.");
+  assertStringIncludes(ligado, "O cliente recusou (\"não quer a bateria\"");
+  assertStringIncludes(ligado, "→ cancelar_item_do_orcamento com reativar: true.");
+  assertEquals(ligado.includes("   - Remover → remove_service_order_item"), false);
 });
 
 // Comprovantes (F2, revisão de 11/10/2026): com a conversa desligada, ou em sombra, o assistente é o
@@ -482,7 +501,7 @@ Deno.test("agenda de produção (Fase 2): autonomia, pedidos viram releitura, de
 Deno.test("agenda de produção (Fase 3): concluir e entregar pelo andamento e pelas palavras; update_service_order_status não conclui", () => {
   const estavel = buildSystemBlocks(CONVERSA_LIGADA, { userName: "Teste", userRole: "admin", channel: "whatsapp" })[0].text;
   // 1. a regra geral (fora da seção da agenda): o caminho de concluir e de entregar, e o que não conclui
-  assertStringIncludes(estavel, "Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar a OS INTEIRA é cancel_service_order (um item que o cliente recusou é cancelar_item_do_orcamento).");
+  assertStringIncludes(estavel, "Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar é cancel_service_order.");
   assertEquals(estavel.includes("Concluir é pela tela"), false, "sobrou a regra antiga");
   assertEquals(estavel.includes("concluir continua pela tela"), false, "sobrou a regra antiga");
   // 2. os eventos citados existem no enum da ferramenta

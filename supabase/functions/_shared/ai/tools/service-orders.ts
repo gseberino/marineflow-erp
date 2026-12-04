@@ -201,7 +201,7 @@ function dicaDoCancelado(items: SoItens, itemId: unknown, descricao: unknown, ac
   const quem = achado.tipo === "servico" && achado.numero ? `o serviço ${achado.numero} (${achado.nome})` : `"${achado.nome}"`;
   return {
     error: `Não dá para ${acao}: ${quem} está cancelado a pedido do cliente desde ${diaMesBR(achado.cancelado_em)}. ` +
-      `Para mexer nele, ele precisa ser reativado primeiro (cancelar_item_do_orcamento com reativar: true).`,
+      `Para mexer nele, ele precisa ser reativado primeiro (cancelar_item_do_orcamento com reativar: true, se ela estiver na sua lista de ferramentas; senão, pela tela).`,
     nada_alterado: true,
     item_cancelado: { item_id: achado.id, ...(achado.numero ? { numero: achado.numero } : {}), descricao: achado.nome },
   };
@@ -485,7 +485,7 @@ async function perguntaCancelarOuApagar(db: any, soId: string, item: SoItem, car
   const soEscritorio = cargo === "admin" || cargo === "financial" ? "" : " (cancelar é com administrador ou financeiro)";
   const message = falha
     ? `Não consegui conferir se o cliente já viu o documento (${falha}). Cancelar "${descricao}" (fica riscado e dá para reativar)${soEscritorio} ou apagar de vez? Pergunte ao dono.`
-    : `${artigo} ${doc} já foi ao cliente${viu!.revisao ? ` (Rev. ${viu!.revisao})` : ""}: ${viu!.sinal}. Cancelar "${descricao}" ` +
+    : `${artigo} ${doc} ${viu!.so_emitida ? "pode já ter ido ao cliente" : "já foi ao cliente"}${viu!.revisao ? ` (Rev. ${viu!.revisao})` : ""}: ${viu!.sinal}. Cancelar "${descricao}" ` +
       `(fica riscado e dá para reativar)${soEscritorio} ou apagar de vez? Pergunte ao dono.`;
   return {
     needs_choice: true,
@@ -908,7 +908,7 @@ export const serviceOrderTools: ToolDef[] = [
   },
   {
     name: "get_service_order",
-    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento). Quando houver, itens_cancelados: o que o cliente pediu para tirar (sai riscado no documento e fora do total; o serviço cancelado guarda o numero dele, e os outros não mudam de número) — não se edita nem remove item cancelado; ele volta com cancelar_item_do_orcamento (reativar: true).",
+    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento). Quando houver, itens_cancelados: o que o cliente pediu para tirar (sai riscado no documento e fora do total; o serviço cancelado guarda o numero dele, e os outros não mudam de número) — não se edita nem remove item cancelado; ele volta com cancelar_item_do_orcamento (reativar: true) (se ela estiver na sua lista de ferramentas; senão, é pela tela).",
     input_schema: {
       type: "object",
       properties: { id: { type: "string", description: "UUID ou número (OS-00112 / ORÇ-00112)." } },
@@ -1448,7 +1448,7 @@ export const serviceOrderTools: ToolDef[] = [
   {
     name: "remove_service_order_item",
     description:
-      "Remove (APAGA) um item (produto OU serviço/material) de um orçamento/OS: é para o que foi lançado errado. O cliente recusou o item? É cancelar_item_do_orcamento (fica riscado e dá para reativar). Se o cliente já viu o documento e cancelar item estiver ligado, volta needs_choice 'cancelar ou apagar de vez?': pergunte ao dono; para apagar mesmo, chame de novo com apagar_de_vez = true. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total, margem e as contas a receber numa operação só: se o total ficaria abaixo do que o cliente já pagou, ou se o já pago cobre o novo total e a conta do saldo ficaria zerada, recusa com a frase (nada alterado) — repasse ao dono. Os campos parcelas/avisos dizem o que mudou nas contas: repasse também. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
+      "Remove (APAGA) um item (produto OU serviço/material) de um orçamento/OS: é para o que foi lançado errado. O cliente recusou o item? É cancelar_item_do_orcamento, se ela estiver na sua lista de ferramentas (fica riscado e dá para reativar). Se o cliente já viu o documento e cancelar item estiver ligado, volta needs_choice 'cancelar ou apagar de vez?': pergunte ao dono; para apagar mesmo, chame de novo com apagar_de_vez = true. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total, margem e as contas a receber numa operação só: se o total ficaria abaixo do que o cliente já pagou, ou se o já pago cobre o novo total e a conta do saldo ficaria zerada, recusa com a frase (nada alterado) — repasse ao dono. Os campos parcelas/avisos dizem o que mudou nas contas: repasse também. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
     input_schema: {
       type: "object",
       properties: {
@@ -1511,7 +1511,7 @@ export const serviceOrderTools: ToolDef[] = [
   {
     name: "edit_service_order_item",
     description:
-      "Edita a quantidade e/ou o preço unitário de um item (produto OU serviço/material) de um orçamento/OS. Identifique por item_id (de get_service_order) ou por descrição (ambígua → retorna needs_choice, pergunte qual; só um número → needs_choice, nunca altera direto). Recalcula total e margem. Rejeita quantidade <= 0 (para zerar, remova o item) e preço negativo. O desconto que a linha já tem (R$) é mantido e sai do total do item; esta tool não muda desconto — para desconto no total da OS use apply_service_order_discount. As contas a receber acompanham na mesma operação; a recusa pelo já pago volta com a frase (nada alterado) e os campos parcelas/avisos dizem o que mudou nas contas — repasse ao dono. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
+      "Edita a quantidade e/ou o preço unitário de um item (produto OU serviço/material) de um orçamento/OS. Identifique por item_id (de get_service_order) ou por descrição (ambígua → retorna needs_choice, pergunte qual; só um número → needs_choice, nunca altera direto). Recalcula total e margem. Rejeita quantidade <= 0 e preço negativo. Para tirar o item, é pelo porquê: o cliente recusou → cancelar_item_do_orcamento (se estiver na sua lista de ferramentas; fica riscado e dá para reativar); cortesia (sai de graça, mas aparece) → unit_price 0 aqui; lançado errado → remove_service_order_item. O desconto que a linha já tem (R$) é mantido e sai do total do item; esta tool não muda desconto — para desconto no total da OS use apply_service_order_discount. As contas a receber acompanham na mesma operação; a recusa pelo já pago volta com a frase (nada alterado) e os campos parcelas/avisos dizem o que mudou nas contas — repasse ao dono. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
     input_schema: {
       type: "object",
       properties: {
@@ -1535,7 +1535,7 @@ export const serviceOrderTools: ToolDef[] = [
       if (args.quantity == null && args.unit_price == null && args.new_description == null) {
         return { error: "Informe ao menos quantity, unit_price ou new_description para editar." };
       }
-      if (args.quantity != null && Number(args.quantity) <= 0) return { error: "Quantidade deve ser maior que zero. Para tirar o item: o cliente recusou → cancelar_item_do_orcamento; lançado errado → remove_service_order_item." };
+      if (args.quantity != null && Number(args.quantity) <= 0) return { error: "Quantidade deve ser maior que zero. Para tirar o item: o cliente recusou → cancelar_item_do_orcamento (se estiver na sua lista); cortesia → preço 0; lançado errado → remove_service_order_item." };
       if (args.unit_price != null && Number(args.unit_price) < 0) return { error: "Preço não pode ser negativo." };
       if (!args.item_id && !args.description) return { error: "Informe item_id ou description do item a editar." };
       const guard = await assertEditableSo(sb, args.service_order_id);
@@ -1997,7 +1997,7 @@ export const serviceOrderTools: ToolDef[] = [
   },
   {
     name: "cancel_service_order",
-    description: "Cancela a OS/orçamento INTEIRO (RPC atômica): restaura estoque de peças, cancela recebíveis e pagamentos vinculados. Um item só (o cliente recusou a bateria) é cancelar_item_do_orcamento.",
+    description: "Cancela a OS/orçamento INTEIRO (RPC atômica): restaura estoque de peças, cancela recebíveis e pagamentos vinculados. Um item só (o cliente recusou a bateria) não é aqui: é cancelar_item_do_orcamento, se estiver na sua lista de ferramentas (senão, remove_service_order_item).",
     input_schema: {
       type: "object",
       properties: {

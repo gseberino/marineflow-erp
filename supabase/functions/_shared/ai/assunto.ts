@@ -39,7 +39,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
   // OS: a OS (e, no item, o serviço)
   cancel_service_order: ["service_order_id"],
   // item cancelado, F5 (04/12/2026): a OS. Um pedido novo na mesma OS substitui o cartão (o prompt manda chamar com TODOS os itens)
-  cancelar_item_do_orcamento: ["service_order_id"],
+  // Revisão da F5: cancelar e reativar são assuntos diferentes (um não derruba o cartão do outro); reativar ausente = false.
+  cancelar_item_do_orcamento: ["service_order_id", "reativar"],
   // Retorno F5 (P11.3): o orçamento e o motivo ("não, foi preço" corrige o pedido de marcar perdido)
   update_quote_status: ["id", "quote_status", "motivo_perda"],
   reopen_service_order: ["service_order_id"],
@@ -74,6 +75,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
 };
 
 function valorDoAssunto(campo: string, v: unknown): string | null {
+  // reativar (item cancelado, F5): só o "sim" conta; ausente, false e "false" são o mesmo pedido (cancelar)
+  if (campo === "reativar") return v === true || /^(true|sim)$/i.test(String(v ?? "").trim()) ? "true" : null;
   if (v == null || v === "") return null;
   if (typeof v === "object") return JSON.stringify(v);
   const texto = String(v).trim().toLowerCase();

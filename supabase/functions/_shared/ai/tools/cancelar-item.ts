@@ -17,13 +17,15 @@
 import { cargosQueContam, lerRetrato, NON_TECHNICIAN_ROLES, type Role, type ToolCtx, type ToolDef } from "./registry.ts";
 import { mensagemDoBanco } from "./lancamentos.ts";
 import { reais } from "../../papelada/texto.ts";
-import { numeroDito, ordinalDito, semAcento, temAsPalavras } from "../../linhas-da-os.ts";
+import { numeroDito, ORDINAIS, ordinalDito, semAcento, temAsPalavras, temOOrdinalNoNome } from "../../linhas-da-os.ts";
 import {
   diaMesBR, type ItemCanceladoDaOS, loadSoItems, perguntaDoNome, perguntaDoNumero, resolveSoItem, type SoItem, type SoItens,
 } from "./service-orders.ts";
-import { cancelarItemLigado } from "./item-cancelado-sinais.ts";
+import { cancelarItemLigado, cancelarItemLigadoNasSettings } from "./item-cancelado-sinais.ts";
 
 export const CANCELAR_ITEM = "cancelar_item_do_orcamento";
+export const TITULO_DO_CANCELAR = "Cancelar item do orçamento/OS";
+export const TITULO_DO_REATIVAR = "Reativar item do orçamento/OS";
 
 /** A porta só abre para administrador e financeiro (G1 da F2); o técnico nem vê a ferramenta. */
 export const CARGOS_DO_CANCELAR: Role[] = ["admin", "financial"];
@@ -204,7 +206,10 @@ export function acharParaCancelar(items: SoItens, dito: string): Achado {
   return comInstrucao(perguntaDoNome(items, dito, "cancelar"));
 }
 
-/** Um item a reativar: tem de estar entre os cancelados. O número fixo do serviço cancelado vale direto. */
+/**
+ * Um item a reativar: tem de estar entre os cancelados. Número sozinho (ou ordinal) PERGUNTA, como no remover, no editar e
+ * no cancelar (regra c-4 da F3): o "2" pode ser o do cartão da proposta, e "o quarto" pode ser o cômodo.
+ */
 export function acharParaReativar(items: SoItens, dito: string): Achado {
   const cancelados = items.cancelados ?? [];
   if (!cancelados.length) return recusa("Este orçamento/OS não tem item cancelado para reativar.");
@@ -217,11 +222,20 @@ export function acharParaReativar(items: SoItens, dito: string): Achado {
     if (vivo) return recusa(`"${descricaoDoVivo(vivo)}" não está cancelado: continua no documento.`);
     return recusa(`O item_id ${dito} não é deste orçamento/OS. Releia os itens com get_service_order (itens_cancelados).`);
   }
-  const n = numeroDito(dito) ?? ordinalDito(dito);
+  const numero = numeroDito(dito);
+  const ordinal = numero === null ? ordinalDito(dito) : null;
+  const n = numero ?? ordinal;
   if (n !== null) {
     const c = cancelados.find((x) => x.tipo === "servico" && x.numero === n);
-    if (c) return { id: c.id };
-    return escolha(`Não há serviço ${n} cancelado. Os cancelados: ${lista}. Qual reativar?`, opcoes);
+    const peloNome = ordinal === null ? [] : cancelados.filter((x) => x !== c && temOOrdinalNoNome(x.nome, ordinal));
+    if (!c && !peloNome.length) return escolha(`Não há serviço ${n} cancelado. Os cancelados: ${lista}. Qual reativar?`, opcoes);
+    const doNumero = c ? `o serviço ${n} da via ("${c.nome}", cancelado)` : `nenhum serviço ${n} cancelado`;
+    const message = peloNome.length
+      ? `"${dito}" pode ser ${doNumero} ou o que tem "${ORDINAIS[n - 1]}" no nome: ${peloNome.map(descricaoDoCancelado).join("; ")}. ` +
+        "Pergunte ao dono qual reativar e passe o item_id — não reative sem a confirmação."
+      : `"${dito}" é só um número. O serviço ${n} da via cancelado é "${c!.nome}" — é esse que é para reativar? ` +
+        "Confirme com o dono e passe o item_id.";
+    return escolha(message, [...(c ? [c] : []), ...peloNome].map(opcaoDoCancelado));
   }
   const porNome = canceladosPeloNome(cancelados, dito);
   if (porNome.length === 1) return { id: porNome[0].id };
@@ -237,18 +251,47 @@ export function acharParaReativar(items: SoItens, dito: string): Achado {
 
 // deno-lint-ignore no-explicit-any
 type Simulacao = Record<string, any>;
+type Respostas = Record<string, string | boolean>;
+
+/** Uma resposta do dono que o banco perguntou: a pergunta e a opção escolhida, em palavras de gente (para o cartão). */
+export interface RespostaDoDono { chave: string; pergunta: string; escolha: string }
+
 export type Preparo =
-  | { pronto: true; p: PedidoDeCancelar; ids: string[]; s: Simulacao }
+  | {
+    pronto: true;
+    p: PedidoDeCancelar;
+    ids: string[];
+    s: Simulacao;
+    /** Só as respostas que o banco perguntou (as que vão à porta e ao retrato). */
+    respostas: Respostas;
+    respondidas: RespostaDoDono[];
+    /** As chaves que o modelo mandou sem o banco perguntar: descartadas, e o cartão diz. */
+    ignoradas: string[];
+    /** O número fixo (vitrine) de cada serviço escolhido: o cartão e a mensagem do "sim" (fora do hash). */
+    numeros: Record<string, number>;
+  }
   | { pronto: false; resultado: Record<string, unknown> };
 
-function argumentosDaPorta(p: PedidoDeCancelar, ids: string[], simular: boolean, hash: string | null, autor: string | null) {
+function argumentosDaPorta(p: PedidoDeCancelar, ids: string[], simular: boolean, hash: string | null, autor: string | null, respostas: Respostas) {
   return p.reativar
-    ? { p_itens: ids, p_respostas: p.respostas, p_simular: simular, p_conferir: hash, p_via: "assistente", p_autor: autor }
+    ? { p_itens: ids, p_respostas: respostas, p_simular: simular, p_conferir: hash, p_via: "assistente", p_autor: autor }
     : {
-      p_itens: ids, p_motivo: p.motivo, p_respostas: p.respostas, p_simular: simular, p_conferir: hash, p_via: "assistente",
+      p_itens: ids, p_motivo: p.motivo, p_respostas: respostas, p_simular: simular, p_conferir: hash, p_via: "assistente",
       p_autor: autor,
     };
 }
+
+/** As respostas em palavras de gente, quando o sistema não perguntou (a linha "não valem" do cartão). */
+const ASSUNTO_DA_RESPOSTA: Record<string, string> = {
+  peca_usada: "se a peça já foi usada",
+  levar_pecas: "se as peças ligadas saem junto",
+  desconto: "como fica o desconto",
+  imposto: "como fica o imposto",
+  comissao: "como fica a comissão",
+};
+
+/** Quantas simulações, no máximo, para o banco perguntar tudo (levar_pecas abre peca_usada; uma por rodada). */
+const MAX_RODADAS = 6;
 
 /** A frase do banco numa linha, sem o "Nada foi alterado." do fim (quem chama acrescenta o dele). */
 function fraseDoBanco(error: unknown): string {
@@ -259,6 +302,8 @@ interface PerguntaDoBanco {
   chave?: string;
   pergunta?: string;
   opcoes?: Array<{ valor?: unknown; texto?: string; valor_em_reais?: number | null }>;
+  /** O porquê de uma opção só servir (ex.: só "manter" o imposto passa no piso do já pago). */
+  dica?: string;
 }
 
 /** precisa_responder → needs_choice em palavras de gente (a chave fica só para a nova chamada). */
@@ -267,7 +312,7 @@ export function perguntasParaODono(s: Simulacao, p: PedidoDeCancelar): Record<st
   const doc = texto(s?.documento) || "o documento";
   const frases = perguntas.map((q) => {
     const opcoes = (q.opcoes ?? []).map((o) => `"${o.texto ?? String(o.valor)}"${o.valor_em_reais != null ? ` (${reais(num(o.valor_em_reais))})` : ""}`);
-    return `${umaLinha(q.pergunta)} ${opcoes.join(" ou ")}`.trim();
+    return `${umaLinha(q.pergunta)} ${opcoes.join(" ou ")}${q.dica ? ` (${umaLinha(q.dica)})` : ""}`.trim();
   });
   return {
     needs_choice: true,
@@ -277,6 +322,7 @@ export function perguntasParaODono(s: Simulacao, p: PedidoDeCancelar): Record<st
     perguntas: perguntas.map((q) => ({
       chave: q.chave,
       pergunta: umaLinha(q.pergunta),
+      ...(q.dica ? { dica: umaLinha(q.dica) } : {}),
       opcoes: (q.opcoes ?? []).map((o) => ({
         valor: o.valor,
         texto: o.texto ?? String(o.valor),
@@ -332,10 +378,31 @@ async function preparar(db: any, p: PedidoDeCancelar, autor: string | null): Pro
     if (!ids.includes(r.id)) ids.push(r.id);
   }
   const verbo = p.reativar ? "reativar" : "cancelar";
-  const { data, error } = await db.rpc(p.reativar ? "os_item_reativar" : "os_item_cancelar", argumentosDaPorta(p, ids, true, null, autor));
-  if (error) return nao({ error: `Não dá para ${verbo}: ${fraseDoBanco(error)}. Nada foi alterado.`, nada_registrado: true });
-  if (!data || typeof data !== "object") return nao({ error: `Não consegui simular: o banco não devolveu nada. Nada foi alterado.`, nada_registrado: true });
-  const s = data as Simulacao;
+  // Resposta só vale se o BANCO perguntou (revisão da F5): simula sem nenhuma; a cada pergunta que o modelo já respondeu,
+  // aceita a resposta e simula de novo (levar_pecas abre peca_usada). O que o modelo mandou sem pergunta é descartado e
+  // o cartão diz; o que foi aceito aparece no cartão em palavras de gente e vai ao retrato (o execute manda o mesmo).
+  const respostas: Respostas = {};
+  const respondidas: RespostaDoDono[] = [];
+  let s: Simulacao = {};
+  for (let rodada = 0; ; rodada++) {
+    const { data, error } = await db.rpc(p.reativar ? "os_item_reativar" : "os_item_cancelar", argumentosDaPorta(p, ids, true, null, autor, { ...respostas }));
+    if (error) return nao({ error: `Não dá para ${verbo}: ${fraseDoBanco(error)}. Nada foi alterado.`, nada_registrado: true });
+    if (!data || typeof data !== "object") return nao({ error: `Não consegui simular: o banco não devolveu nada. Nada foi alterado.`, nada_registrado: true });
+    s = data as Simulacao;
+    const perguntas = (Array.isArray(s.precisa_responder) ? s.precisa_responder : []) as PerguntaDoBanco[];
+    const novas = perguntas.filter((q) => q.chave && q.chave in p.respostas && !(q.chave in respostas));
+    if (!novas.length) break;
+    if (rodada + 1 >= MAX_RODADAS) {
+      return nao({ error: "Não consegui simular: o sistema seguiu perguntando. Nada foi alterado; peça de novo.", nada_registrado: true });
+    }
+    for (const q of novas) {
+      const valor = p.respostas[q.chave!];
+      respostas[q.chave!] = valor;
+      const opcao = (q.opcoes ?? []).find((o) => String(o.valor) === String(valor));
+      respondidas.push({ chave: q.chave!, pergunta: umaLinha(q.pergunta), escolha: umaLinha(opcao?.texto ?? String(valor)) });
+    }
+  }
+  const ignoradas = Object.keys(p.respostas).filter((k) => !(k in respostas));
   if (Array.isArray(s.precisa_responder) && s.precisa_responder.length) return nao(perguntasParaODono(s, p));
   if (!texto(s.hash)) return nao({ error: "Não consegui simular: a simulação veio sem a marca do documento. Nada foi alterado.", nada_registrado: true });
   // O reativar não devolve o número do serviço: o cartão usa o número fixo da vitrine (IC-05). Não entra no hash.
@@ -346,7 +413,9 @@ async function preparar(db: any, p: PedidoDeCancelar, autor: string | null): Pro
     // deno-lint-ignore no-explicit-any
     s.itens = s.itens.map((i: any) => (i?.tipo === "servico" && !i.numero && numeros.has(i.id) ? { ...i, numero: numeros.get(i.id) } : i));
   }
-  return { pronto: true, p, ids, s };
+  const numerosDosItens: Record<string, number> = {};
+  for (const id of ids) if (numeros.has(id)) numerosDosItens[id] = numeros.get(id)!;
+  return { pronto: true, p, ids, s, respostas, respondidas, ignoradas, numeros: numerosDosItens };
 }
 
 // ─── o cartão do "sim" ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -377,7 +446,11 @@ function avisosDoBanco(s: Simulacao): Aviso[] {
  * que mudam, as contas a receber, a nova assinatura e os avisos (o que se perde primeiro). Recusa é UMA linha "⚠️": o
  * runAgentLoop não grava pendência (RESUMO_QUE_RESOLVE).
  */
-export function cartaoDoCancelamento(s: Simulacao, p: PedidoDeCancelar): string {
+export function cartaoDoCancelamento(
+  s: Simulacao,
+  p: PedidoDeCancelar,
+  r: { respondidas?: RespostaDoDono[]; ignoradas?: string[] } = {},
+): string {
   const doc = texto(s?.documento) || "documento";
   const linhas = [
     p.reativar
@@ -386,6 +459,11 @@ export function cartaoDoCancelamento(s: Simulacao, p: PedidoDeCancelar): string 
   ];
   for (const i of Array.isArray(s?.itens) ? s.itens : []) linhas.push(`- ${linhaDoItem(i)}`);
   if (p.motivo) linhas.push(`Motivo: ${p.motivo}`);
+  // As respostas que valem (o banco perguntou) e as que o modelo mandou sem pergunta (não valem): o dono vê o que aprova.
+  if (r.respondidas?.length) linhas.push("Respostas do dono:", ...r.respondidas.map((x) => `- ${x.pergunta} → ${x.escolha}`));
+  if (r.ignoradas?.length) {
+    linhas.push(`O sistema não perguntou ${r.ignoradas.map((k) => ASSUNTO_DA_RESPOSTA[k] ?? k).join(", ")}: essa resposta não vale e ficou de fora.`);
+  }
   const pago = num(s?.ja_pago);
   linhas.push(`Total: *${reais(num(s?.total_antes))}* → *${reais(num(s?.total_depois))}*${pago > 0 ? ` (já pago: ${reais(pago)})` : ""}`);
   for (const [rotulo, chave] of [["Desconto", "desconto"], ["Imposto", "imposto"], ["Comissão", "comissao"]] as const) {
@@ -408,7 +486,7 @@ export function cartaoDoCancelamento(s: Simulacao, p: PedidoDeCancelar): string 
 export async function resumirCancelamentoDeItem(admin: any, args: Record<string, unknown>, autor: string | null): Promise<string> {
   const r = await prepararPedido(admin, args, autor);
   if (!r.pronto) return `⚠️ ${umaLinha(r.resultado.error ?? r.resultado.message ?? "Não consegui simular o pedido. Nada foi alterado.")}`;
-  return cartaoDoCancelamento(r.s, r.p);
+  return cartaoDoCancelamento(r.s, r.p, r);
 }
 
 // ─── a ferramenta ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -458,6 +536,11 @@ export const cancelarItemTools: ToolDef[] = [
     risk: "medium",
     roles: NON_TECHNICIAN_ROLES,
     gravarSolicitante: true,
+    // Revisão da F5: com o interruptor desligado (ou sem a chave), a ferramenta não aparece ao modelo (nem pela rede) —
+    // "o cliente não quer X" segue a rota de antes (remover), sem gastar uma ida. Reativar volta a ser só pela tela.
+    ligadaPor: cancelarItemLigadoNasSettings,
+    // Cancelar e reativar são o mesmo verbo, mas o dono lê no sino/WhatsApp o que vai acontecer.
+    tituloDaPendencia: (args) => (booleano(args?.reativar) === true ? TITULO_DO_REATIVAR : TITULO_DO_CANCELAR),
     // Sem banco (o contrato do preValidar): cargo e argumentos.
     preValidar(args, ctx) {
       const semCargo = podeCancelar(args, ctx);
@@ -480,6 +563,9 @@ export const cancelarItemTools: ToolDef[] = [
         documento_id: r.s.documento_id ?? r.p.os,
         itens: r.ids,
         hash: r.s.hash,
+        // as respostas que o banco perguntou (a simulação do hash foi com elas): o execute manda as mesmas
+        respostas: r.respostas,
+        numeros: r.numeros,
         total_antes: r.s.total_antes ?? null,
         total_depois: r.s.total_depois ?? null,
       };
@@ -500,8 +586,14 @@ export const cancelarItemTools: ToolDef[] = [
           nada_alterado: true,
         };
       }
+      const respostasDoRetrato = retrato?.respostas && typeof retrato.respostas === "object" && !Array.isArray(retrato.respostas)
+        ? retrato.respostas as Respostas
+        : {};
       const db = ctx.admin ?? ctx.sb;
-      const { data, error } = await db.rpc(p.reativar ? "os_item_reativar" : "os_item_cancelar", argumentosDaPorta(p, ids, false, hash, ctx.userId || null));
+      const { data, error } = await db.rpc(
+        p.reativar ? "os_item_reativar" : "os_item_cancelar",
+        argumentosDaPorta(p, ids, false, hash, ctx.userId || null, respostasDoRetrato),
+      );
       if (error) return { error: `Nada foi alterado: ${fraseDoBanco(error)}.`, nada_alterado: true };
       const r = (data ?? {}) as Simulacao;
       if (r.gravado !== true) {
@@ -514,20 +606,31 @@ export const cancelarItemTools: ToolDef[] = [
         };
       }
       const doc = texto(r.documento) || "documento";
-      const itens = (Array.isArray(r.itens) ? r.itens : []).map(linhaDoItem);
+      // o reativar não devolve o número do serviço: o do retrato (o mesmo que o cartão mostrou)
+      const numerosDoRetrato = (retrato?.numeros && typeof retrato.numeros === "object" ? retrato.numeros : {}) as Record<string, unknown>;
+      // deno-lint-ignore no-explicit-any
+      const itens = (Array.isArray(r.itens) ? r.itens : []).map((i: any) =>
+        linhaDoItem(i?.tipo === "servico" && !i.numero && Number(numerosDoRetrato[i?.id]) > 0 ? { ...i, numero: Number(numerosDoRetrato[i.id]) } : i)
+      );
       const contas = linhasDasContas(r).map((l) => l.replace(/^- /, ""));
-      const avisos = avisosDoBanco(r).map((a) => a.texto);
+      const todosOsAvisos = avisosDoBanco(r);
+      const avisos = todosOsAvisos.map((a) => a.texto);
+      const perdas = todosOsAvisos.filter((a) => a.perda_real).map((a) => a.texto);
+      const outros = todosOsAvisos.filter((a) => !a.perda_real).map((a) => a.texto);
       const partes = [
         p.reativar ? `Reativei no ${doc}: ${itens.join("; ")}.` : `Cancelei e risquei no ${doc}: ${itens.join("; ")}.`,
         `Total ${reais(num(r.total_antes))} → ${reais(num(r.total_depois))}.`,
         contas.length ? `Contas a receber: ${contas.join("; ")}.` : "",
         r.pede_nova_assinatura === true ? "O cliente terá de assinar de novo." : "",
-        avisos.length ? `Atenção: ${avisos.join("; ")}.` : "",
+        perdas.length ? `Atenção: ${perdas.join("; ")}.` : "",
+        outros.length ? `Também: ${outros.join("; ")}.` : "",
         p.reativar ? "" : "Fica riscado no PDF e no link do cliente; dá para reativar.",
       ].filter(Boolean);
       const message = partes.join(" ");
       return {
         ok: true,
+        // o que o dono lê depois do "sim" (textoDoSim: WhatsApp, painel e conector), como no restaurar_documento
+        aviso: message,
         ...(p.reativar ? { reativado: true } : { cancelado: true }),
         documento: doc,
         itens: r.itens ?? [],

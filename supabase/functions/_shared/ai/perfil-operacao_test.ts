@@ -266,7 +266,8 @@ Deno.test("comportamento: com o perfil ligado, o modelo recebe exatamente o de a
       messages: [{ role: "user", content: [{ type: "text", text: "bom dia" }] }],
       tools: allTools,
       sessionId: "s",
-      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: {} },
+      // item cancelado ligado (F5): a ferramenta com interruptor (ToolDef.ligadaPor) só aparece assim
+      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: { item_cancelado: "on" } },
     });
   } finally {
     globalThis.fetch = original;

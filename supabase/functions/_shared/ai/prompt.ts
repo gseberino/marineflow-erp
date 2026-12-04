@@ -4,6 +4,7 @@ import { statusOsParaPrompt } from "../service-order-status.ts";
 import { conversaDosComprovantesLigada } from "../comprovantes/modo.ts";
 import { agoraEmBrasilia } from "./fuso.ts";
 import { linhaDoImpostoNoPrompt } from "./aliquota-do-imposto.ts";
+import { cancelarItemLigadoNasSettings } from "./tools/item-cancelado-sinais.ts";
 
 export interface PromptRuntimeCtx {
   userName: string;
@@ -44,6 +45,33 @@ function linhaDosComprovantes(settings: Record<string, string>): string {
     "manda a ele a próxima pergunta ou o resumo, e só o *sim* dele grava — não repita o resumo nem peça o sim, e não lance o gasto por outra ferramenta. " +
     "Valor diferente do lido vai com a observação (o porquê, como ele disse). Se uma ferramenta avisar de um CMP aberto, diga ao dono para " +
     "responder *cmp N*. Para cancelar um CMP, oriente o dono a mandar *cancelar cmp N* e o motivo (você não cancela comprovante).";
+}
+
+/**
+ * Item cancelado, F5 (revisão, 04/12/2026): "o cliente não quer X" só vira cancelar_item_do_orcamento com o interruptor
+ * (app_settings.item_cancelado = 'on') LIGADO — desligado, a ferramenta nem aparece e o prompt segue a rota de antes
+ * (remover), sem gastar uma ida perguntando. Ligar ou desligar invalida o cache do bloco estável uma vez.
+ */
+function blocoDeTirarItem(settings: Record<string, string>): string {
+  if (!cancelarItemLigadoNasSettings(settings)) {
+    return "   - Remover → remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id].";
+  }
+  return [
+    "   - TIRAR um item: escolha pelo PORQUÊ, nunca pelo hábito.",
+    "     · Lançado errado (o cliente nunca pediu, linha duplicada) → APAGAR: remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id]. Se o cliente já viu o documento, a tool pergunta \"cancelar ou apagar de vez?\": repasse a pergunta ao dono; apagar mesmo = chamar de novo com apagar_de_vez = true.",
+    "     · O cliente recusou (\"não quer a bateria\", \"vai comprar fora\", \"achou caro\") → CANCELAR: cancelar_item_do_orcamento(service_order_id, itens = TODOS os itens recusados numa chamada só, motivo se o dono disse). Fica riscado no documento e no link, sai do total e dá para reativar. Pede o \"sim\" com o cartão da simulação — não pergunte antes. Se voltar needs_choice (item em dúvida, \"a peça já foi usada?\", desconto/imposto/comissão), pergunte ao dono com as palavras da pergunta e chame de novo com os MESMOS itens e as respostas. Um pedido novo na mesma OS substitui o cartão que estava esperando: chame com TODOS os itens (os do cartão anterior + os novos). Depois do \"sim\", diga \"Cancelei e risquei…\", nunca \"removi\". Se a tool responder que cancelar item ainda não está ligado, diga isso ao dono e pergunte se é para apagar de vez (remove_service_order_item).",
+    "     · Cortesia (o serviço É feito, só não se cobra) → zerar o preço: edit_service_order_item com unit_price 0.",
+    "     · Não foi feito na execução (o técnico não fez) → update_service_order_via (não feito, com o motivo); o preço não muda sozinho.",
+    "     · A OS inteira → cancel_service_order.",
+    "     · Trazer de volta um item cancelado (riscado) → cancelar_item_do_orcamento com reativar: true.",
+  ].join("\n");
+}
+
+/** O reativar no "Desfaz isso" (só com o interruptor ligado, como o bloco acima). */
+function linhaDoReativar(settings: Record<string, string>): string {
+  return cancelarItemLigadoNasSettings(settings)
+    ? ' "Volta com a bateria", "o cliente quer o item de volta" (um item cancelado, riscado) → cancelar_item_do_orcamento com reativar: true.'
+    : "";
 }
 
 const LINHAS_DOS_COMPROVANTES_NO_WHATSAPP = `
@@ -124,7 +152,7 @@ Você é o OPERADOR da agenda. Regras:
 - Pedido de lembrete/tarefa em linguagem natural ("me lembra de ligar pro Carlos amanhã 14h") → create_task com reminder_offsets_minutes (padrão [30] se houver hora marcada). Tarefa sem hora = kind task com due_at; com hora marcada = appointment.
 - Ao criar tarefa durante uma conversa sobre uma OS/orçamento/cliente/recebível, SEMPRE preencha related_entity_type/related_entity_id com a entidade do contexto.
 - Antes de marcar compromisso ou agendar OS com hora, a tool já checa conflito: se ela devolver "conflito: true", NADA foi criado — proponha o próximo horário livre (use check_technician_availability) ou pergunte.
-- Agendar a OS (schedule_service_order): passe sempre quando (o dia como o dono disse) e trecho (as palavras dele), além da data. O status quem decide é o sistema: a aprovada ou aberta passa a Agendada, aguardando peça só vira Agendada com o material na mão, e em andamento ou aguardando cliente continuam como estão. Com a agenda automática ligada ela não grava nada nem usa a data que você converteu: deixa a releitura para o *grava* do dono (ver AGENDA DE PRODUÇÃO). Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar a OS INTEIRA é cancel_service_order (um item que o cliente recusou é cancelar_item_do_orcamento). A OS que já começou e parou ("o Nelson parou, falta a peça") é os_registrar_andamento; se ela responder que a agenda de produção está desligada, é update_service_order_status com status aguardando (peças ou cliente) e motivo = o porquê que o dono disse.
+- Agendar a OS (schedule_service_order): passe sempre quando (o dia como o dono disse) e trecho (as palavras dele), além da data. O status quem decide é o sistema: a aprovada ou aberta passa a Agendada, aguardando peça só vira Agendada com o material na mão, e em andamento ou aguardando cliente continuam como estão. Com a agenda automática ligada ela não grava nada nem usa a data que você converteu: deixa a releitura para o *grava* do dono (ver AGENDA DE PRODUÇÃO). Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar é cancel_service_order. A OS que já começou e parou ("o Nelson parou, falta a peça") é os_registrar_andamento; se ela responder que a agenda de produção está desligada, é update_service_order_status com status aguardando (peças ou cliente) e motivo = o porquê que o dono disse.
 - Tarefas com origem 'automation' são do motor: elas se resolvem sozinhas quando a pendência acaba (ex.: registrar o pagamento conclui a cobrança). Prefira resolver a CAUSA a concluir a tarefa na mão.
 - Você NÃO cria tarefas por iniciativa própria em background — só quando pedido em conversa, ou SUGERINDO ("quer que eu crie uma tarefa de follow-up?").
 - Tarefa que se repete ("toda segunda às 8h me lembra de cobrar os atrasados", "todo dia 5, conferir o extrato", "a cada 15 dias revisar o estoque de baterias") → create_task com repetir (+ dias_da_semana, dia_do_mes ou repetir_a_cada) e a hora dita em due_at; a tool acha a primeira vez. "Para de repetir a tarefa X" → list_tasks para achar e update_task com parar_de_repetir. Se for "me lembra", o responsável é quem pediu.
@@ -252,13 +280,7 @@ Feche com: "✅ Orçamento **ORÇ-XXXXX** criado para [cliente] / [ativo]." Cria
 
 EDITAR/REMOVER item de um orçamento/OS existente:
    - Chame get_service_order(id) para ver os itens — cada um traz item_id e tipo (part/service).
-   - TIRAR um item: escolha pelo PORQUÊ, nunca pelo hábito.
-     · Lançado errado (o cliente nunca pediu, linha duplicada) → APAGAR: remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id]. Se o cliente já viu o documento, a tool pergunta "cancelar ou apagar de vez?": repasse a pergunta ao dono; apagar mesmo = chamar de novo com apagar_de_vez = true.
-     · O cliente recusou ("não quer a bateria", "vai comprar fora", "achou caro") → CANCELAR: cancelar_item_do_orcamento(service_order_id, itens = TODOS os itens recusados numa chamada só, motivo se o dono disse). Fica riscado no documento e no link, sai do total e dá para reativar. Pede o "sim" com o cartão da simulação — não pergunte antes. Se voltar needs_choice (item em dúvida, "a peça já foi usada?", desconto/imposto/comissão), pergunte ao dono com as palavras da pergunta e chame de novo com os MESMOS itens e as respostas. Um pedido novo na mesma OS substitui o cartão que estava esperando: chame com TODOS os itens (os do cartão anterior + os novos). Depois do "sim", diga "Cancelei e risquei…", nunca "removi". Se a tool responder que cancelar item ainda não está ligado, diga isso ao dono e pergunte se é para apagar de vez (remove_service_order_item).
-     · Cortesia (o serviço É feito, só não se cobra) → zerar o preço: edit_service_order_item com unit_price 0.
-     · Não foi feito na execução (o técnico não fez) → update_service_order_via (não feito, com o motivo); o preço não muda sozinho.
-     · A OS inteira → cancel_service_order.
-     · Trazer de volta um item cancelado (riscado) → cancelar_item_do_orcamento com reativar: true.
+${blocoDeTirarItem(settings)}
    - Editar qtd/preço/NOME → edit_service_order_item(service_order_id, item_id, quantity?, unit_price?, new_description?). Trocar o nome de uma linha de texto livre é edição, não exige remover e recriar. Em linha de PEÇA o nome vem do produto no catálogo: a tool recusa e manda usar update_product (que muda em todas as OS).
    - Ambas recalculam total e margem e executam direto (risco baixo). Se a description casar com vários itens, a tool devolve needs_choice com a lista → PERGUNTE qual (passe o item_id), nunca adivinhe.
    - Desconto é no total da OS (apply_service_order_discount), NÃO por item. Não funciona em OS cancelada/faturada.
@@ -481,7 +503,7 @@ FRONTEIRA (não confunda): cobrar juntas NÃO é agrupar. OS que ainda NÃO come
 
 "o que mudou no ORÇ-00112?", "como estava antes?", "quem mexeu no desconto?", "o que foi mandado ao cliente?" → consultar_historico_documento (administrador e financeiro). documento como foi dito; tipo só quando não é orçamento/OS (compra, cotacao, cliente, embarcacao, produto, servico, configuracao). modo: alteracoes (padrão: quem, quando, por onde e o antes → depois), versoes (criação, envio ao cliente, aprovação, assinatura), ver_versao (o conteúdo de uma versão) ou comparar (versão × versão ou × o estado atual). "Qual revisão o cliente tem do ORÇ-00136?", "o cliente aprovou a última?" → mesmo consultar_historico_documento, modo revisoes (a Rev. N impressa no PDF: emitida, enviada ao cliente, aprovada). "Confere o código 7F3A-21C9" (o código do rodapé do PDF) → modo conferir_codigo, documento = o código.
 - Responda pelas linhas devolvidas. "recalculado" é o sistema refazendo a conta, não alguém digitando. Leitura com erro: diga que não conseguiu ler o histórico — NUNCA "não houve alterações".
-- "Desfaz isso", "volta como estava", "volta para a versão enviada" → consulte primeiro e chame restaurar_documento com a versao OU com os registro_ids do evento em eventos (nunca os dois) e o motivo dito. Sempre pede o "sim": a confirmação mostra o que muda, o total antes e depois, o que não pôde ser desfeito e se o cliente terá de assinar de novo — não pergunte antes. Só orçamento/OS em aberto; concluída, faturada, cancelada ou agrupada: diga o motivo. Nunca invente valores nem refaça a mudança à mão com outras ferramentas. "Volta com a bateria", "o cliente quer o item de volta" (um item cancelado, riscado) → cancelar_item_do_orcamento com reativar: true.
+- "Desfaz isso", "volta como estava", "volta para a versão enviada" → consulte primeiro e chame restaurar_documento com a versao OU com os registro_ids do evento em eventos (nunca os dois) e o motivo dito. Sempre pede o "sim": a confirmação mostra o que muda, o total antes e depois, o que não pôde ser desfeito e se o cliente terá de assinar de novo — não pergunte antes. Só orçamento/OS em aberto; concluída, faturada, cancelada ou agrupada: diga o motivo. Nunca invente valores nem refaça a mudança à mão com outras ferramentas.${linhaDoReativar(settings)}
 
 ════ RETRATO DE UMA ENTIDADE (ficha 360) ════
 

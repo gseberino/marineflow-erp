@@ -19,6 +19,11 @@ export async function cancelarItemLigado(db: any): Promise<boolean> {
   return String(data?.value ?? "off").trim() === "on";
 }
 
+/** O mesmo interruptor, lido das settings do turno (toolCtx.settings / app_settings em mapa): o prompt e a lista de tools. */
+export function cancelarItemLigadoNasSettings(settings: Record<string, string> | null | undefined): boolean {
+  return String(settings?.item_cancelado ?? "off").trim() === "on";
+}
+
 export interface SinalDeQueOClienteViu {
   /** O número do documento ("ORÇ-00140", "OS-00140"). */
   documento: string;
@@ -26,6 +31,8 @@ export interface SinalDeQueOClienteViu {
   revisao: number | null;
   /** O sinal em palavras ("a Rev. 2 foi enviada", "já é OS"...). */
   sinal: string;
+  /** Só a revisão emitida (impressa) conta: o documento PODE ter ido ao cliente, ninguém registrou o envio. */
+  so_emitida: boolean;
 }
 
 /**
@@ -41,10 +48,13 @@ export async function sinalDeQueOClienteViu(db: any, soId: string): Promise<Sina
     .maybeSingle();
   if (error) throw new Error(`não consegui ler o orçamento/OS: ${error.message}`);
   if (!so) throw new Error("orçamento/OS não encontrado");
+  // As revisões contam por (OS, tipo): a Rev. 3 do orçamento não é a da OS. Só as do documento de agora (revisão da F5).
+  const tipo = so.status === "draft" && !so.converted_to_os_at ? "quote" : "service_order";
   const { data: revs, error: erroRev } = await db
     .from("documento_revisoes")
     .select("revisao, enviada_em, aprovada_em, assinada_em")
     .eq("service_order_id", soId)
+    .eq("tipo", tipo)
     .order("revisao", { ascending: false })
     .limit(20);
   if (erroRev) throw new Error(`não consegui ler as revisões do documento: ${erroRev.message}`);
@@ -59,5 +69,6 @@ export async function sinalDeQueOClienteViu(db: any, soId: string): Promise<Sina
   if (so.orcamento_enviado_em) sinais.push("foi enviado pelo sistema");
   if (so.quote_status && SITUACOES_VISTAS.has(String(so.quote_status))) sinais.push("o orçamento já saiu de rascunho");
   if (ultima && !enviada) sinais.push(`a Rev. ${ultima} foi emitida (impressa)`);
-  return sinais.length ? { documento, revisao: ultima, sinal: sinais.join("; ") } : null;
+  const soEmitida = sinais.length === 1 && !!ultima && !enviada;
+  return sinais.length ? { documento, revisao: ultima, sinal: sinais.join("; "), so_emitida: soEmitida } : null;
 }

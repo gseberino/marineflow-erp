@@ -7,9 +7,13 @@
 //   deno test --allow-all --no-check supabase/functions/_shared/ai/tools/cancelar-item_test.ts
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { bancoFalso, ctxDe, type Linha } from "./banco-falso-fakes_test.ts";
-import { CANCELAR_DESLIGADO, cancelarItemTools, pedidoDeCancelar, resumirCancelamentoDeItem } from "./cancelar-item.ts";
+import {
+  acharParaReativar, CANCELAR_DESLIGADO, cancelarItemTools, pedidoDeCancelar, resumirCancelamentoDeItem, TITULO_DO_CANCELAR, TITULO_DO_REATIVAR,
+} from "./cancelar-item.ts";
+import { loadSoItems } from "./service-orders.ts";
 import { serviceOrderTools } from "./service-orders.ts";
-import { executarChamadaDeTool, resumoQueRecusa, tituloDaAcao } from "../agent.ts";
+import { executarChamadaDeTool, prepararFerramentasDoTurno, resumoQueRecusa, textoDoSim, tituloDaAcao } from "../agent.ts";
+import { buildSystemBlocks } from "../prompt.ts";
 import { mesmoAssunto } from "../assunto.ts";
 import { NEVER_AUTONOMOUS } from "../autonomy-policy.ts";
 import { SOBEM_PARA_SIM } from "../texto-de-fora.ts";
@@ -33,7 +37,7 @@ function tabelas(muda: (t: Record<string, Linha[]>) => void = () => {}): Record<
       id: OS, service_order_number: "ORÇ-00140", status: "draft", quote_status: "sent", signed_at: null,
       converted_to_os_at: null, orcamento_enviado_em: "2026-12-01T12:00:00Z", grand_total: 10000,
     }],
-    documento_revisoes: [{ service_order_id: OS, revisao: 2, enviada_em: "2026-12-01T12:00:00Z", aprovada_em: null, assinada_em: null }],
+    documento_revisoes: [{ service_order_id: OS, tipo: "quote", revisao: 2, enviada_em: "2026-12-01T12:00:00Z", aprovada_em: null, assinada_em: null }],
     service_order_services: [
       { id: S1, service_order_id: OS, created_at: "2026-12-01T09:00:00Z", name_snapshot: "Instalação do inversor", quantity: 1, unit_price_snapshot: 1000, line_total: 1000, discount_amount: 0 },
       { id: S3, service_order_id: OS, created_at: "2026-12-01T10:00:00Z", name_snapshot: "Troca da bomba", quantity: 1, unit_price_snapshot: 6000, line_total: 6000, discount_amount: 0 },
@@ -145,7 +149,7 @@ Deno.test("F5 cartão: sai da simulação da porta, vira pendência medium com o
   assertEquals(r.executou, false);
   const [p] = b.tabelas.ai_operator_pending_actions;
   assertEquals(p.risk_level, "medium");
-  assertEquals(p.title, "Cancelar ou reativar item do orçamento/OS");
+  assertEquals(p.title, "Cancelar item do orçamento/OS");
   const resumo = limpo(p.summary);
   assertStringIncludes(resumo, "Cancelar a pedido do cliente no *ORÇ-00140* (fica riscado no documento; dá para reativar depois):");
   assertStringIncludes(resumo, "- Peça: Bateria 100Ah (2 un., R$ 3.000,00)");
@@ -157,7 +161,7 @@ Deno.test("F5 cartão: sai da simulação da porta, vira pendência medium com o
   assertStringIncludes(resumo, "⚠️ *Atenção:*\n- a compra ligada a \"Bateria 100Ah\" continua aberta");
   assertStringIncludes(resumo, "Também:\n- o cliente já recebeu o documento");
   assertEquals(p.payload._retrato, {
-    acao: "cancelar", documento: "ORÇ-00140", documento_id: OS, itens: [P1], hash: "hash-1", total_antes: 10000, total_depois: 7000,
+    acao: "cancelar", documento: "ORÇ-00140", documento_id: OS, itens: [P1], hash: "hash-1", respostas: {}, numeros: {}, total_antes: 10000, total_depois: 7000,
   });
   // uma simulação só (gancho, retrato e cartão leem a mesma), pelo assistente e em nome de quem pediu
   const sims = simulacoes(b);
@@ -257,7 +261,7 @@ Deno.test("F5 mesma OS: um pedido novo substitui o cartão que esperava; outra O
   assert(!mesmoAssunto(a, outra));
 });
 
-Deno.test("F5 interruptor desligado: cancelar recusa sem simular; reativar segue (pelo número fixo do serviço)", async () => {
+Deno.test("F5 interruptor desligado no banco: cancelar recusa sem simular; reativar segue (pelo item_id)", async () => {
   const desligado = banco((t) => { t.app_settings = []; });
   const r = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: [P1] } }, aVista(tool, desligado.db));
   // deno-lint-ignore no-explicit-any
@@ -265,7 +269,7 @@ Deno.test("F5 interruptor desligado: cancelar recusa sem simular; reativar segue
   assertEquals(simulacoes(desligado), []);
   assertEquals(desligado.tabelas.ai_operator_pending_actions, []);
 
-  const re = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: ["2"], reativar: true } }, aVista(tool, desligado.db));
+  const re = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: [C2], reativar: true } }, aVista(tool, desligado.db));
   // deno-lint-ignore no-explicit-any
   assertEquals((re.toolResult as any).pending, true, JSON.stringify(re.toolResult));
   const [p] = desligado.tabelas.ai_operator_pending_actions;
@@ -275,7 +279,7 @@ Deno.test("F5 interruptor desligado: cancelar recusa sem simular; reativar segue
   // deno-lint-ignore no-explicit-any
   const feito = await tool.execute(p.payload, ctxDe(desligado.db)) as any;
   assertEquals(feito.reativado, true);
-  assert(limpo(feito.message).startsWith("Reativei no ORÇ-00140: Serviço: Pintura do casco"));
+  assert(limpo(feito.message).startsWith("Reativei no ORÇ-00140: Serviço 2 · Pintura do casco"));
 });
 
 Deno.test("F5 cargo: o vendedor vê a ferramenta, mas o pedido é recusado antes do cartão e da simulação", async () => {
@@ -328,12 +332,12 @@ Deno.test("F5 remover: rascunho nunca impresso nem enviado apaga direto; desliga
 Deno.test("F5 remover: só a revisão emitida (impressa, nunca enviada) já conta como sinal; leitura que falha pergunta", async () => {
   const impresso = banco((t) => {
     Object.assign(t.service_orders[0], { quote_status: "draft", orcamento_enviado_em: null });
-    t.documento_revisoes = [{ service_order_id: OS, revisao: 1, enviada_em: null, aprovada_em: null, assinada_em: null }];
+    t.documento_revisoes = [{ service_order_id: OS, tipo: "quote", revisao: 1, enviada_em: null, aprovada_em: null, assinada_em: null }];
   });
   // deno-lint-ignore no-explicit-any
   const r = await remover.execute({ service_order_id: OS, item_id: P1 }, ctxDe(impresso.db)) as any;
   assertEquals(r.needs_choice, true);
-  assertStringIncludes(r.message, "(Rev. 1): a Rev. 1 foi emitida (impressa)");
+  assertStringIncludes(r.message, "O ORÇ-00140 pode já ter ido ao cliente (Rev. 1): a Rev. 1 foi emitida (impressa)");
 
   const falha = bancoFalso(tabelas(), { "select:documento_revisoes": "tabela fora do ar" });
   // deno-lint-ignore no-explicit-any
@@ -341,4 +345,200 @@ Deno.test("F5 remover: só a revisão emitida (impressa, nunca enviada) já cont
   assertEquals(f.needs_choice, true);
   assertStringIncludes(f.message, "Não consegui conferir se o cliente já viu o documento");
   assertEquals(falha.chamadas.filter(([fn]) => fn === "os_item_alterar"), []);
+});
+
+// ─── revisão independente da F5 (04/12/2026): os 7 achados ──────────────────────────────────────────────────────────
+
+Deno.test("F5 revisão 1: depois do 'sim' o dono lê o resumo (aviso), não só '✅ … executado.'", async () => {
+  const b = banco();
+  await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: ["bateria"] } }, aVista(tool, b.db));
+  const [p] = b.tabelas.ai_operator_pending_actions;
+  const feito = await tool.execute(p.payload, ctxDe(b.db));
+  // textoDoSim é o que o WhatsApp (ai-agent), o painel (ai-agent) e o conector (conector-claude) mandam depois do "sim"
+  const sim = limpo(textoDoSim(p.title, feito));
+  assert(sim.startsWith("✅ Cancelar item do orçamento/OS — executado. Cancelei e risquei no ORÇ-00140: Peça: Bateria 100Ah"), sim);
+  assertStringIncludes(sim, "Total R$ 10.000,00 → R$ 7.000,00.");
+  assertStringIncludes(sim, "Contas a receber: Saldo: R$ 9.000,00 → R$ 6.000,00.");
+  assertStringIncludes(sim, "Atenção: a compra ligada a \"Bateria 100Ah\" continua aberta.");
+  assertStringIncludes(sim, "Também: o cliente já recebeu o documento");
+  assertStringIncludes(sim, "dá para reativar");
+
+  // com nova assinatura e reativando
+  const r = banco(undefined, { pede_nova_assinatura: true });
+  await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: [C2], reativar: true } }, aVista(tool, r.db));
+  const [pr] = r.tabelas.ai_operator_pending_actions;
+  const simR = limpo(textoDoSim(pr.title, await tool.execute(pr.payload, ctxDe(r.db))));
+  assert(simR.startsWith("✅ Reativar item do orçamento/OS — executado. Reativei no ORÇ-00140: Serviço 2 · Pintura do casco"), simR);
+  assertStringIncludes(simR, "O cliente terá de assinar de novo.");
+});
+
+Deno.test("F5 revisão 2: cancelar e reativar na mesma OS não se derrubam; títulos distintos", async () => {
+  const cancelar = { action_name: tool.name, payload: { service_order_id: OS, itens: [P1] } };
+  const cancelarFalse = { action_name: tool.name, payload: { service_order_id: OS, itens: [S3], reativar: false } };
+  const reativar = { action_name: tool.name, payload: { service_order_id: OS, itens: [C2], reativar: true } };
+  const reativarDeNovo = { action_name: tool.name, payload: { service_order_id: OS, itens: ["pintura"], reativar: "true" } };
+  assert(!mesmoAssunto(cancelar, reativar), "reativar não derruba o cartão de cancelar");
+  assert(!mesmoAssunto(reativar, cancelar), "cancelar não derruba o cartão de reativar");
+  assert(mesmoAssunto(cancelar, cancelarFalse), "reativar ausente = false: o mesmo pedido de cancelar");
+  assert(mesmoAssunto(reativar, reativarDeNovo), "reativar substitui reativar");
+
+  const b = banco();
+  await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: ["bateria"] } }, aVista(tool, b.db));
+  await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: [C2], reativar: true } }, aVista(tool, b.db));
+  assertEquals(b.tabelas.ai_operator_pending_actions.map((p) => p.title), [TITULO_DO_CANCELAR, TITULO_DO_REATIVAR]);
+  assertEquals([TITULO_DO_CANCELAR, TITULO_DO_REATIVAR], ["Cancelar item do orçamento/OS", "Reativar item do orçamento/OS"]);
+});
+
+/** A porta que pergunta "a peça já foi usada?" enquanto não houver a resposta (a forma do G11 da F2). */
+function bancoQuePergunta(dica?: string) {
+  const base = porta();
+  const pergunta = {
+    chave: "peca_usada",
+    pergunta: "A OS está em andamento: a peça já foi usada?",
+    opcoes: [{ valor: false, texto: "Não, a peça não foi usada" }, { valor: true, texto: "Sim, já foi usada" }],
+    ...(dica ? { dica } : {}),
+  };
+  return bancoFalso(tabelas(), {}, {
+    os_item_cancelar: (a) => {
+      const r = base("cancelar")(a);
+      const resp = (a.p_respostas ?? {}) as Record<string, unknown>;
+      r.data = "peca_usada" in resp ? { ...r.data, hash: "hash-com-resposta" } : { ...r.data, precisa_responder: [pergunta], hash: "hash-sem-resposta" };
+      return r;
+    },
+  });
+}
+
+Deno.test("F5 revisão 3: resposta que o banco não perguntou é descartada (a simulação vai sem ela) e o cartão diz", async () => {
+  const b = banco();
+  const r = await executarChamadaDeTool(
+    { name: tool.name, input: { service_order_id: OS, itens: ["bateria"], respostas: { peca_usada: true, desconto: "manter_valor" } } },
+    aVista(tool, b.db),
+  );
+  // deno-lint-ignore no-explicit-any
+  assertEquals((r.toolResult as any).pending, true, JSON.stringify(r.toolResult));
+  for (const [, a] of simulacoes(b)) assertEquals(a.p_respostas, {}, "nenhuma simulação leva a resposta não perguntada");
+  const [p] = b.tabelas.ai_operator_pending_actions;
+  assertStringIncludes(limpo(p.summary), "O sistema não perguntou se a peça já foi usada, como fica o desconto: essa resposta não vale e ficou de fora.");
+  assertEquals(p.payload._retrato.respostas, {});
+  await tool.execute(p.payload, ctxDe(b.db));
+  const [, gravou] = b.chamadas.find(([, a]) => a.p_simular === false)!;
+  assertEquals(gravou.p_respostas, {}, "o execute manda as respostas do retrato, não as do modelo");
+});
+
+Deno.test("F5 revisão 3: resposta que o banco perguntou aparece no cartão em palavras de gente e vai ao retrato e ao execute", async () => {
+  const b = bancoQuePergunta();
+  const r = await executarChamadaDeTool(
+    { name: tool.name, input: { service_order_id: OS, itens: ["bateria"], respostas: { peca_usada: false } } },
+    aVista(tool, b.db),
+  );
+  // deno-lint-ignore no-explicit-any
+  assertEquals((r.toolResult as any).pending, true, JSON.stringify(r.toolResult));
+  // primeiro sem respostas (o banco pergunta), depois com a perguntada
+  assertEquals(simulacoes(b).map(([, a]) => a.p_respostas), [{}, { peca_usada: false }]);
+  const [p] = b.tabelas.ai_operator_pending_actions;
+  const resumo = limpo(p.summary);
+  assertStringIncludes(resumo, "Respostas do dono:\n- A OS está em andamento: a peça já foi usada? → Não, a peça não foi usada");
+  assert(!resumo.includes("peca_usada"), "a chave não aparece ao dono");
+  assert(!resumo.includes("não perguntou"));
+  assertEquals(p.payload._retrato.respostas, { peca_usada: false });
+  assertEquals(p.payload._retrato.hash, "hash-com-resposta");
+  await tool.execute(p.payload, ctxDe(b.db));
+  const [, gravou] = b.chamadas.find(([, a]) => a.p_simular === false)!;
+  assertEquals([gravou.p_respostas, gravou.p_conferir], [{ peca_usada: false }, "hash-com-resposta"]);
+
+  // sem a resposta: pergunta (com a dica do banco, quando há), sem cartão
+  const semResposta = bancoQuePergunta("Só \"não\" deixa cancelar.");
+  const q = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: ["bateria"] } }, aVista(tool, semResposta.db));
+  // deno-lint-ignore no-explicit-any
+  const t = q.toolResult as any;
+  assertEquals(t.needs_choice, true);
+  assertStringIncludes(t.message, "(Só \"não\" deixa cancelar.)");
+  assertEquals(t.perguntas[0].dica, "Só \"não\" deixa cancelar.");
+  assertEquals(semResposta.tabelas.ai_operator_pending_actions, []);
+});
+
+Deno.test("F5 revisão 4: interruptor desligado (ou sem a chave) esconde a ferramenta e o bloco do prompt; ligado, mostra", async () => {
+  const admin = {
+    from: () => ({ select: () => ({ in: () => Promise.resolve({ data: [], error: null }) }) }),
+  };
+  const params = (settings: Record<string, string>) => ({
+    system: [{ type: "text" as const, text: "teste" }],
+    sessionId: "s1",
+    channel: "panel" as const,
+    tools: [tool, remover],
+    messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "oi" }] }],
+    toolCtx: { sb: {}, admin, userId: "u1", userRole: "admin" as const, jwt: "", appOrigin: "", settings },
+  });
+  for (const settings of [{}, { item_cancelado: "off" }, { item_cancelado: " ON " }] as Array<Record<string, string>>) {
+    // deno-lint-ignore no-explicit-any
+    const f = await prepararFerramentasDoTurno(params(settings) as any);
+    const nomes = [...f.tools.map((t) => t.name), ...Object.keys(f.alcancaveisPelaRede)];
+    assert(!nomes.includes(tool.name), JSON.stringify(settings));
+    assert(nomes.includes("remove_service_order_item"));
+  }
+  // deno-lint-ignore no-explicit-any
+  const ligado = await prepararFerramentasDoTurno(params({ item_cancelado: "on" }) as any);
+  assert([...ligado.tools.map((t) => t.name), ...Object.keys(ligado.alcancaveisPelaRede)].includes(tool.name));
+
+  const prompt = (settings: Record<string, string>) =>
+    buildSystemBlocks(settings, { userName: "Teste", userRole: "admin", channel: "whatsapp" }).map((b) => b.text).join("\n");
+  assertEquals(prompt({}).includes("cancelar_item_do_orcamento"), false);
+  assertStringIncludes(prompt({ item_cancelado: "on" }), "cancelar_item_do_orcamento");
+});
+
+Deno.test("F5 revisão 5: a Rev. citada é a do documento de agora (OS), não a do orçamento", async () => {
+  const b = banco((t) => {
+    Object.assign(t.service_orders[0], {
+      service_order_number: "OS-00140", status: "open", quote_status: "approved", converted_to_os_at: "2026-12-02T10:00:00Z", orcamento_enviado_em: null,
+    });
+    t.documento_revisoes = [
+      { service_order_id: OS, tipo: "quote", revisao: 3, enviada_em: "2026-12-01T12:00:00Z", aprovada_em: "2026-12-01T18:00:00Z", assinada_em: null },
+      { service_order_id: OS, tipo: "service_order", revisao: 1, enviada_em: null, aprovada_em: null, assinada_em: null },
+    ];
+  });
+  // deno-lint-ignore no-explicit-any
+  const r = await remover.execute({ service_order_id: OS, item_id: P1 }, ctxDe(b.db)) as any;
+  assertEquals(r.needs_choice, true, JSON.stringify(r));
+  assertStringIncludes(r.message, "A OS-00140 já foi ao cliente (Rev. 1)");
+  assertStringIncludes(r.message, "a Rev. 1 foi emitida (impressa)");
+  assert(!r.message.includes("Rev. 3"), r.message);
+});
+
+Deno.test("F5 revisão 6: reativar por número ou ordinal pergunta (regra c-4), nunca resolve direto", async () => {
+  const b = banco((t) => {
+    t.service_order_itens_cancelados.push(
+      { id: "cccccccc-0000-4000-8000-000000000004", service_order_id: OS, tipo: "servico", ordem_em: "2026-12-01T10:30:00Z", nome: "Revisão do gerador", quantidade: 1, total: 800, cancelado_em: "2026-11-27T15:00:00Z", motivo: null, cancelado_por: null },
+      { id: "cccccccc-0000-4000-8000-000000000005", service_order_id: OS, tipo: "peca", ordem_em: "2026-12-01T09:25:00Z", nome: "Ar-condicionado do quarto", quantidade: 1, total: 4000, cancelado_em: "2026-11-27T15:00:00Z", motivo: null, cancelado_por: null },
+    );
+  });
+  const items = await loadSoItems(b.db, OS);
+  const doDois = acharParaReativar(items, "2");
+  assert("resposta" in doDois, "o número sozinho não resolve direto");
+  // deno-lint-ignore no-explicit-any
+  const r2 = (doDois as any).resposta;
+  assertEquals(r2.needs_choice, true);
+  assertStringIncludes(r2.message, "\"2\" é só um número. O serviço 2 da via cancelado é \"Pintura do casco\" — é esse que é para reativar?");
+  assertEquals(r2.options.map((o: { item_id: string }) => o.item_id), [C2]);
+
+  // "o quarto": o serviço 4 cancelado E o que tem "quarto" no nome
+  // deno-lint-ignore no-explicit-any
+  const q = (acharParaReativar(items, "o quarto") as any).resposta;
+  assertEquals(q.needs_choice, true, JSON.stringify(q));
+  assertStringIncludes(q.message, "ou o que tem \"quarto\" no nome: Ar-condicionado do quarto");
+  assertEquals(q.options.length, 2);
+
+  // pela ferramenta: pergunta, sem simular nem registrar
+  const r = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: ["2"], reativar: true } }, aVista(tool, b.db));
+  // deno-lint-ignore no-explicit-any
+  assertEquals((r.toolResult as any).needs_choice, true);
+  assertEquals(simulacoes(b), []);
+  assertEquals(b.tabelas.ai_operator_pending_actions, []);
+});
+
+Deno.test("F5 revisão 7: a descrição do editar segue a fronteira (recusou = cancelar; cortesia = preço 0), sem 'remova o item'", () => {
+  const editar = serviceOrderTools.find((t) => t.name === "edit_service_order_item")!;
+  assert(!editar.description.includes("remova o item"), editar.description);
+  assertStringIncludes(editar.description, "o cliente recusou → cancelar_item_do_orcamento");
+  assertStringIncludes(editar.description, "cortesia (sai de graça, mas aparece) → unit_price 0");
+  assertStringIncludes(editar.description, "lançado errado → remove_service_order_item");
 });
