@@ -1,0 +1,249 @@
+{
+  "_sobre": "Fixtures comuns da redistribuição de contas (item cancelado F2, PLANO item 11). \"sql\" é o que private.os_recebiveis_redistribuir (com a chave da porta) gravou em begin/rollback em 2026-12-04; supabase/tests/item_cancelado_recebiveis.sql (C9) confere o SQL contra estes números e src/test/item-cancelado-paridade.test.ts confere o TS. \"divergencia\" marca os casos em que o SQL está certo e o TS não (conhecidos; o TS não muda neste plano).",
+  "casos": [
+    {
+      "nome": "cobertura completa: o quitado fica e o pendente leva o resto",
+      "antes": 1000,
+      "novo": 600,
+      "contas": [
+        {
+          "amount": 300,
+          "paid": 300
+        },
+        {
+          "amount": 700,
+          "paid": 0
+        }
+      ],
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 300,
+            "status": "paid"
+          },
+          {
+            "amount": 300,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "reativar: o pendente cresce de volta",
+      "antes": 600,
+      "novo": 1000,
+      "contas": [
+        {
+          "amount": 300,
+          "paid": 300
+        },
+        {
+          "amount": 300,
+          "paid": 0
+        }
+      ],
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 300,
+            "status": "paid"
+          },
+          {
+            "amount": 700,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "três pendentes sem pagamento encolhem por igual",
+      "antes": 900,
+      "novo": 600,
+      "contas": [
+        {
+          "amount": 300,
+          "paid": 0
+        },
+        {
+          "amount": 300,
+          "paid": 0
+        },
+        {
+          "amount": 300,
+          "paid": 0
+        }
+      ],
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 200,
+            "status": "pending"
+          },
+          {
+            "amount": 200,
+            "status": "pending"
+          },
+          {
+            "amount": 200,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "piso agregado: abaixo do já pago bloqueia",
+      "antes": 1000,
+      "novo": 300,
+      "contas": [
+        {
+          "amount": 500,
+          "paid": 500
+        },
+        {
+          "amount": 500,
+          "paid": 0
+        }
+      ],
+      "sql": {
+        "bloqueado": true,
+        "contas": [
+          {
+            "amount": 500,
+            "status": "paid"
+          },
+          {
+            "amount": 500,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "pendente sem pagamento que zeraria",
+      "antes": 1000,
+      "novo": 600,
+      "contas": [
+        {
+          "amount": 600,
+          "paid": 600
+        },
+        {
+          "amount": 400,
+          "paid": 0
+        }
+      ],
+      "divergencia": "SQL (porta): a conta vai a 'cancelled' e sai da soma; TS: a conta fica em R$ 0 marcada 'paid'",
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 600,
+            "status": "paid"
+          },
+          {
+            "amount": 400,
+            "status": "cancelled"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "cobertura parcial: só o sinal",
+      "antes": 1000,
+      "novo": 600,
+      "contas": [
+        {
+          "amount": 500,
+          "paid": 0
+        }
+      ],
+      "divergencia": "SQL: o sinal encolhe na proporção do total (300); TS: o sinal vira o total inteiro (600)",
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 300,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "piso individual",
+      "antes": 1000,
+      "novo": 600,
+      "contas": [
+        {
+          "amount": 400,
+          "paid": 350
+        },
+        {
+          "amount": 300,
+          "paid": 0
+        },
+        {
+          "amount": 300,
+          "paid": 0
+        }
+      ],
+      "divergencia": "SQL: o excedente do piso volta às outras parcelas (Σ = 600); TS: Σ passa do total (710), achado 5",
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 350,
+            "status": "paid"
+          },
+          {
+            "amount": 125,
+            "status": "pending"
+          },
+          {
+            "amount": 125,
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "arredondamento de centavo",
+      "antes": 1000,
+      "novo": 999.99,
+      "contas": [
+        {
+          "amount": 333.33,
+          "paid": 0
+        },
+        {
+          "amount": 333.33,
+          "paid": 0
+        },
+        {
+          "amount": 333.34,
+          "paid": 0
+        }
+      ],
+      "divergencia": "SQL: a última parcela absorve o centavo (Σ = 999,99); TS: arredonda cada uma e Σ fica 1.000,00",
+      "sql": {
+        "bloqueado": false,
+        "contas": [
+          {
+            "amount": 333.33,
+            "status": "pending"
+          },
+          {
+            "amount": 333.33,
+            "status": "pending"
+          },
+          {
+            "amount": 333.33,
+            "status": "pending"
+          }
+        ]
+      }
+    }
+  ]
+}
