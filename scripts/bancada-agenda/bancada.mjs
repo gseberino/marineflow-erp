@@ -256,7 +256,13 @@ export const FORA_DA_BANCADA = new Set([
   // O conserto "piso" do mesmo ramo também usa o schema private (a bancada inteira parava nele, "schema \"private\" does not exist",
   // 01/12): cria private.os_recebiveis_redistribuir e recria public.os_item_alterar. Não recria função da agenda (procurado em 01/12).
   '20270303130200_os_item_alterar_com_piso.sql',
-  // (Item cancelado, F1, 20270304120000, e F2, 20270304130000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
+  // Comissão por serviço (de OUTRA sessão; na main desde 04/12, e53247b7): a guarda de md5 lê _rotulo_do_servico, _valor_do_servico e
+  // registrar_servico_prestador, que vêm de 20270105102000_servicos_do_prestador (acima, fora da bancada); a bancada parava nela
+  // ("function public._rotulo_do_servico(text,numeric,text) does not exist", 04/12). Põe coluna e gatilhos em commissions e um gatilho
+  // em service_order_services (serviço com comissão viva não sai), que nenhum teste da agenda exercita (nenhum lança comissão por
+  // serviço nem apaga serviço com comissão). Não recria função da agenda (procurado em 04/12).
+  '20270305100000_comissao_por_servico.sql',
+  // (Item cancelado, F1, 20270304120000, e F2, 20270305110000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
 
@@ -293,7 +299,7 @@ export const CALCOS_DA_BANCADA = {
       pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n;', '_desagrupar_os_desfazer'),
     ].join('\n');
   },
-  '20270304130000_item_cancelado_f2_porta.sql': (sql) => {
+  '20270305110000_item_cancelado_f2_porta.sql': (sql) => {
     const pedaco = pedacoDe(sql, 'da F2 do item cancelado');
     return [
       'create schema if not exists private;',
