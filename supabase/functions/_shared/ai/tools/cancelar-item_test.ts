@@ -66,7 +66,7 @@ function porta(extra: Record<string, unknown> = {}) {
       documento_id: OS,
       itens: acao === "cancelar"
         ? [{ tipo: "peca", id: P1, nome: "Bateria 100Ah", quantidade: 2, valor: 3000 }]
-        : [{ tipo: "servico", id: C2, nome: "Pintura do casco", quantidade: 1, valor: 2000 }], // o reativar não devolve o número
+        : [{ tipo: "servico", id: C2, nome: "Pintura do casco", quantidade: 1, valor: 2000 }], // sem o número de propósito: confere o número da vitrine (a F2 final traz)
       motivo: "A pedido do cliente",
       total_antes: 10000,
       total_depois: acao === "cancelar" ? 7000 : 12000,

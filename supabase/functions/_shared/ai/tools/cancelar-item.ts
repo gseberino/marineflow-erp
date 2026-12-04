@@ -405,7 +405,8 @@ async function preparar(db: any, p: PedidoDeCancelar, autor: string | null): Pro
   const ignoradas = Object.keys(p.respostas).filter((k) => !(k in respostas));
   if (Array.isArray(s.precisa_responder) && s.precisa_responder.length) return nao(perguntasParaODono(s, p));
   if (!texto(s.hash)) return nao({ error: "Não consegui simular: a simulação veio sem a marca do documento. Nada foi alterado.", nada_registrado: true });
-  // O reativar não devolve o número do serviço: o cartão usa o número fixo da vitrine (IC-05). Não entra no hash.
+  // A porta da F2 final devolve o número do serviço (nos dois verbos); se faltar, o cartão usa o número fixo da vitrine
+  // (IC-05). Não entra no hash.
   const numeros = new Map<string, number>();
   for (const i of items) if (i.table === "service_order_services" && i.numero) numeros.set(i.id, i.numero);
   for (const c of items.cancelados ?? []) if (c.numero) numeros.set(c.id, c.numero);
@@ -606,7 +607,7 @@ export const cancelarItemTools: ToolDef[] = [
         };
       }
       const doc = texto(r.documento) || "documento";
-      // o reativar não devolve o número do serviço: o do retrato (o mesmo que o cartão mostrou)
+      // o número do serviço, se o gravado não trouxer: o do retrato (o mesmo que o cartão mostrou)
       const numerosDoRetrato = (retrato?.numeros && typeof retrato.numeros === "object" ? retrato.numeros : {}) as Record<string, unknown>;
       // deno-lint-ignore no-explicit-any
       const itens = (Array.isArray(r.itens) ? r.itens : []).map((i: any) =>
