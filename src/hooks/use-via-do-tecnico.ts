@@ -25,7 +25,7 @@ import { useServiceOrderSteps, useRouteMaterials } from '@/hooks/use-service-ste
 import { useServiceOrderServices } from '@/hooks/use-service-orders';
 import { useServiceOrderSurvey } from '@/hooks/use-service-survey';
 import { useLinksDasFotos } from '@/lib/fotos-da-os';
-import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
+import { useItensCancelados, servicosCancelados, AVISO_FALHA_DOS_CANCELADOS } from '@/hooks/use-itens-cancelados';
 import { useAppSettings } from '@/hooks/use-app-settings';
 import {
   printRouteSheet, faltasDaVia, montarViaDoTecnico, ehLinhaDeCobranca,
@@ -40,7 +40,12 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
   const { data: services, isLoading: carregandoServicos } = useServiceOrderServices(serviceOrderId);
   const { data: survey } = useServiceOrderSurvey(serviceOrderId);
   // Item cancelado (F3): o serviço cancelado conta no número dos outros e sai riscado, "não fazer" (IC-05).
-  const { data: itensCancelados, isLoading: carregandoCancelados } = useItensCancelados(serviceOrderId);
+  // Leitura que falhou NÃO imprime (revisão da F3): sem a vitrine o 3 sairia "2" e o "não fazer" sumiria do papel, em
+  // silêncio. É o que a edge (via-do-tecnico-dados) e o PDF já fazem: recusam. Leitura certa e vazia imprime normal.
+  const {
+    data: itensCancelados, isLoading: carregandoCancelados, isError: falhaDosCancelados,
+  } = useItensCancelados(serviceOrderId);
+  const erro = falhaDosCancelados ? AVISO_FALHA_DOS_CANCELADOS : null;
   const { data: settings } = useAppSettings();
   // Fotos do levantamento em bucket privado (04/10/2026): os links temporários vêm ANTES do
   // clique em imprimir — a folha abre numa janela nova e um await no meio a faria ser
@@ -69,6 +74,8 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
    * `roteiro` (painel Roteiro): a mesma folha com o roteiro completo, para testá-lo à parte.
    */
   const imprimir = useCallback((modo: 'via' | 'roteiro' = 'via'): boolean => {
+    // Quem chama olha `erro` antes (e mostra o aviso); aqui é só a trava, para a via errada nunca sair.
+    if (erro) return false;
     const montada = montarViaDoTecnico(
       {
         serviceOrderId: serviceOrderId ?? '',
@@ -89,7 +96,7 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
       { modo, linksDasFotos },
     );
     return printRouteSheet(montada.header, montada.passos, montada.materiais, montada.extras);
-  }, [header, settings, services, survey, steps, materials, linksDasFotos, serviceOrderId, nomesDosResponsaveis, itensCancelados]);
+  }, [header, settings, services, survey, steps, materials, linksDasFotos, serviceOrderId, nomesDosResponsaveis, itensCancelados, erro]);
 
   // O que vai faltar no papel, para o aviso antes de imprimir. Serviços = os que vão ao papel (sem a cobrança, 4A);
   // o cabeçalho é o completo (os telefones saem no fechamento, mas contam aqui).
@@ -106,5 +113,6 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
   const carregando = !!serviceOrderId
     && (carregandoPassos || carregandoMateriais || carregandoServicos || carregandoCancelados || !header?.orderNumber);
 
-  return { imprimir, carregando, faltas };
+  // `erro`: a via não sai (o menu mostra o aviso no lugar de imprimir).
+  return { imprimir, carregando, faltas, erro };
 }

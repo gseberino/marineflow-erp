@@ -132,6 +132,8 @@ export function ServiceRoutePanel({
   function handlePrint() {
     // Aqui sai o roteiro inteiro, para testar o roteiro à parte; a via do menu Ações leva
     // só a segurança de cada sistema.
+    // Vitrine dos cancelados não lida: a folha não sai com a numeração errada (revisão da F3).
+    if (viaDoTecnico.erro) { toast.error(viaDoTecnico.erro); return; }
     const ok = viaDoTecnico.imprimir('roteiro');
     if (!ok) toast.error('O navegador bloqueou a janela de impressão. Libere o pop-up e tente de novo.');
   }

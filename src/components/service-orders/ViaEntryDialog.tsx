@@ -12,7 +12,7 @@ import { isoParaInputLocal } from '@/lib/datetime-local';
 import { temAlgoParaLancar, type LancamentoDaVia, type SituacaoDaVolta } from '@/lib/lancar-via';
 import { ehLinhaDeCobranca } from '@/lib/route-sheet';
 import { numerarComCancelados } from '../../../supabase/functions/_shared/linhas-da-os';
-import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
+import { useItensCancelados, servicosCancelados, AVISO_FALHA_DOS_CANCELADOS } from '@/hooks/use-itens-cancelados';
 
 const OPCOES: Array<{ valor: SituacaoDaVolta; rotulo: string }> = [
   { valor: 'feito', rotulo: 'Feito' },
@@ -63,7 +63,11 @@ export function ViaEntryDialog({
 
   // Os serviços como estão no papel: número da OS inteira, cobrança fora (numera ANTES de tirar). O cancelado a pedido
   // do cliente conta no número (F3, IC-05): sai na lista, riscado e sem botão — "não fazer" não se lança.
-  const { data: itensCancelados } = useItensCancelados(orderId);
+  // Revisão da F3: leitura da vitrine que falhou não numera nem lança — os cartões saem e o aviso entra (sem ela o 3
+  // sairia "2", e o lançamento iria para o serviço errado do papel). Enquanto carrega, o Lançar espera.
+  const {
+    data: itensCancelados, isError: falhaDosCancelados, isLoading: carregandoCancelados,
+  } = useItensCancelados(orderId);
   const numeradas = useMemo(
     () => numerarComCancelados(services, servicosCancelados(itensCancelados)),
     [services, itensCancelados],
@@ -136,7 +140,13 @@ export function ViaEntryDialog({
           </div>
         </div>
 
-        {cartoes.length > 0 && (
+        {falhaDosCancelados && (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-sm text-destructive">
+            {AVISO_FALHA_DOS_CANCELADOS}
+          </p>
+        )}
+
+        {!falhaDosCancelados && cartoes.length > 0 && (
           <div className="space-y-2">
             <Label>Serviços</Label>
             {cartoes.map(({ vivo: s, cancelado: c }) => {
@@ -196,7 +206,10 @@ export function ViaEntryDialog({
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={salvar} disabled={!temAlgoParaLancar(l) || lancar.isPending}>
+          <Button
+            onClick={salvar}
+            disabled={falhaDosCancelados || carregandoCancelados || !temAlgoParaLancar(l) || lancar.isPending}
+          >
             {lancar.isPending ? 'Lançando…' : 'Lançar'}
           </Button>
         </DialogFooter>

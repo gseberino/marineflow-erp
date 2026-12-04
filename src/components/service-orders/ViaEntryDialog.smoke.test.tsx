@@ -5,7 +5,16 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ViaEntryDialog } from './ViaEntryDialog';
 
-const { chamadas } = vi.hoisted(() => ({ chamadas: [] as any[] }));
+const { chamadas, vitrine } = vi.hoisted(() => ({
+  chamadas: [] as any[],
+  // A leitura da vitrine dos cancelados (F3): por padrão, deu certo e veio vazia.
+  vitrine: { data: [] as any[] | undefined, isError: false, isLoading: false },
+}));
+
+vi.mock('@/hooks/use-itens-cancelados', async (orig) => ({
+  ...(await orig<any>()),
+  useItensCancelados: () => vitrine,
+}));
 
 vi.mock('@/hooks/use-lancar-via', () => ({
   useLancarVia: () => ({
@@ -38,7 +47,52 @@ function renderDialog(onSaved = vi.fn(), services: Array<{ id: string; name_snap
 }
 
 describe('ViaEntryDialog — Lançar a via', () => {
-  beforeEach(() => { chamadas.length = 0; });
+  beforeEach(() => {
+    chamadas.length = 0;
+    vitrine.data = []; vitrine.isError = false; vitrine.isLoading = false;
+  });
+
+  it('cancelado a pedido do cliente: cartão riscado "não fazer" e o número dos outros não anda (IC-05)', () => {
+    vitrine.data = [{ id: 'c1', tipo: 'servico', ordem_em: '2026-11-20T10:00:00Z', nome: 'Troca do guincho' }];
+    renderDialog(vi.fn(), [
+      { id: 'l1', name_snapshot: 'Conversão da geladeira para 12V', created_at: '2026-11-20T09:00:00Z' } as any,
+      { id: 'l2', name_snapshot: 'Tampa da boia', created_at: '2026-11-20T11:00:00Z' } as any,
+    ]);
+    expect(screen.getByText('1 · Conversão da geladeira para 12V')).toBeTruthy();
+    expect(screen.getByText('2 · Troca do guincho')).toBeTruthy();
+    expect(screen.getByText(/Cancelado pelo cliente: não fazer/)).toBeTruthy();
+    expect(screen.getByText('3 · Tampa da boia')).toBeTruthy();
+  });
+
+  it('revisão da F3: vitrine que falhou não numera nem lança — aviso visível, sem cartões, Lançar travado', async () => {
+    const user = userEvent.setup();
+    vitrine.data = undefined; vitrine.isError = true;
+    renderDialog();
+    expect(screen.getByRole('alert').textContent).toMatch(/Não deu para ler os itens cancelados/);
+    // sem a vitrine, o "2" poderia ser o 3 do papel: os cartões numerados saem
+    expect(screen.queryByText(/^1 · /)).toBeNull();
+    expect(screen.queryByText(/^2 · /)).toBeNull();
+    // mesmo com algo para lançar, o botão não acende
+    await user.type(screen.getByLabelText(/O que encontrei/), 'relato do papel');
+    expect((screen.getByRole('button', { name: 'Lançar' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(chamadas.length).toBe(0);
+  });
+
+  it('revisão da F3: vitrine que deu certo e veio vazia não trava (OS sem cancelado lança normal)', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.type(screen.getByLabelText(/O que encontrei/), 'relato do papel');
+    expect((screen.getByRole('button', { name: 'Lançar' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('enquanto a vitrine carrega, o Lançar espera', async () => {
+    const user = userEvent.setup();
+    vitrine.data = undefined; vitrine.isLoading = true;
+    renderDialog();
+    await user.type(screen.getByLabelText(/O que encontrei/), 'relato do papel');
+    expect((screen.getByRole('button', { name: 'Lançar' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 
   it('mostra os serviços da OS na ordem da folha', () => {
     renderDialog();

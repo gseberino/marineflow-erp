@@ -180,6 +180,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const [faltasDaVia, setFaltasDaVia] = useState<string[] | null>(null);
   const [lancarViaAberto, setLancarViaAberto] = useState(false);
   const imprimirVia = () => {
+    // Vitrine dos cancelados não lida: a via não sai com a numeração errada (revisão da F3).
+    if (viaDoTecnico.erro) { toast.error(viaDoTecnico.erro); return; }
     if (!viaDoTecnico.imprimir()) toast.error('O navegador bloqueou a janela de impressão. Libere o pop-up e tente de novo.');
   };
   // Folha de comissionamento (versão de teste): um bloco por equipamento reconhecido nas
@@ -2463,6 +2465,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
                       // Só com serviços, material e cabeçalho carregados: imprimir antes saía com a folha pela metade.
                       disabled={viaDoTecnico.carregando}
                       onClick={() => {
+                        // Vitrine dos cancelados não lida: o aviso inteiro, e a via não sai (revisão da F3).
+                        if (viaDoTecnico.erro) { toast.error(viaDoTecnico.erro); return; }
                         // O que vai faltar no papel aparece antes; o escritório decide. Sugestão esperando
                         // aprovação também: só o aprovado sai no papel (via v2, F2).
                         const semAprovar = faltaDeInstrucaoNaVia(instrucoesSugeridas?.pendentes.length ?? 0);
@@ -2475,6 +2479,9 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
                       <Printer className="h-4 w-4" /> Via do técnico
                       {viaDoTecnico.carregando && (
                         <span className="ml-auto text-xs text-muted-foreground">carregando…</span>
+                      )}
+                      {!viaDoTecnico.carregando && viaDoTecnico.erro && (
+                        <span className="ml-auto text-xs text-destructive" title={viaDoTecnico.erro}>falhou — recarregue</span>
                       )}
                     </DropdownMenuItem>
                   )}

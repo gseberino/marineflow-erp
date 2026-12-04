@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   materiais: { data: undefined as unknown[] | undefined, isLoading: true },
   passos: { data: undefined as unknown[] | undefined, isLoading: false },
   rpc: vi.fn(),
+  // A vitrine dos cancelados (F3): por padrão, leitura certa e vazia.
+  cancelados: { data: [] as unknown[] | undefined, isLoading: false, isError: false },
+  impressas: [] as unknown[][],
 }));
 
 vi.mock('@/hooks/use-service-steps', () => ({
@@ -21,10 +24,15 @@ vi.mock('@/hooks/use-service-orders', () => ({ useServiceOrderServices: () => h.
 vi.mock('@/hooks/use-service-survey', () => ({ useServiceOrderSurvey: () => ({ data: null }) }));
 vi.mock('@/hooks/use-app-settings', () => ({ useAppSettings: () => ({ data: {} }) }));
 vi.mock('@/lib/fotos-da-os', () => ({ useLinksDasFotos: () => ({ data: {} }) }));
-// Item cancelado (F3): a via lê a vitrine pelo hook; aqui, OS sem cancelado (já carregada).
-vi.mock('@/hooks/use-itens-cancelados', () => ({
-  useItensCancelados: () => ({ data: [], isLoading: false }),
-  servicosCancelados: () => [],
+// Item cancelado (F3): a via lê a vitrine pelo hook; o estado da leitura vem de `h.cancelados`.
+vi.mock('@/hooks/use-itens-cancelados', async (orig) => ({
+  ...(await orig<any>()),
+  useItensCancelados: () => h.cancelados,
+}));
+// A impressão de verdade abre janela: aqui só se anota o que iria ao papel.
+vi.mock('@/lib/route-sheet', async (orig) => ({
+  ...(await orig<any>()),
+  printRouteSheet: (...args: unknown[]) => { h.impressas.push(args); return true; },
 }));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: { rpc: h.rpc, from: () => ({ select: () => ({ in: async () => ({ data: [], error: null }) }) }) },
@@ -45,6 +53,8 @@ describe('useViaDoTecnico — carregando, faltas e a leitura sem a RPC', () => {
     h.materiais = { data: undefined, isLoading: true };
     h.passos = { data: [], isLoading: false };
     h.rpc.mockReset();
+    h.cancelados = { data: [], isLoading: false, isError: false };
+    h.impressas = [];
   });
 
   it('carregando → carregado: espera serviços, material e o cabeçalho da OS', () => {
@@ -80,6 +90,42 @@ describe('useViaDoTecnico — carregando, faltas e a leitura sem a RPC', () => {
     h.servicos = { data: [{ id: 'l1', name_snapshot: 'Instalação do inversor' }], isLoading: false };
     const { result: completo } = renderHook(() => useViaDoTecnico('os1', CABECALHO), { wrapper: embrulho });
     expect(completo.current.faltas).toEqual([]);
+  });
+
+  it('revisão da F3: vitrine que falhou não imprime — erro visível, nada vai ao papel (a edge e o PDF também recusam)', () => {
+    h.servicos = { data: [{ id: 'l1', name_snapshot: 'Instalação do inversor' }, { id: 'l3', name_snapshot: 'Tampa da boia' }], isLoading: false };
+    h.materiais = { data: [], isLoading: false };
+    h.cancelados = { data: undefined, isLoading: false, isError: true };
+    const { result } = renderHook(() => useViaDoTecnico('os1', CABECALHO), { wrapper: embrulho });
+    expect(result.current.erro).toMatch(/Não deu para ler os itens cancelados/);
+    expect(result.current.imprimir()).toBe(false);
+    expect(h.impressas).toHaveLength(0);
+  });
+
+  it('revisão da F3: vitrine que deu certo e veio vazia não trava a OS sem cancelado', () => {
+    h.servicos = { data: [{ id: 'l1', name_snapshot: 'Instalação do inversor' }], isLoading: false };
+    h.materiais = { data: [], isLoading: false };
+    const { result } = renderHook(() => useViaDoTecnico('os1', CABECALHO), { wrapper: embrulho });
+    expect(result.current.erro).toBeNull();
+    expect(result.current.carregando).toBe(false);
+    expect(result.current.imprimir()).toBe(true);
+    expect(h.impressas).toHaveLength(1);
+  });
+
+  it('com o serviço 2 cancelado, a via sai com o 3 como "3" e o 2 riscado (IC-05)', () => {
+    h.servicos = {
+      data: [
+        { id: 'l1', name_snapshot: 'Instalação do inversor', created_at: '2026-11-20T09:00:00Z' },
+        { id: 'l3', name_snapshot: 'Tampa da boia', created_at: '2026-11-20T11:00:00Z' },
+      ],
+      isLoading: false,
+    };
+    h.materiais = { data: [], isLoading: false };
+    h.cancelados = { data: [{ id: 'c2', tipo: 'servico', ordem_em: '2026-11-20T10:00:00Z', nome: 'Troca do guincho' }], isLoading: false, isError: false };
+    const { result } = renderHook(() => useViaDoTecnico('os1', CABECALHO), { wrapper: embrulho });
+    expect(result.current.imprimir()).toBe(true);
+    const extras = h.impressas[0][3] as { cancelados?: Array<{ numero: number; name: string }> };
+    expect(extras.cancelados).toEqual([{ numero: 2, name: 'Troca do guincho' }]);
   });
 
   it('sem OS (formulário novo), nada a carregar', () => {
