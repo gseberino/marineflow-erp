@@ -1,0 +1,260 @@
+import { useMemo, useState } from 'react';
+import { ClipboardList, Copy, Download, MessageCircle, Printer, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useConfirmacao } from '@/components/Confirmacao';
+import { usePayees } from '@/hooks/use-payees';
+import {
+  lerResumo, useApagarComissaoDoServico, useDocumentosDaConferencia, useFolhaComissao, useLancarComissaoDoServico,
+} from '@/hooks/use-conferencia-comissao';
+import { codigoDaLinha, percentual, reais, type LinhaDaFolha, type OsDaFolha, type ResumoComissao } from '@/lib/conferencia-comissao';
+import { intervaloDoMes, nomeDoMes, somarMes } from '@/lib/diarias';
+import { normalizePhoneE164 } from '@/lib/masks';
+import { hojeLocal } from '@/lib/dia';
+
+/* Conferência da comissão por serviço (04/12/2026). A folha impressa fica com o Gustavo; o lançamento é por serviço
+   (teto de 30% do valor do serviço, somando quem fez); o resumo vai ao comissionado só quando ele pede — aqui ele é
+   copiado, baixado ou aberto no WhatsApp pelo próprio dono. Nada é mandado sozinho. */
+
+const TIPOS_COM_COMISSAO = new Set(['prestador', 'comissionado', 'diarista']);
+
+const SITUACAO: Record<string, string> = { paga: 'paga', na_conta: 'a pagar', aguardando_cliente: 'aguarda o cliente pagar' };
+
+function mesesParaEscolher(hoje: string): string[] {
+  const atual = hoje.slice(0, 7);
+  return Array.from({ length: 12 }, (_, i) => somarMes(atual, -i));
+}
+
+export function ConferenciaDeComissao() {
+  const { data: favorecidos } = usePayees(true);
+  const comissionados = useMemo(() => (favorecidos ?? []).filter((f) => TIPOS_COM_COMISSAO.has(f.kind)), [favorecidos]);
+  const meses = useMemo(() => mesesParaEscolher(hojeLocal()), []);
+  const [favorecidoId, setFavorecidoId] = useState<string | null>(null);
+  const [mes, setMes] = useState(meses[0]);
+  const { de, ate } = intervaloDoMes(mes);
+  const [lancando, setLancando] = useState(false);
+  const [resumo, setResumo] = useState<ResumoComissao | null>(null);
+  const { gerando, folhaEmPdf, resumoEmPdf } = useDocumentosDaConferencia();
+  const escolhido = comissionados.find((f) => f.id === favorecidoId) ?? null;
+
+  async function abrirResumo() {
+    if (!favorecidoId) return;
+    try {
+      setResumo(await lerResumo(favorecidoId, de, ate));
+    } catch (e) {
+      toast.error((e as Error).message || 'Não deu para montar o resumo.');
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <div>
+        <h2 className="flex items-center gap-2 text-base font-semibold"><ClipboardList className="h-4 w-4" aria-hidden /> Conferência por serviço</h2>
+        <p className="text-sm text-muted-foreground">
+          Cada serviço das OS concluídas no mês: o que já foi lançado sai preenchido; o resto sai em branco para anotar.
+          Comissão: o combinado ou no máximo 30% do valor do serviço.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="conf-comissionado">Comissionado</Label>
+          <Select value={favorecidoId ?? ''} onValueChange={setFavorecidoId}>
+            <SelectTrigger id="conf-comissionado" className="h-10"><SelectValue placeholder="Escolha quem" /></SelectTrigger>
+            <SelectContent>
+              {comissionados.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="conf-mes">Mês da conclusão</Label>
+          <Select value={mes} onValueChange={setMes}>
+            <SelectTrigger id="conf-mes" className="h-10"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {meses.map((m) => <SelectItem key={m} value={m}>{nomeDoMes(m)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button className="gap-1.5" disabled={!favorecidoId || gerando !== null} onClick={() => favorecidoId && folhaEmPdf(favorecidoId, de, ate)}>
+          <Printer className="h-4 w-4" aria-hidden /> {gerando === 'folha' ? 'Gerando…' : 'Imprimir folha'}
+        </Button>
+        <Button variant="outline" disabled={!favorecidoId} onClick={() => setLancando(true)}>Lançar comissões</Button>
+        <Button variant="outline" disabled={!favorecidoId} onClick={abrirResumo}>Resumo para o comissionado</Button>
+      </div>
+
+      {escolhido && (
+        <LancarDialog aberto={lancando} aoFechar={() => setLancando(false)} favorecidoId={escolhido.id} nome={escolhido.name}
+          de={de} ate={ate} mes={nomeDoMes(mes)} />
+      )}
+      {resumo && (
+        <ResumoDialog resumo={resumo} telefone={escolhido?.phone ?? null} aoFechar={() => setResumo(null)}
+          baixar={() => resumoEmPdf(resumo)} gerando={gerando === 'resumo'} />
+      )}
+    </section>
+  );
+}
+
+export function LancarDialog({ aberto, aoFechar, favorecidoId, nome, de, ate, mes }: {
+  aberto: boolean; aoFechar: () => void; favorecidoId: string; nome: string; de: string; ate: string; mes: string;
+}) {
+  const { data: folha, isLoading, error } = useFolhaComissao(favorecidoId, de, ate, aberto);
+  const { pedir, dialogo } = useConfirmacao();
+  return (
+    <Dialog open={aberto} onOpenChange={(v) => !v && aoFechar()}>
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Lançar comissões · {nome}</DialogTitle>
+          <DialogDescription>
+            OS concluídas em {mes.toLowerCase()}, na mesma ordem da folha. O código (OS · nº) é o do papel.
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading && <p className="text-sm text-muted-foreground">Carregando…</p>}
+        {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
+        {folha && folha.os.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma OS concluída no mês com serviço dele ou sem responsável.</p>}
+        <div className="space-y-4">
+          {folha?.os.map((o) => (
+            <OsParaLancar key={o.os_id} os={o} favorecidoId={favorecidoId} tetoPct={folha.teto_pct} pedir={pedir} />
+          ))}
+        </div>
+        {dialogo}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function OsParaLancar({ os, favorecidoId, tetoPct, pedir }: {
+  os: OsDaFolha; favorecidoId: string; tetoPct: number; pedir: ReturnType<typeof useConfirmacao>['pedir'];
+}) {
+  return (
+    <div className="space-y-2">
+      <div>
+        <p className="font-semibold">{[os.numero, [os.cliente, os.barco].filter(Boolean).join(' – ')].filter(Boolean).join(' · ')}</p>
+        <p className="text-xs text-muted-foreground">
+          {os.cliente_pagou_em ? 'O cliente já pagou: a comissão entra na conta agora.' : 'O cliente ainda não pagou: a comissão fica aguardando.'}
+        </p>
+      </div>
+      {os.linhas.map((l) => <LinhaParaLancar key={l.linha_id} os={os} linha={l} favorecidoId={favorecidoId} tetoPct={tetoPct} pedir={pedir} />)}
+      {os.os_inteira.map((c) => (
+        <p key={c.id} className="rounded-md bg-muted px-3 py-2 text-sm">
+          OS inteira · {c.rotulo} · <strong>{reais(c.valor)}</strong> · {SITUACAO[c.situacao]}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function LinhaParaLancar({ os, linha: l, favorecidoId, tetoPct, pedir }: {
+  os: OsDaFolha; linha: LinhaDaFolha; favorecidoId: string; tetoPct: number; pedir: ReturnType<typeof useConfirmacao>['pedir'];
+}) {
+  const lancar = useLancarComissaoDoServico();
+  const apagar = useApagarComissaoDoServico();
+  const sobra = Math.max(l.teto - l.outros, 0);
+  const [modo, setModo] = useState<'valor' | 'percentual'>(l.dele?.modo ?? 'percentual');
+  const [texto, setTexto] = useState(
+    l.dele ? String(l.dele.modo === 'percentual' ? l.dele.percentual ?? '' : l.dele.valor).replace('.', ',') : '',
+  );
+  const numero = Number(texto.replace(/\./g, '').replace(',', '.'));
+  const valido = texto.trim() !== '' && Number.isFinite(numero) && numero > 0;
+  const id = `lancar-${l.linha_id}`;
+
+  function enviar() {
+    if (!valido) return;
+    lancar.mutate(
+      { linhaId: l.linha_id, favorecidoId, valor: modo === 'valor' ? numero : null, percentual: modo === 'percentual' ? numero : null },
+      {
+        onSuccess: (r) => toast.success(r.message.split('\n')[0], { description: r.message.split('\n').slice(1).join(' ') }),
+        onError: (e) => toast.error((e as Error).message),
+      },
+    );
+  }
+
+  return (
+    <div className="rounded-md border p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <p className="text-sm"><strong>{codigoDaLinha(os.numero, l.n)}</strong> · {l.servico}</p>
+        <p className="text-xs text-muted-foreground">
+          Serviço {reais(l.base)} · teto {percentual(tetoPct)} = {reais(l.teto)}{l.outros > 0 ? ` · outros já têm ${reais(l.outros)}` : ''}
+        </p>
+      </div>
+      {l.responsavel && <p className="text-xs text-muted-foreground">Quem executou: {l.responsavel}</p>}
+      {l.dele && (
+        <p className="mt-1 text-sm">
+          Lançado: <strong>{reais(l.dele.valor)}</strong>
+          {l.dele.modo === 'percentual' && l.dele.percentual != null ? ` (${percentual(l.dele.percentual)})` : ' (combinado)'} · {SITUACAO[l.dele.situacao]}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <div className="space-y-1">
+          <Label htmlFor={id} className="text-xs">{modo === 'percentual' ? 'Percentual do serviço' : 'Valor combinado (R$)'}</Label>
+          <Input id={id} inputMode="decimal" className="h-9 w-32" value={texto} onChange={(e) => setTexto(e.target.value)}
+            placeholder={modo === 'percentual' ? String(Math.min(tetoPct, l.base > 0 ? (sobra / l.base) * 100 : 0).toFixed(0)) : sobra.toFixed(2).replace('.', ',')} />
+        </div>
+        <ToggleGroup type="single" value={modo} onValueChange={(v) => v && setModo(v as 'valor' | 'percentual')} className="h-9">
+          <ToggleGroupItem value="percentual" aria-label="Em percentual">%</ToggleGroupItem>
+          <ToggleGroupItem value="valor" aria-label="Em reais">R$</ToggleGroupItem>
+        </ToggleGroup>
+        <Button size="sm" className="h-9" disabled={!valido || lancar.isPending} onClick={enviar}>{l.dele ? 'Corrigir' : 'Lançar'}</Button>
+        {l.dele && (
+          <Button size="sm" variant="ghost" className="h-9 gap-1 text-destructive" disabled={apagar.isPending}
+            onClick={() => pedir({
+              titulo: `Apagar a comissão de ${codigoDaLinha(os.numero, l.n)}?`,
+              descricao: `Sai ${reais(l.dele!.valor)} da conta dele. O serviço volta a sair em branco na folha.`,
+              confirmar: 'Apagar',
+              acao: () => apagar.mutate(l.dele!.id, {
+                onSuccess: (r) => toast.success(r.message),
+                onError: (e) => toast.error((e as Error).message),
+              }),
+            })}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden /> Apagar
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ResumoDialog({ resumo, telefone, aoFechar, baixar, gerando }: {
+  resumo: ResumoComissao; telefone: string | null; aoFechar: () => void; baixar: () => void; gerando: boolean;
+}) {
+  const fone = normalizePhoneE164(telefone);
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(resumo.texto);
+      toast.success('Texto copiado.');
+    } catch {
+      toast.error('Não deu para copiar. Selecione o texto e copie à mão.');
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(v) => !v && aoFechar()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Resumo para {resumo.favorecido.nome.split(' ')[0]}</DialogTitle>
+          <DialogDescription>
+            Só OS, serviço, data e o valor dele. Nada é enviado sozinho: copie, baixe ou abra a conversa você mesmo.
+          </DialogDescription>
+        </DialogHeader>
+        <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-sm">{resumo.texto}</pre>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" className="gap-1.5" onClick={copiar}><Copy className="h-4 w-4" aria-hidden /> Copiar texto</Button>
+          <Button variant="outline" className="gap-1.5" disabled={gerando} onClick={baixar}>
+            <Download className="h-4 w-4" aria-hidden /> {gerando ? 'Gerando…' : 'Baixar PDF'}
+          </Button>
+          {fone.length >= 12 && (
+            <Button asChild variant="outline" className="gap-1.5">
+              <a href={`https://wa.me/${fone}?text=${encodeURIComponent(resumo.texto)}`} target="_blank" rel="noopener noreferrer">
+                <MessageCircle className="h-4 w-4" aria-hidden /> Abrir no WhatsApp
+              </a>
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

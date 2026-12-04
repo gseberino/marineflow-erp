@@ -11,6 +11,7 @@ import { KPIStat } from '@/v2/components/KPIStat';
 import { StatusChip, type StatusTone } from '@/v2/components/StatusChip';
 import { EntityCard } from '@/v2/components/EntityCard';
 import { DataTable, type DataColumn, type SortState } from '@/v2/components/DataTable';
+import { ConferenciaDeComissao } from '@/v2/components/ConferenciaDeComissao';
 import '@/v2/tokens.css';
 
 /* Onda B · Comissões v2 — paridade com CommissionsPage v1: aprovar gera a
@@ -23,6 +24,10 @@ type CommissionRow = {
   status: string;
   created_at: string;
   app_users?: { full_name?: string } | null;
+  /** Comissão de favorecido (serviço do prestador, 12/11; por serviço, 04/12): paga pela conta corrente, não pelo "Aprovar". */
+  payees?: { name?: string } | null;
+  modo?: string | null;
+  base?: string | null;
   service_orders?: { service_order_number?: string; grand_total?: number | null; status?: string } | null;
 };
 
@@ -40,6 +45,13 @@ const STATUS_VIEW: Record<string, { label: string; tone: StatusTone }> = {
  * desde 26/09/2026 a rota antiga /v2/commissions leva para essa aba: um lugar só, sem uma
  * segunda cópia da tela que fica para trás.
  */
+/** Quem recebe: o técnico com login (comissão antiga) ou o favorecido (por serviço / prestador). */
+const nomeDe = (c: CommissionRow) => c.app_users?.full_name || c.payees?.name || '—';
+
+const BASE_DO_PCT: Record<string, string> = { servico: 'do serviço', mao_de_obra: 'da mão de obra', total: 'do total da OS', lucro: 'do lucro' };
+/** "25% do serviço"; a comissão antiga (sem base) era do lucro. */
+const rotuloDoPct = (c: CommissionRow) => `${c.percentage}% ${BASE_DO_PCT[c.base ?? 'lucro'] ?? 'do lucro'}`;
+
 export function PainelDeComissoes() {
   const { formatCurrency, formatDate } = useI18n();
   const qc = useQueryClient();
@@ -52,7 +64,7 @@ export function PainelDeComissoes() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('commissions')
-        .select('*, app_users(full_name), service_orders(service_order_number, grand_total, status)')
+        .select('*, app_users(full_name), payees(name), service_orders(service_order_number, grand_total, status)')
         .order('created_at', { ascending: false });
       if (error) throw error;
       return data as unknown as CommissionRow[];
@@ -92,14 +104,14 @@ export function PainelDeComissoes() {
     if (statusFilter !== 'all') list = list.filter((c) => c.status === statusFilter);
     if (searchTerm) {
       list = list.filter((c) =>
-        c.app_users?.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        nomeDe(c).toLowerCase().includes(searchTerm.toLowerCase()) ||
         c.service_orders?.service_order_number?.toLowerCase().includes(searchTerm.toLowerCase()),
       );
     }
     return [...list].sort((a, b) => {
       const val = (c: CommissionRow) => {
         if (sort.key === 'amount') return Number(c.amount);
-        if (sort.key === 'name') return c.app_users?.full_name || '';
+        if (sort.key === 'name') return nomeDe(c);
         if (sort.key === 'os_total') return Number(c.service_orders?.grand_total || 0);
         return c.created_at;
       };
@@ -123,7 +135,7 @@ export function PainelDeComissoes() {
 
   const exportCsv = () => {
     const rows = filtered.map((c) => ({
-      'Técnico/Vendedor': c.app_users?.full_name || '—',
+      'Técnico/Vendedor': nomeDe(c),
       OS: c.service_orders?.service_order_number || '—',
       'Valor OS': Number(c.service_orders?.grand_total || 0).toFixed(2),
       'Comissão %': c.percentage ?? '',
@@ -140,7 +152,9 @@ export function PainelDeComissoes() {
   };
 
   const approveAction = (c: CommissionRow) =>
-    c.status === 'pending' ? (
+    c.modo ? (
+      <span className="text-xs text-muted-foreground">Pela conta corrente</span>
+    ) : c.status === 'pending' ? (
       <Button size="sm" className="gap-1" disabled={approveMutation.isPending} onClick={() => approveMutation.mutate(c)}>
         Aprovar <ArrowRight className="h-3.5 w-3.5" />
       </Button>
@@ -153,7 +167,7 @@ export function PainelDeComissoes() {
   const columns: DataColumn<CommissionRow>[] = [
     {
       key: 'name', header: 'Técnico / Vendedor', minWidth: 180, priority: 0, sortable: true,
-      render: (c) => <span className="block truncate font-semibold">{c.app_users?.full_name || '—'}</span>,
+      render: (c) => <span className="block truncate font-semibold">{nomeDe(c)}</span>,
     },
     {
       key: 'created_at', header: 'OS Ref.', minWidth: 130, priority: 1, sortable: true, detailLabel: 'OS',
@@ -169,7 +183,7 @@ export function PainelDeComissoes() {
       render: (c) => (
         <span className="block leading-tight">
           <span className="block font-bold text-success">{formatCurrency(c.amount)}</span>
-          {c.percentage != null && <span className="block text-xs font-normal text-muted-foreground">{c.percentage}% do lucro</span>}
+          {c.percentage != null && <span className="block text-xs font-normal text-muted-foreground">{rotuloDoPct(c)}</span>}
         </span>
       ),
     },
@@ -188,6 +202,8 @@ export function PainelDeComissoes() {
 
   return (
     <div className="space-y-4">
+        <ConferenciaDeComissao />
+
         {/* Exportar vive dentro do painel para acompanhá-lo aos dois lugares onde ele é
             montado — no cabeçalho da página ele existiria só num deles. */}
         <div className="flex justify-end">
@@ -241,12 +257,12 @@ export function PainelDeComissoes() {
                 id={c.service_orders?.service_order_number || '—'}
                 severity={s.tone}
                 badge={<StatusChip tone={s.tone}>{s.label}</StatusChip>}
-                title={c.app_users?.full_name || '—'}
+                title={nomeDe(c)}
                 lines={[
-                  `${formatCurrency(c.amount)}${c.percentage != null ? ` · ${c.percentage}% do lucro` : ''}`,
+                  `${formatCurrency(c.amount)}${c.percentage != null ? ` · ${rotuloDoPct(c)}` : ''}`,
                   `OS ${formatCurrency(c.service_orders?.grand_total || 0)} · ${formatDate(c.created_at)}`,
                 ]}
-                actions={c.status === 'pending' ? (
+                actions={c.status === 'pending' && !c.modo ? (
                   <Button className="flex-1 gap-1" disabled={approveMutation.isPending} onClick={() => approveMutation.mutate(c)}>
                     Aprovar <ArrowRight className="h-4 w-4" />
                   </Button>
