@@ -467,6 +467,36 @@ Deno.test("3 por dia: a última (seg 17h) vira 'ligar' na ter 08/12; a rodada da
   });
 });
 
+Deno.test("3 por dia: a rodada diária (10h40/15h40) não manda fora do horário; a adiada vai no horário seguinte (03/12)", async () => {
+  // 03/12: 9h saiu a 1/9; 10h19 mensagem à mão; 13h adiou (3 horas); às 15h40 a rodada diária mandava a 2/9 fora de hora.
+  const regua = reguaDe3PorDia();
+  regua.passos = regua.passos.map((x) => (x.passo === 1 ? { ...x, estado: "enviado" as const, enviado_em: "2026-12-03T12:00:05Z" } : x));
+  const db = banco({
+    cobranca_reguas: [regua],
+    whatsapp_messages: [
+      { direction: "outbound", phone_normalized: FONE, created_at: "2026-12-03T12:00:05Z" },
+      { direction: "outbound", phone_normalized: FONE, created_at: "2026-12-03T13:19:30Z" },
+    ],
+  });
+  await comFetch(async (enviados) => {
+    const r13 = await rodada(db, "2026-12-03T16:00:00Z", { so: true });
+    assertEquals([r13.enviados.length, r13.adiados.length], [0, 1]);
+    const r1540 = await rodada(db, "2026-12-03T18:40:00Z");
+    assertEquals([r1540.enviados.length, r1540.adiados.length, enviados.length], [0, 0, 0]);
+    const r17 = await rodada(db, "2026-12-03T20:00:00Z", { so: true });
+    assertEquals([r17.enviados.length, enviados.at(-1)?.message], [1, VERSOES[2]["2a"](DADOS)]);
+  });
+  // a rodada diária ainda para a "3 por dia" quando o cliente responde
+  const respondeu = banco({
+    cobranca_reguas: [reguaDe3PorDia()],
+    whatsapp_messages: [{ direction: "inbound", phone_normalized: FONE, created_at: "2026-12-03T14:00:00Z" }],
+  });
+  await comFetch(async (enviados) => {
+    const r = await rodada(respondeu, "2026-12-03T18:40:00Z");
+    assertEquals([r.paradas.length, enviados.length], [1, 0]);
+  });
+});
+
 Deno.test("3 por dia: na lista, 'mensagem n/9' com dia e hora da próxima", () => {
   const l = reguaDe3PorDia();
   l.passos = l.passos.map((x) => (x.passo === 1 ? { ...x, estado: "enviado" as const, enviado_em: "2026-12-03T12:00:00Z" } : x));
