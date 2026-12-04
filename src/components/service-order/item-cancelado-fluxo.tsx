@@ -3,15 +3,18 @@
  *
  * O clique SIMULA (a porta do banco responde o que aconteceria, sem gravar):
  *  - sem perda real e sem pergunta → grava logo, com o mesmo hash que a simulação devolveu, e mostra
- *    "Serviço cancelado: saiu do total." com [Desfazer] (que reativa);
+ *    "Serviço cancelado: saiu do total." com [Desfazer] (que reativa TUDO o que a porta cancelou — o serviço e as peças
+ *    do kit que foram junto) e, embaixo, os avisos da porta (cobrança aberta com valor velho, documento a reenviar, OS
+ *    quitada, compra repetida no material…): sem eles o dono não saberia o que fazer depois;
  *  - com perda real ou pergunta → abre UM diálogo neutro (não o vermelho do Confirmacao): o total de/para, as parcelas,
- *    as perguntas em rádio (cada opção com o valor que a porta calculou) e os avisos. Respondeu tudo → simula de novo com
- *    as respostas (o valor e o hash mudam com elas) → "Cancelar o item" grava conferindo esse hash (G15).
+ *    as perguntas em rádio (cada opção com o valor que a porta calculou, e a dica do banco quando houver) e os avisos.
+ *    Respondeu tudo → simula de novo com as respostas (o valor e o hash mudam com elas) → "Cancelar o item" grava
+ *    conferindo esse hash (G15). Enquanto grava, o diálogo não fecha (a recusa do banco tem de chegar a alguém).
  *  - recusa (piso do já pago, nota, FAT-N, boleto, OS concluída, comissão lançada…) → aviso com a frase do banco; nada
  *    foi gravado.
  * O "Excluir de vez" pede confirmação (perde o rastro do papel); "Dizer o motivo" abre um campo.
  */
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { AlertTriangle, Info, MessageSquareText, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -29,8 +32,8 @@ import {
   useApagarCancelado, useCancelarItem, useInterruptorDoItemCancelado, useMotivoDoItem, useReativarItem,
 } from '@/hooks/use-item-cancelado';
 import {
-  fraseDaRecusa, juntarPerguntas, motivoValido, MOTIVO_MAX, pedeDialogo, podeCancelarItem, podeDizerOMotivo,
-  podeReativarOuExcluir, respondeuTudo, respostasDasPerguntas, textoDoFeito,
+  frasesDosAvisos, fraseDaRecusa, idsDoFeito, juntarPerguntas, motivoValido, MOTIVO_MAX, pedeDialogo, podeCancelarItem,
+  podeDizerOMotivo, podeReativarOuExcluir, respondeuTudo, respostasDasPerguntas, textoDoFeito,
   type PerguntaDaPorta, type RespostaDaPorta, type RespostasDaPorta,
 } from '@/lib/item-cancelado';
 
@@ -51,6 +54,9 @@ type EstadoDoDialogo = {
 
 const chaveDasRespostas = (r: RespostasDaPorta) => JSON.stringify(Object.keys(r).sort().map((k) => [k, r[k]]));
 
+/** Quanto o aviso com os avisos da porta fica na tela (o padrão do sonner some antes de dar para ler uma lista). */
+export const DURACAO_DO_AVISO_COM_AVISOS_MS = 20_000;
+
 export function useFluxoDoItemCancelado(osId: string | undefined) {
   const cancelar = useCancelarItem(osId);
   const reativar = useReativarItem(osId);
@@ -60,24 +66,43 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
   const [estado, setEstado] = useState<EstadoDoDialogo | null>(null);
   const [motivoDe, setMotivoDe] = useState<{ id: string; nome: string; motivo: string } | null>(null);
   const [rodando, setRodando] = useState(false);
+  // Refs (revisão F4): o Desfazer mora no toast e guarda o `iniciar` do render em que nasceu — um `useState` lido ali
+  // estaria velho. O ref vale para todos os renders: um fluxo por vez, e nenhum com o diálogo aberto.
+  const rodandoRef = useRef(false);
+  const dialogoAbertoRef = useRef(false);
 
   const porta = (acao: Acao) => (acao === 'cancelar' ? cancelar : reativar);
 
-  /** Gravou? Fecha o diálogo e avisa (o cancelar ganha o Desfazer). */
+  const fecharDialogo = () => {
+    dialogoAbertoRef.current = false;
+    setEstado(null);
+  };
+
+  /** Gravou? Fecha o diálogo e avisa com os avisos da porta (o cancelar ganha o Desfazer de tudo o que saiu). */
   const terminou = (acao: Acao, r: RespostaDaPorta, itens: string[], rotulo: string): boolean => {
     if (!r?.gravado) return false;
-    setEstado(null);
-    if (acao === 'cancelar') {
-      toast.success(textoDoFeito('cancelar', r.itens ?? []), {
-        action: { label: 'Desfazer', onClick: () => { void iniciar('reativar', itens, rotulo); } },
-      });
-    } else {
-      toast.success(textoDoFeito('reativar', r.itens ?? []));
+    fecharDialogo();
+    const feitos = idsDoFeito(r, itens);
+    const avisos = frasesDosAvisos(r.avisos);
+    const opcoes: { description?: ReactNode; duration?: number; action?: { label: string; onClick: () => void } } = {};
+    if (avisos.length) {
+      opcoes.description = (
+        <ul className="mt-1 list-disc space-y-0.5 pl-4" aria-label="Avisos">
+          {avisos.map((t, i) => <li key={i}>{t}</li>)}
+        </ul>
+      );
+      opcoes.duration = DURACAO_DO_AVISO_COM_AVISOS_MS;
     }
+    if (acao === 'cancelar') {
+      const rotuloDoDesfazer = feitos.length > itens.length ? `${rotulo} e as peças que foram junto` : rotulo;
+      opcoes.action = { label: 'Desfazer', onClick: () => { void iniciar('reativar', feitos, rotuloDoDesfazer); } };
+    }
+    toast.success(textoDoFeito(acao, r.itens ?? []), opcoes);
     return true;
   };
 
   const abrirDialogo = (acao: Acao, itens: string[], rotulo: string, r: RespostaDaPorta) => {
+    dialogoAbertoRef.current = true;
     setEstado({
       acao, itens, rotulo, resposta: r, perguntas: r.precisa_responder ?? [], respostas: {},
       simuladoCom: chaveDasRespostas({}), conferindo: false, erro: null,
@@ -85,7 +110,8 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
   };
 
   async function iniciar(acao: Acao, itens: string[], rotulo: string) {
-    if (rodando) return;
+    if (rodandoRef.current || dialogoAbertoRef.current) return;
+    rodandoRef.current = true;
     setRodando(true);
     try {
       const sim = await porta(acao).mutateAsync({ itens, simular: true });
@@ -98,6 +124,7 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
     } catch (e) {
       toast.error(fraseDaRecusa(e));
     } finally {
+      rodandoRef.current = false;
       setRodando(false);
     }
   }
@@ -113,6 +140,7 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
         simuladoCom: chaveDasRespostas(enviadas), conferindo: false,
       } : s));
     } catch (e) {
+      // `simuladoCom` fica com a rodada anterior: o diálogo oferece "Tentar de novo" (marcar a mesma opção não dispara).
       setEstado((s) => (s ? { ...s, conferindo: false, erro: fraseDaRecusa(e) } : s));
     }
   }
@@ -124,8 +152,18 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
     else setEstado({ ...estado, respostas, erro: null });
   }
 
+  function tentarDeNovo() {
+    if (!estado || estado.conferindo) return;
+    void resimular(estado, estado.respostas);
+  }
+
+  /** Com o diálogo fechado (não deveria: ele trava enquanto grava), a frase do banco vira aviso — nunca some. */
+  const avisarForaDoDialogo = (frase: string) => {
+    if (!dialogoAbertoRef.current) toast.error(frase);
+  };
+
   async function confirmar() {
-    if (!estado) return;
+    if (!estado || estado.conferindo) return;
     const { acao, itens, rotulo } = estado;
     const enviadas = respostasDasPerguntas(estado.perguntas, estado.respostas);
     setEstado({ ...estado, conferindo: true, erro: null });
@@ -133,12 +171,14 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
       const r = await porta(acao).mutateAsync({ itens, simular: false, respostas: enviadas, conferir: estado.resposta.hash });
       if (terminou(acao, r, itens, rotulo)) return;
       // Não gravou: surgiu pergunta nova (o documento mudou no meio). Mostra o que a porta disse agora.
+      avisarForaDoDialogo('Nada foi gravado: o documento mudou e há pergunta nova. Comece de novo.');
       setEstado((s) => (s ? {
         ...s, resposta: r, perguntas: juntarPerguntas(s.perguntas, r.precisa_responder ?? []),
         simuladoCom: chaveDasRespostas(enviadas), conferindo: false,
       } : s));
     } catch (e) {
       const erro = fraseDaRecusa(e);
+      avisarForaDoDialogo(erro);
       // O documento pode ter mudado (G15): relê a simulação para o botão gravar o que está na tela agora.
       try {
         const r = await porta(acao).mutateAsync({ itens, simular: true, respostas: enviadas });
@@ -179,7 +219,8 @@ export function useFluxoDoItemCancelado(osId: string | undefined) {
         estado={estado}
         onResponder={responder}
         onConfirmar={() => void confirmar()}
-        onFechar={() => setEstado(null)}
+        onTentarDeNovo={tentarDeNovo}
+        onFechar={() => { if (!estado?.conferindo) fecharDialogo(); }}
       />
       <Dialog open={!!motivoDe} onOpenChange={(aberto) => { if (!aberto) setMotivoDe(null); }}>
         <DialogContent className="sm:max-w-md">
@@ -227,13 +268,17 @@ export function useItemCanceladoNaSecao(c: {
   isNew: boolean;
   orderId?: string;
   status?: string | null;
+  invoicingStatus?: string | null;
   isLocked?: boolean;
   mergedIntoId?: string | null;
 }) {
   const cargo = useOptionalAuth()?.user?.role;
   const ligado = useInterruptorDoItemCancelado();
   const fluxo = useFluxoDoItemCancelado(c.isNew ? undefined : c.orderId);
-  const ctx = { isNew: c.isNew || !c.orderId, isLocked: c.isLocked, status: c.status, mergedIntoId: c.mergedIntoId, cargo };
+  const ctx = {
+    isNew: c.isNew || !c.orderId, isLocked: c.isLocked, status: c.status, invoicingStatus: c.invoicingStatus,
+    mergedIntoId: c.mergedIntoId, cargo,
+  };
   return {
     fluxo,
     podeCancelar: podeCancelarItem({ ...ctx, ligado }),
@@ -262,11 +307,12 @@ export function AcoesDoCancelado({
 }
 
 function DialogoDaPorta({
-  estado, onResponder, onConfirmar, onFechar,
+  estado, onResponder, onConfirmar, onTentarDeNovo, onFechar,
 }: {
   estado: EstadoDoDialogo | null;
   onResponder: (chave: string, valor: string | boolean) => void;
   onConfirmar: () => void;
+  onTentarDeNovo: () => void;
   onFechar: () => void;
 }) {
   const { formatCurrency } = useI18n();
@@ -274,12 +320,22 @@ function DialogoDaPorta({
   const cancelar = estado?.acao === 'cancelar';
   const respondido = estado ? respondeuTudo(estado.perguntas, estado.respostas) : false;
   const atual = estado ? estado.simuladoCom === chaveDasRespostas(respostasDasPerguntas(estado.perguntas, estado.respostas)) : false;
-  const podeGravar = !!estado && respondido && atual && !estado.conferindo && !(r?.precisa_responder?.length);
+  const conferindo = !!estado?.conferindo;
+  const podeGravar = !!estado && respondido && atual && !conferindo && !(r?.precisa_responder?.length);
+  // A simulação das respostas da tela falhou (rede, recusa momentânea): marcar a mesma opção não dispara de novo.
+  const podeTentarDeNovo = !!estado && !!estado.erro && respondido && !atual && !conferindo;
   const moeda = (v: number | null | undefined) => formatCurrency(Number(v) || 0);
+  // Enquanto grava, nada fecha o diálogo (Voltar, X, Esc, clique fora): a recusa do banco tem de aparecer.
+  const travar = (e: Event) => { if (conferindo) e.preventDefault(); };
 
   return (
     <Dialog open={!!estado} onOpenChange={(aberto) => { if (!aberto) onFechar(); }}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="sm:max-w-lg max-h-[90vh] overflow-y-auto"
+        onEscapeKeyDown={travar}
+        onPointerDownOutside={travar}
+        onInteractOutside={travar}
+      >
         {estado && r && (
           <>
             <DialogHeader>
@@ -326,12 +382,15 @@ function DialogoDaPorta({
               {(r.recebiveis?.length ?? 0) > 0 && (
                 <div className="space-y-1">
                   <div className="text-xs font-medium text-muted-foreground">Parcelas</div>
-                  <ul className="space-y-1">
+                  <ul className="space-y-1.5">
                     {r.recebiveis.map((c) => (
-                      <li key={c.id} className="flex justify-between gap-2">
-                        <span className="min-w-0 truncate">{c.descricao || 'Conta a receber'}</span>
-                        <span className="shrink-0 tabular-nums">
-                          {moeda(c.de)} → {c.status === 'cancelled' ? 'cancelada (o já pago cobre)' : moeda(c.para)}
+                      // No iPhone o de/para desce para a linha de baixo em vez de espremer o nome da parcela a "…".
+                      <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-x-2" data-parcela={c.id}>
+                        <span className="min-w-0 break-words">{c.descricao || 'Conta a receber'}</span>
+                        <span className="ml-auto text-right tabular-nums">
+                          {moeda(c.de)} → {c.status === 'cancelled'
+                            ? 'cancelada'
+                            : c.status === 'paid' ? `${moeda(c.para)} · quitada` : moeda(c.para)}
                         </span>
                       </li>
                     ))}
@@ -340,16 +399,22 @@ function DialogoDaPorta({
               )}
 
               {estado.perguntas.map((p) => {
-                const marcada = Object.prototype.hasOwnProperty.call(estado.respostas, p.chave)
+                const marcada = estado.respostas[p.chave] !== undefined && estado.respostas[p.chave] !== null
                   ? String(p.opcoes.findIndex((o) => o.valor === estado.respostas[p.chave]))
                   : ''; // controlado desde o início: '' = nenhuma marcada
                 return (
                   <fieldset key={p.chave} className="space-y-2" data-pergunta={p.chave}>
                     <legend className="text-sm font-medium">{p.pergunta}</legend>
+                    {p.dica && (
+                      <p className="flex gap-2 text-xs text-amber-800 dark:text-amber-300" data-dica={p.chave}>
+                        <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>{p.dica}</span>
+                      </p>
+                    )}
                     <RadioGroup
                       value={marcada}
                       onValueChange={(v) => onResponder(p.chave, p.opcoes[Number(v)].valor)}
-                      disabled={estado.conferindo}
+                      disabled={conferindo}
                     >
                       {p.opcoes.map((o, i) => (
                         <div key={i} className="flex items-start gap-2">
@@ -369,7 +434,7 @@ function DialogoDaPorta({
                       {a.perda_real
                         ? <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                         : <Info className="h-4 w-4 shrink-0 mt-0.5" />}
-                      <span>{a.texto.charAt(0).toUpperCase() + a.texto.slice(1)}</span>
+                      <span>{frasesDosAvisos([a])[0] ?? ''}</span>
                     </li>
                   ))}
                 </ul>
@@ -380,12 +445,17 @@ function DialogoDaPorta({
               )}
 
               {estado.erro && (
-                <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-destructive">{estado.erro}</p>
+                <div role="alert" className="space-y-2 rounded-md bg-destructive/10 px-3 py-2 text-destructive">
+                  <p>{estado.erro}</p>
+                  {podeTentarDeNovo && (
+                    <Button type="button" size="sm" variant="outline" onClick={onTentarDeNovo}>Tentar de novo</Button>
+                  )}
+                </div>
               )}
             </div>
 
             <DialogFooter>
-              <Button variant="outline" onClick={onFechar}>Voltar</Button>
+              <Button variant="outline" onClick={onFechar} disabled={conferindo}>Voltar</Button>
               <Button onClick={onConfirmar} disabled={!podeGravar}>
                 {cancelar
                   ? (r.itens?.length ?? estado.itens.length) > 1 ? 'Cancelar os itens' : 'Cancelar o item'
