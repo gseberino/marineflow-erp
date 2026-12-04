@@ -11,10 +11,16 @@ export type AvisoDaPorta = { tipo: string; perda_real: boolean; texto: string };
 
 export type OpcaoDaPergunta = { valor: string | boolean; texto: string; valor_em_reais?: number | null };
 
-/** O que a porta pergunta antes de gravar (3.3): peca_usada, levar_pecas, desconto, imposto, comissao. */
-export type PerguntaDaPorta = { chave: string; pergunta: string; opcoes: OpcaoDaPergunta[] };
+/**
+ * O que a porta pergunta antes de gravar (3.3): peca_usada, levar_pecas, desconto, imposto, comissao. `dica` (revisão F2):
+ * o banco explica a escolha que deixa gravar (ex.: imposto em R$ perto do piso do já pago: "só manter deixa cancelar").
+ */
+export type PerguntaDaPorta = { chave: string; pergunta: string; opcoes: OpcaoDaPergunta[]; dica?: string | null };
 
-/** Uma conta a receber que muda: de/para. `status` 'cancelled' = a conta fica sem valor e é cancelada. */
+/**
+ * Uma conta a receber que muda: de/para. `status` 'cancelled' = a conta sai (o porquê — "o já pago cobre" ou "o novo
+ * total não precisa dela" — vem nos avisos); 'paid' = ficou quitada com o que o cliente já pagou.
+ */
 export type RecebivelDaPorta = {
   id: string;
   descricao: string | null;
@@ -85,6 +91,8 @@ export type ContextoDaTela = {
   isLocked?: boolean;
   /** A situação GRAVADA da OS (a que o banco vai ler), não a do formulário. */
   status?: string | null;
+  /** O faturamento gravado: com nota emitida ('invoiced') a porta recusa como faturada, mesmo com a OS em andamento. */
+  invoicingStatus?: string | null;
   /** A origem de um agrupamento: os itens moram na agrupada. */
   mergedIntoId?: string | null;
   cargo: string | null | undefined;
@@ -96,6 +104,7 @@ function osAceitaMexer(c: ContextoDaTela): boolean {
   if (!cargoMexeNoCancelado(c.cargo)) return false;
   if (c.mergedIntoId) return false;
   if (c.status && (SITUACOES_SEM_MEXER_NO_ITEM as readonly string[]).includes(c.status)) return false;
+  if (c.invoicingStatus === 'invoiced') return false;   // a mesma regra de _os_item_guardas_os
   return true;
 }
 
@@ -120,16 +129,40 @@ export function pedeDialogo(r: Pick<RespostaDaPorta, 'perda_real' | 'precisa_res
   return !!r.perda_real || (r.precisa_responder?.length ?? 0) > 0;
 }
 
-/** Todas as perguntas têm resposta? */
-export function respondeuTudo(perguntas: readonly PerguntaDaPorta[], respostas: RespostasDaPorta): boolean {
-  return perguntas.every((p) => Object.prototype.hasOwnProperty.call(respostas, p.chave));
+/** Resposta dada? `false` é resposta (a peça NÃO foi usada); ausente ou nulo é "não respondida" (e a porta recusa nulo). */
+export function respondida(respostas: RespostasDaPorta, chave: string): boolean {
+  if (!Object.prototype.hasOwnProperty.call(respostas, chave)) return false;
+  const v = respostas[chave] as unknown;
+  return v !== null && v !== undefined;
 }
 
-/** Só as respostas das perguntas desta rodada (a porta recusa chave desconhecida: G3). */
+/** Todas as perguntas têm resposta? */
+export function respondeuTudo(perguntas: readonly PerguntaDaPorta[], respostas: RespostasDaPorta): boolean {
+  return perguntas.every((p) => respondida(respostas, p.chave));
+}
+
+/** Só as respostas dadas às perguntas desta rodada (a porta recusa chave desconhecida, G3, e valor nulo). */
 export function respostasDasPerguntas(perguntas: readonly PerguntaDaPorta[], respostas: RespostasDaPorta): RespostasDaPorta {
   const saida: RespostasDaPorta = {};
-  for (const p of perguntas) if (Object.prototype.hasOwnProperty.call(respostas, p.chave)) saida[p.chave] = respostas[p.chave];
+  for (const p of perguntas) if (respondida(respostas, p.chave)) saida[p.chave] = respostas[p.chave];
   return saida;
+}
+
+/** Os ids que a porta de fato mexeu (o serviço e as peças do kit que foram junto); sem eles, os do clique. */
+export function idsDoFeito(
+  r: { itens?: readonly ({ id?: string | null } | null)[] | null } | null | undefined,
+  doClique: readonly string[],
+): string[] {
+  const ids = (r?.itens ?? []).map((i) => i?.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+  return ids.length ? Array.from(new Set(ids)) : [...doClique];
+}
+
+/** Os avisos da porta em frases (primeira letra maiúscula), na ordem do banco. */
+export function frasesDosAvisos(avisos: readonly (AvisoDaPorta | null)[] | null | undefined): string[] {
+  return (avisos ?? [])
+    .map((a) => String(a?.texto ?? '').trim())
+    .filter(Boolean)
+    .map((t) => t.charAt(0).toUpperCase() + t.slice(1));
 }
 
 /** Junta as perguntas de rodadas diferentes sem repetir a chave (a pergunta nova vem depois de responder outra). */
@@ -151,7 +184,9 @@ export function textoDoFeito(acao: 'cancelar' | 'reativar', itens: readonly Pick
 export function fraseDaRecusa(e: unknown, padrao = 'Não deu para concluir. Nada foi alterado.'): string {
   const msg = (e as { message?: unknown } | null)?.message;
   const texto = typeof msg === 'string' ? msg.trim() : '';
-  if (!texto || /^(fetch|failed to fetch|networkerror)/i.test(texto)) return padrao;
+  // A falha de rede chega do postgrest-js como "TypeError: Failed to fetch" (Chrome), "TypeError: NetworkError when
+  // attempting to fetch resource." (Firefox) ou "TypeError: Load failed" (Safari: o iPhone do dono) — em qualquer posição.
+  if (!texto || /failed to fetch|networkerror|load failed|fetch failed|network request failed/i.test(texto)) return padrao;
   return texto;
 }
 
