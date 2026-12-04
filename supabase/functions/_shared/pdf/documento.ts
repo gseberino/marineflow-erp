@@ -1192,10 +1192,11 @@ function celulaDeDescontoCancelado(item: { discount_amount?: number | null }): s
 }
 
 /**
- * Embaixo da tabela (IC-01): "1 item cancelado a pedido do cliente em 26/11/2026 (R$ 4.950,00) não entra no total." —
- * sem o valor quando a seção não mostra valor; na via de execução, "…: não executar.". Sem cancelado, nada.
+ * A frase dos cancelados (IC-01): "1 item cancelado a pedido do cliente em 26/11/2026 (R$ 4.950,00) não entra no
+ * total." — sem o valor quando a seção não mostra valor; na via de execução, "…: não executar.". Sem cancelado, ''.
+ * A mesma frase no PDF (notaDosCancelados) e no link do cliente (PublicServiceOrderView).
  */
-export function notaDosCancelados(
+export function fraseDosCancelados(
   cancelados: ReadonlyArray<{ line_total: number; cancelado_em: string }>,
   comValor: boolean,
   semValores: boolean,
@@ -1206,9 +1207,19 @@ export function notaDosCancelados(
   const quando = dias.length === 1 ? ` em ${dias[0]}` : '';
   const quantos = n === 1 ? '1 item cancelado' : `${n} itens cancelados`;
   const soma = arred2(cancelados.reduce((s, i) => s + (Number(i.line_total) || 0), 0));
-  const texto = semValores
+  return semValores
     ? `${quantos} a pedido do cliente${quando}: não executar.`
     : `${quantos} a pedido do cliente${quando}${comValor ? ` (${fmtCurrency(soma)})` : ''} ${n === 1 ? 'não entra' : 'não entram'} no total.`;
+}
+
+/** Embaixo da tabela: a frase dos cancelados, pequena. Sem cancelado, nada. */
+export function notaDosCancelados(
+  cancelados: ReadonlyArray<{ line_total: number; cancelado_em: string }>,
+  comValor: boolean,
+  semValores: boolean,
+): string {
+  const texto = fraseDosCancelados(cancelados, comValor, semValores);
+  if (!texto) return '';
   return `<div style="margin:-10px 0 16px;padding:0 12px;font-size:9px;color:var(--pdf-text-muted);">${texto}</div>`;
 }
 

@@ -18,7 +18,11 @@ import { computeDocumentHash } from '@/lib/document-hash';
 import { campoDaUnidade, grupoDoTipo, rotuloDaIdentificacao } from '@/lib/unidade';
 import {
   OS_PUBLICA, CLIENTE_PUBLICO, VEICULO_PUBLICO, LINHA_SERVICO_PUBLICA, PECA_PUBLICA, PRODUTO_PUBLICO,
+  ITEM_CANCELADO_PUBLICO,
 } from '../../supabase/functions/_shared/pdf/colunas-publicas';
+import { intercalarCancelados, ordenarLinhas } from '../../supabase/functions/_shared/linhas-da-os';
+import { fraseDosCancelados } from '../../supabase/functions/_shared/pdf/documento';
+import { dataBR } from '../../supabase/functions/_shared/pdf/datas';
 import { toast } from 'sonner';
 
 const fmtCurrency = (n: number) =>
@@ -47,6 +51,8 @@ interface PublicData {
   vessel: any;
   parts: any[];
   services: any[];
+  /** Itens cancelados a pedido do cliente (F3): riscados no lugar. Só as colunas do anônimo — nunca o motivo (IC-07). */
+  cancelados: any[];
   company: Record<string, string>;
   signature: Signature | null;
   presetData: { label: string | null; installments: number | null } | null;
@@ -94,7 +100,7 @@ export default function PublicServiceOrderView() {
           return;
         }
 
-        const [clientRes, vesselRes, partsRes, servicesRes, settingsRes, sigRes, presetRes] = await Promise.all([
+        const [clientRes, vesselRes, partsRes, servicesRes, settingsRes, sigRes, presetRes, canceladosRes] = await Promise.all([
           sb.from('clients').select(CLIENTE_PUBLICO).eq('id', order.client_id).maybeSingle(),
           order.vessel_id
             ? sb.from('vessels').select(VEICULO_PUBLICO).eq('id', order.vessel_id).maybeSingle()
@@ -123,12 +129,19 @@ export default function PublicServiceOrderView() {
                 .eq('id', (order as any).payment_condition_preset_id)
                 .maybeSingle()
             : Promise.resolve({ data: null, error: null }),
+          sb
+            .from('service_order_itens_cancelados')
+            .select(ITEM_CANCELADO_PUBLICO)
+            .eq('service_order_id', order.id)
+            .order('ordem_em', { ascending: true })
+            .order('id', { ascending: true }),
         ]);
 
         // Itens ilegíveis NÃO viram "orçamento sem itens": o cliente via (e podia ASSINAR) um
         // documento vazio, e o hash da assinatura cobria a lista vazia (19/11/2026). Sem os
         // itens, a página não abre — e sem página não há botão de assinar.
-        if (partsRes.error || servicesRes.error) {
+        // O cancelado também é item: sem ele o cliente assinaria um documento sem a linha riscada.
+        if (partsRes.error || servicesRes.error || canceladosRes.error) {
           throw new Error('Não consegui carregar os itens deste documento. Atualize a página para tentar de novo.');
         }
 
@@ -145,6 +158,7 @@ export default function PublicServiceOrderView() {
             vessel: vesselRes.data,
             parts: partsRes.data || [],
             services: servicesRes.data || [],
+            cancelados: canceladosRes.data || [],
             company,
             signature: (sigRes.data as Signature) || null,
             presetData: presetRes?.data || null,
@@ -217,7 +231,33 @@ export default function PublicServiceOrderView() {
     );
   }
 
-  const { order, client, vessel, parts, services, company, signature } = data;
+  const { order, client, vessel, parts, services, company, signature, cancelados } = data;
+  // Item cancelado (F3): riscado no lugar em que estava, fora do total, com a frase embaixo (IC-01). Sem cancelado,
+  // a lista é a de sempre (na ordem em que chegou).
+  const servicosCancelados = cancelados.filter((c: any) => c.tipo === 'servico');
+  const pecasCanceladas = cancelados.filter((c: any) => c.tipo === 'peca');
+  const linhasDeServico = servicosCancelados.length
+    ? intercalarCancelados(ordenarLinhas(services), servicosCancelados)
+    : services.map((linha: any) => ({ cancelado: false as const, linha }));
+  const linhasDePeca = pecasCanceladas.length
+    ? intercalarCancelados(ordenarLinhas(parts), pecasCanceladas)
+    : parts.map((linha: any) => ({ cancelado: false as const, linha }));
+  const fraseDe = (lista: any[], comValor: boolean) =>
+    fraseDosCancelados(lista.map((c) => ({ line_total: Number(c.total) || 0, cancelado_em: c.cancelado_em })), comValor, false);
+  // IC-04: a assinatura caiu por um cancelamento feito depois dela — diz qual, em vez do aviso genérico.
+  const assinadoEm = Date.parse(order.signed_at || '') || 0;
+  const canceladosDepoisDaAssinatura = cancelados.filter((c: any) => (Date.parse(c.cancelado_em) || 0) > assinadoEm);
+  const avisoDoCancelamento = canceladosDepoisDaAssinatura.length
+    ? (() => {
+        const nomes = canceladosDepoisDaAssinatura.map((c: any) => c.nome);
+        const dias = [...new Set(canceladosDepoisDaAssinatura.map((c: any) => dataBR(c.cancelado_em).slice(0, 5)))];
+        const quando = dias.length === 1 ? ` em ${dias[0]}` : '';
+        const lista = nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+        return nomes.length === 1
+          ? `O item ${lista} foi cancelado a seu pedido${quando}. Confira o documento atualizado e assine de novo.`
+          : `Os itens ${lista} foram cancelados a seu pedido${quando}. Confira o documento atualizado e assine de novo.`;
+      })()
+    : '';
   // O cartão da unidade: título pelo tipo ("Motorhome", "Lancha"), decisão 9 de 21/10/2026.
   // O link público lê `asset_type` (VEICULO_PUBLICO); sem tipo cadastrado, o termo geral
   // "Embarcação ou veículo". Modelo e placa/inscrição têm linha própria no cartão.
@@ -340,6 +380,15 @@ export default function PublicServiceOrderView() {
           line_total: p.line_total_sale,
         })),
         termsText,
+        // O que ficou riscado também é o que o cliente assina (só entra no hash quando há).
+        cancelados.length
+          ? cancelados.map((c: any) => ({
+              name: `${c.tipo === 'peca' ? 'Peça' : 'Serviço'}: ${c.nome}`,
+              qty: c.quantidade,
+              unit_price: c.preco_unitario,
+              line_total: c.total,
+            }))
+          : undefined,
       );
 
       // Gera o PDF imutável da OS no exato estado em que está sendo assinado
@@ -392,7 +441,7 @@ export default function PublicServiceOrderView() {
             <div className="text-sm">
               <p className="font-semibold text-foreground">Documento atualizado pela equipe</p>
               <p className="text-muted-foreground">
-                Esta Ordem de Serviço foi alterada após sua última assinatura. É necessário revisá-la e assinar novamente.
+                {avisoDoCancelamento || 'Esta Ordem de Serviço foi alterada após sua última assinatura. É necessário revisá-la e assinar novamente.'}
               </p>
             </div>
           </div>
@@ -547,7 +596,7 @@ export default function PublicServiceOrderView() {
         </div>
 
         {/* Services */}
-        {services.length > 0 && (
+        {services.length + servicosCancelados.length > 0 && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-lg">
@@ -557,7 +606,22 @@ export default function PublicServiceOrderView() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2">
-                {services.map((s) => (
+                {linhasDeServico.map(({ cancelado, linha: s }: { cancelado: boolean; linha: any }) => cancelado ? (
+                  <div key={`cancelado-${s.id}`} className="flex justify-between gap-4 text-sm py-2 border-b last:border-0 text-muted-foreground">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium">
+                        <span className="line-through">{s.nome}</span>
+                        <Badge variant="outline" className="ml-2 text-[10px] uppercase">Cancelado</Badge>
+                      </p>
+                      {show.servicePrices && (
+                        <p className="text-xs line-through">{s.quantidade} × {fmtCurrency(s.preco_unitario)}</p>
+                      )}
+                    </div>
+                    {show.servicePrices && (
+                      <p className="font-medium tabular-nums line-through">{fmtCurrency(s.total)}</p>
+                    )}
+                  </div>
+                ) : (
                   <div key={s.id} className="flex justify-between gap-4 text-sm py-2 border-b last:border-0">
                     <div className="flex-1">
                       <p className="font-medium">{s.name_snapshot}</p>
@@ -576,12 +640,15 @@ export default function PublicServiceOrderView() {
                   </div>
                 ))}
               </div>
+              {servicosCancelados.length > 0 && (
+                <p className="mt-2 text-xs text-muted-foreground">{fraseDe(servicosCancelados, show.servicePrices)}</p>
+              )}
             </CardContent>
           </Card>
         )}
 
         {/* Parts */}
-        {parts.length > 0 && (
+        {parts.length + pecasCanceladas.length > 0 && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-lg">
@@ -591,7 +658,23 @@ export default function PublicServiceOrderView() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2">
-                {parts.map((p) => (
+                {linhasDePeca.map(({ cancelado, linha: p }: { cancelado: boolean; linha: any }) => cancelado ? (
+                  <div key={`cancelado-${p.id}`} className="flex justify-between gap-4 text-sm py-2 border-b last:border-0 text-muted-foreground">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium">
+                        <span className="line-through">{p.nome}</span>
+                        <Badge variant="outline" className="ml-2 text-[10px] uppercase">Cancelado</Badge>
+                      </p>
+                      {p.sku && <p className="text-xs line-through">SKU: {p.sku}</p>}
+                      {show.partsPrices && (
+                        <p className="text-xs line-through">{p.quantidade} × {fmtCurrency(p.preco_unitario)}</p>
+                      )}
+                    </div>
+                    {show.partsPrices && (
+                      <p className="font-medium tabular-nums line-through">{fmtCurrency(p.total)}</p>
+                    )}
+                  </div>
+                ) : (
                   <div key={p.id} className="flex justify-between gap-4 text-sm py-2 border-b last:border-0">
                     <div className="flex-1">
                       <p className="font-medium">{p.products?.name || '—'}</p>
@@ -610,6 +693,9 @@ export default function PublicServiceOrderView() {
                   </div>
                 ))}
               </div>
+              {pecasCanceladas.length > 0 && (
+                <p className="mt-2 text-xs text-muted-foreground">{fraseDe(pecasCanceladas, show.partsPrices)}</p>
+              )}
             </CardContent>
           </Card>
         )}

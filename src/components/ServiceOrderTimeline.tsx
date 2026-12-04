@@ -163,6 +163,30 @@ function QuadroDeDiferencas({ d }: { d: DiferencasDoDocumento }) {
           </ul>
         </section>
       )}
+      {(d.itens_cancelados?.length ?? 0) > 0 && (
+        <section>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cancelados a pedido do cliente</h4>
+          <ul className="space-y-0.5">
+            {d.itens_cancelados!.map((it, i) => (
+              <li key={i} className="text-xs break-words [overflow-wrap:anywhere]">
+                <span className="line-through">{qtd(it.quantidade)}{it.item}{it.total ? ` — ${it.total}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(d.itens_reativados?.length ?? 0) > 0 && (
+        <section>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Reativados</h4>
+          <ul className="space-y-0.5">
+            {d.itens_reativados!.map((it, i) => (
+              <li key={i} className="text-xs break-words [overflow-wrap:anywhere]">
+                ↺ {qtd(it.quantidade)}{it.item}{it.total ? ` — ${it.total}` : ''}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {d.itens_alterados.length > 0 && (
         <section>
           <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Mudam</h4>

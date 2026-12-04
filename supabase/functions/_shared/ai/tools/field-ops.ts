@@ -5,7 +5,9 @@ import { ehErro } from "./caixa.ts";
 import { dayRangeBRT } from "./agenda.ts";
 import { filtroQueCruza } from "../../agenda-dia.ts";
 import { ehPortaAusente, ehSemDireitoNaPorta, statusSemAPorta } from "../../porta-ausente.ts";
-import { acharLinha, numerarLinhas, rotuloDaLinha } from "../../linhas-da-os.ts";
+import {
+  acharLinha, avisoDeServicoCancelado, numerarComCancelados, rotuloDaLinha, type ServicoCanceladoParaAchar,
+} from "../../linhas-da-os.ts";
 import { baixarMidia, type ResultadoDoDownload, tipoReal } from "../../comprovantes/midia.ts";
 
 // Operação de campo + agenda inteligente (Fase 2) — SEM schema novo.
@@ -177,16 +179,24 @@ export function situacaoDita(valor: unknown): string | null {
  * Na ambiguidade, o `erro` do acharLinha vai junto: é ele que explica o porquê ("pode ser o serviço 4 (a OS tem 2) ou o
  * que tem "quarto" no nome"), e com o ordinal a lista pode ter uma opção só (revisão final, c-5).
  */
-export function acharServico<T extends { id: string; name_snapshot?: string | null }>(
-  linhas: T[], dito: unknown,
+export function acharServico<T extends { id: string; name_snapshot?: string | null; created_at?: string | null }>(
+  linhas: T[], dito: unknown, cancelados: readonly ServicoCanceladoParaAchar[] = [],
 ): { linha: T; numero: number } | { opcoes: string[]; erro: string } | { erro: string } | null {
-  const numeradas = numerarLinhas(linhas).map((l) => ({ id: l.id, numero: l.numero, nome: l.name_snapshot || "Serviço", original: l }));
+  // Item cancelado (F3): o número conta os cancelados (IC-05). Procura primeiro nos vivos; só se não achar (ou o
+  // número cair num cancelado), procura nos cancelados — e aí devolve o aviso, nunca a linha.
+  const { vivos, cancelados: cs } = numerarComCancelados(linhas, cancelados);
+  const numeradas = vivos.map((l) => ({ id: l.id, numero: l.numero, nome: l.name_snapshot || "Serviço", original: l as T }));
   const r = acharLinha(numeradas, dito);
   if ("linha" in r) return { linha: r.linha.original, numero: r.linha.numero };
   if (r.motivo === "ambiguo") return { opcoes: r.opcoes.map((l) => `${l.numero} · ${l.nome}`), erro: r.erro };
+  if (cs.length) {
+    const rc = acharLinha(cs.map((c) => ({ id: c.id, numero: c.numero, nome: c.nome || "Serviço", quando: c.cancelado_em })), dito);
+    if ("linha" in rc) return { erro: avisoDeServicoCancelado(rc.linha.numero, rc.linha.nome, rc.linha.quando) };
+  }
   if (r.motivo === "fora_da_faixa") return { erro: r.erro };
   return null;
 }
+
 
 /** "[Via lançada em dd/mm/aaaa]" — o mesmo cabeçalho de src/lib/lancar-via.ts (registroDaVia). */
 function cabecalhoDaVia(agora: Date): string {
@@ -408,12 +418,21 @@ export const fieldOpsTools: ToolDef[] = [
       // Na ordem da via (created_at, id): o "serviço 3" do dono é o 3 da via e da tela.
       const { data: linhas, error: erroLinhas } = await sb
         .from("service_order_services")
-        .select("id, name_snapshot, field_status, field_status_note")
+        .select("id, created_at, name_snapshot, field_status, field_status_note")
         .eq("service_order_id", achada.id)
         .order("created_at", { ascending: true }).order("id", { ascending: true });
       if (erroLinhas) return { error: `Não consegui ler os serviços da ${achada.numero}: ${erroLinhas.message}` };
-      const servicosDaOS = (linhas ?? []) as Array<{ id: string; name_snapshot: string | null; field_status: string | null; field_status_note: string | null }>;
-      const numeradas = numerarLinhas(servicosDaOS);
+      const servicosDaOS = (linhas ?? []) as Array<{ id: string; created_at?: string | null; name_snapshot: string | null; field_status: string | null; field_status_note: string | null }>;
+      // Item cancelado (F3): o serviço cancelado conta no número (o 3 continua 3) e recusa a via (IC-05).
+      const { data: canceladosLidos, error: erroCancelados } = await sb
+        .from("service_order_itens_cancelados")
+        .select("id, ordem_em, nome, cancelado_em")
+        .eq("service_order_id", achada.id)
+        .eq("tipo", "servico")
+        .order("ordem_em", { ascending: true }).order("id", { ascending: true });
+      if (erroCancelados) return { error: `Não consegui ler os itens cancelados da ${achada.numero}: ${erroCancelados.message}` };
+      const canceladosDaOS = (canceladosLidos ?? []) as ServicoCanceladoParaAchar[];
+      const numeradas = numerarComCancelados(servicosDaOS, canceladosDaOS).vivos;
       const numeroDe = new Map(numeradas.map((l) => [l.id, l.numero]));
       // "1 · Instalação…": a lista que acompanha toda pergunta, com o número da via.
       const nomes = numeradas.map((l) => rotuloDaLinha({ numero: l.numero, nome: l.name_snapshot || "Serviço" }));
@@ -443,7 +462,7 @@ export const fieldOpsTools: ToolDef[] = [
         for (const linha of servicosDaOS) marcar(linha, args.todos, args.motivo_todos);
       }
       for (const item of Array.isArray(args.servicos) ? args.servicos : []) {
-        const achado = acharServico(servicosDaOS, item?.servico);
+        const achado = acharServico(servicosDaOS, item?.servico, canceladosDaOS);
         if (!achado) { problemas.push(`Não achei o serviço "${item?.servico}" na ${achada.numero}. Serviços da OS: ${nomes.join("; ") || "nenhum"}.`); continue; }
         // Fora da faixa e ambiguidade: a frase do acharLinha, que diz o porquê ("casa com mais de um serviço…", "pode ser o
         // serviço 4 (a OS tem 2) ou o que tem "quarto" no nome…"). A frase fixa "serve para mais de um serviço" ficava

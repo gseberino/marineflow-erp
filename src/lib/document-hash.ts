@@ -37,6 +37,11 @@ export async function computeDocumentHash(
   services: HashableLine[],
   parts: HashableLine[],
   termsText?: string,
+  /**
+   * Os itens cancelados a pedido do cliente (F3 do item cancelado, 04/12/2026): o que o cliente assina inclui o que
+   * ficou riscado. A chave `cnc` só entra com cancelado — sem ele, o hash é o de sempre.
+   */
+  cancelados?: HashableLine[],
 ): Promise<string> {
   const payload = {
     n: order.service_order_number,
@@ -72,6 +77,18 @@ export async function computeDocumentHash(
       }))
       .sort((a, b) => a.n.localeCompare(b.n)),
     trm: (termsText || '').trim(),
+    ...(cancelados?.length
+      ? {
+          cnc: cancelados
+            .map((c) => ({
+              n: c.name,
+              q: normalizeNumber(c.qty),
+              u: normalizeNumber(c.unit_price),
+              t: normalizeNumber(c.line_total),
+            }))
+            .sort((a, b) => a.n.localeCompare(b.n)),
+        }
+      : {}),
   };
   const json = JSON.stringify(payload);
   const enc = new TextEncoder().encode(json);

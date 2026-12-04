@@ -13,7 +13,7 @@ import { canalDaRpc, ehDataCalculada, type ResultadoParaOModelo, resultadoDoRasc
 import { modoDaLeituraNoBanco } from "../../agenda/executar.ts";
 import { argumentosDaPortaCompleta, ehPortaAusente, ehSemDireitoNaPorta, statusPelaTelaSemAPorta } from "../../porta-ausente.ts";
 import {
-  comecaComAsPalavras, instantesEmSequencia, linhaDitaForaDoNome, numeroDito, ORDINAIS, ordinalDito,
+  comecaComAsPalavras, instantesEmSequencia, linhaDitaForaDoNome, numerarComCancelados, numeroDito, ORDINAIS, ordinalDito,
   semAcento as semAcentoDaLinha, temAsPalavras, temOOrdinalNoNome,
 } from "../../linhas-da-os.ts";
 
@@ -136,9 +136,77 @@ export function avisoDeItemFisico(nome: string): string | null {
   );
 }
 
+/** Uma linha da vitrine do item cancelado (F3), como as tools a leem. */
+type ItemCanceladoDaOS = {
+  id: string;
+  tipo: "servico" | "peca";
+  ordem_em: string | null;
+  nome: string;
+  quantidade: number;
+  total: number;
+  cancelado_em: string;
+  motivo?: string | null;
+  cancelado_por?: string | null;
+  /** Só serviço: o número fixo dele (IC-05). */
+  numero?: number;
+};
+
+/** Os itens cancelados a pedido do cliente (vitrine, F1), na ordem `ordem_em, id`. Leitura que falha lança. */
+async function loadItensCancelados(sb: any, soId: string): Promise<ItemCanceladoDaOS[]> {
+  const { data, error } = await sb
+    .from("service_order_itens_cancelados")
+    .select("id, tipo, ordem_em, nome, quantidade, total, cancelado_em, motivo, cancelado_por")
+    .eq("service_order_id", soId)
+    .order("ordem_em", { ascending: true }).order("id", { ascending: true });
+  if (error) throw new Error(`Não consegui ler os itens cancelados do orçamento/OS: ${error.message}`);
+  return ((data || []) as ItemCanceladoDaOS[]).map((c) => ({ ...c, quantidade: Number(c.quantidade) || 0, total: Number(c.total) || 0 }));
+}
+
+/** "26/11" no fuso de Brasília. */
+const diaMesBR = (iso: string | null | undefined) => {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(ms) ? "" : new Date(ms).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+};
+
+/**
+ * Remover/editar um item que está CANCELADO (F3): a linha não existe mais nas tabelas vivas, então sem isto o modelo
+ * ouvia "não achei" e dizia ao dono que o item não existe. Pelo item_id, pelo número do serviço (fixo, IC-05) ou pelo
+ * nome — só quando nenhum item vivo casa —, devolve a dica: "está cancelado desde dd/mm; para mexer, reative".
+ */
+function dicaDoCancelado(items: SoItens, itemId: unknown, descricao: unknown, acao: "remover" | "editar"): Record<string, unknown> | null {
+  const cancelados = items.cancelados ?? [];
+  if (!cancelados.length) return null;
+  let achado: ItemCanceladoDaOS | undefined;
+  if (itemId) achado = cancelados.find((c) => c.id === itemId);
+  else if (descricao) {
+    const n = numeroDito(descricao) ?? ordinalDito(descricao);
+    if (n !== null) achado = cancelados.find((c) => c.tipo === "servico" && c.numero === n);
+    else {
+      const { item, matches } = resolveSoItem(items, undefined, String(descricao));
+      if (!item && !(matches && matches.length)) {
+        const q = semAcentoDaLinha(descricao);
+        const porNome = cancelados.filter((c) => semAcentoDaLinha(c.nome) === q || temAsPalavras(c.nome, descricao));
+        if (porNome.length === 1) achado = porNome[0];
+      }
+    }
+  }
+  if (!achado) return null;
+  const quem = achado.tipo === "servico" && achado.numero ? `o serviço ${achado.numero} (${achado.nome})` : `"${achado.nome}"`;
+  return {
+    error: `Não dá para ${acao}: ${quem} está cancelado a pedido do cliente desde ${diaMesBR(achado.cancelado_em)}. ` +
+      `Para mexer nele, ele precisa ser reativado primeiro.`,
+    nada_alterado: true,
+    item_cancelado: { item_id: achado.id, ...(achado.numero ? { numero: achado.numero } : {}), descricao: achado.nome },
+  };
+}
+
+/** Os itens vivos, com os cancelados ao lado (para o número fixo e a dica). */
+type SoItens = SoItem[] & { cancelados?: ItemCanceladoDaOS[] };
+
 // Leitura que falha LANÇA (o agent.ts devolve { error }): engolida, uma falha virava "Item não encontrado", dito como
-// fato. Na ordem da via (created_at, id), e cada serviço com o número dele (porte da via v2, F0).
-async function loadSoItems(sb: any, soId: string): Promise<SoItem[]> {
+// fato. Na ordem da via (created_at, id), e cada serviço com o número dele (porte da via v2, F0) — que conta os
+// cancelados (F3 do item cancelado, IC-05).
+async function loadSoItems(sb: any, soId: string): Promise<SoItens> {
   const { data: parts, error: erroPecas } = await sb
     .from("service_order_parts")
     .select("id, product_id, quantity, unit_sale_snapshot, unit_cost_snapshot, line_total_sale, discount_amount, products(name)")
@@ -147,10 +215,17 @@ async function loadSoItems(sb: any, soId: string): Promise<SoItem[]> {
   if (erroPecas) throw new Error(`Não consegui ler as peças do orçamento/OS: ${erroPecas.message}`);
   const { data: services, error: erroServicos } = await sb
     .from("service_order_services")
-    .select("id, name_snapshot, quantity, unit_price_snapshot, line_total, discount_amount")
+    .select("id, created_at, name_snapshot, quantity, unit_price_snapshot, line_total, discount_amount")
     .eq("service_order_id", soId)
     .order("created_at", { ascending: true }).order("id", { ascending: true });
   if (erroServicos) throw new Error(`Não consegui ler os serviços do orçamento/OS: ${erroServicos.message}`);
+  const cancelados = await loadItensCancelados(sb, soId);
+  const numeracao = numerarComCancelados(
+    (services || []) as Array<{ id: string; created_at?: string | null }>,
+    cancelados.filter((c) => c.tipo === "servico"),
+  );
+  const numeroDe = new Map(numeracao.vivos.map((l) => [l.id, l.numero]));
+  const numeroDoCancelado = new Map(numeracao.cancelados.map((c) => [c.id, c.numero]));
   const partItems: SoItem[] = (parts || []).map((p: any) => ({
     table: "service_order_parts",
     id: p.id,
@@ -172,9 +247,11 @@ async function loadSoItems(sb: any, soId: string): Promise<SoItem[]> {
     discount_amount: Number(s.discount_amount) || 0,
     product_id: null,
     unit_cost: 0,
-    numero: i + 1,
+    numero: numeroDe.get(s.id) ?? i + 1,
   }));
-  return [...partItems, ...svcItems];
+  return Object.assign([...partItems, ...svcItems], {
+    cancelados: cancelados.map((c) => (numeroDoCancelado.has(c.id) ? { ...c, numero: numeroDoCancelado.get(c.id) } : c)),
+  });
 }
 
 /**
@@ -754,7 +831,7 @@ export const serviceOrderTools: ToolDef[] = [
   },
   {
     name: "get_service_order",
-    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento).",
+    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento). Quando houver, itens_cancelados: o que o cliente pediu para tirar (sai riscado no documento e fora do total; o serviço cancelado guarda o numero dele, e os outros não mudam de número) — não se edita nem remove item cancelado.",
     input_schema: {
       type: "object",
       properties: { id: { type: "string", description: "UUID ou número (OS-00112 / ORÇ-00112)." } },
@@ -777,11 +854,27 @@ export const serviceOrderTools: ToolDef[] = [
       if (erroPecas) throw new Error(`Não consegui ler as peças da OS: ${erroPecas.message}`);
       const { data: services, error: erroServicos } = await sb
         .from("service_order_services")
-        .select("id, name_snapshot, quantity, unit_price_snapshot, line_total, field_status, field_status_note")
+        .select("id, created_at, name_snapshot, quantity, unit_price_snapshot, line_total, field_status, field_status_note")
         .eq("service_order_id", args.id)
         // A ordem da via (created_at, id): o numero de cada serviço é a posição nela.
         .order("created_at", { ascending: true }).order("id", { ascending: true });
       if (erroServicos) throw new Error(`Não consegui ler os serviços da OS: ${erroServicos.message}`);
+      // Item cancelado (F3): o que o cliente pediu para tirar. Conta no número dos serviços (IC-05) e vem à parte, em
+      // itens_cancelados — só quando há. O motivo vai (é o escritório perguntando); o valor, não para o técnico.
+      const cancelados = await loadItensCancelados(sb, args.id);
+      const numeracao = numerarComCancelados(
+        (services || []) as Array<{ id: string; created_at?: string | null }>,
+        cancelados.filter((c) => c.tipo === "servico"),
+      );
+      const numeroDoServico = new Map(numeracao.vivos.map((l) => [l.id, l.numero]));
+      const numeroDoCancelado = new Map(numeracao.cancelados.map((c) => [c.id, c.numero]));
+      const idsDeQuem = [...new Set(cancelados.map((c) => c.cancelado_por).filter((x): x is string => !!x))];
+      let nomeDeQuem = new Map<string, string>();
+      if (idsDeQuem.length) {
+        const { data: pessoas, error: erroPessoas } = await sb.from("app_users").select("id, full_name").in("id", idsDeQuem);
+        if (!erroPessoas) nomeDeQuem = new Map(((pessoas as any[]) ?? []).map((p) => [p.id, p.full_name]));
+      }
+      const veValor = userRole !== "technician";
 
       // Resumo do roteiro: sem isto o agente afirmaria que não há nada pendente
       // com passos abertos. (Roteiro escondido desde 05/10/2026: o resumo fica, o detalhe não é ensinado.)
@@ -847,8 +940,8 @@ export const serviceOrderTools: ToolDef[] = [
         })),
         services: (services || []).map((s: any, i: number) => ({
           item_id: s.id,
-          // F0 da via v2: o número do serviço na via e na tela ("serviço 4" do dono).
-          numero: i + 1,
+          // F0 da via v2: o número do serviço na via e na tela ("serviço 4" do dono). Conta os cancelados (IC-05).
+          numero: numeroDoServico.get(s.id) ?? i + 1,
           tipo: "service",
           servico: s.name_snapshot,
           quantidade: s.quantity,
@@ -859,6 +952,24 @@ export const serviceOrderTools: ToolDef[] = [
           situacao_na_via: s.field_status || "a_fazer",
           ...(s.field_status_note ? { motivo_na_via: s.field_status_note } : {}),
         })),
+        ...(cancelados.length
+          ? {
+            itens_cancelados: cancelados.map((c) => ({
+              item_id: c.id,
+              tipo: c.tipo === "servico" ? "service" : "part",
+              ...(numeroDoCancelado.has(c.id) ? { numero: numeroDoCancelado.get(c.id) } : {}),
+              nome: c.nome,
+              quantidade: c.quantidade,
+              ...(veValor ? { valor: c.total } : {}),
+              cancelado_em: c.cancelado_em,
+              ...(c.motivo ? { motivo: c.motivo } : {}),
+              ...(c.cancelado_por && nomeDeQuem.get(c.cancelado_por) ? { quem: nomeDeQuem.get(c.cancelado_por) } : {}),
+            })),
+            ...(veValor
+              ? { valor_cancelado: Math.round(cancelados.reduce((s, c) => s + c.total, 0) * 100) / 100 }
+              : {}),
+          }
+          : {}),
         ...(despesas.length
           ? {
             despesas: despesas.map((d) => ({
@@ -1275,6 +1386,8 @@ export const serviceOrderTools: ToolDef[] = [
       const guard = await assertEditableSo(sb, args.service_order_id);
       if (guard) return guard;
       const items = await loadSoItems(sb, args.service_order_id);
+      const dica = dicaDoCancelado(items, args.item_id, args.description, "remover");
+      if (dica) return dica;
       if (items.length === 0) return { error: "Este orçamento/OS não tem itens para remover." };
       // Número sozinho nunca apaga direto: pergunta (o "4" do cartão da proposta não é o serviço 4 da via).
       const pergunta = args.item_id ? null : perguntaDoNumero(items, args.description, "remover");
@@ -1340,6 +1453,8 @@ export const serviceOrderTools: ToolDef[] = [
       const guard = await assertEditableSo(sb, args.service_order_id);
       if (guard) return guard;
       const items = await loadSoItems(sb, args.service_order_id);
+      const dica = dicaDoCancelado(items, args.item_id, args.description, "editar");
+      if (dica) return dica;
       if (items.length === 0) return { error: "Este orçamento/OS não tem itens para editar." };
       // Número sozinho nunca altera direto: pergunta (o "4" do cartão da proposta não é o serviço 4 da via).
       const pergunta = args.item_id ? null : perguntaDoNumero(items, args.description, "editar");

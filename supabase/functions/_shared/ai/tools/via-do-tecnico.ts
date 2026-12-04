@@ -38,7 +38,7 @@ import {
 import { estadoDoResultado, mandarVia, registrarEnvioDaVia } from "../../pdf/via-do-tecnico-envio.ts";
 import type { DadosDaVia } from "../../pdf/via-do-tecnico.ts";
 import { localizarOrdem } from "./documentos-pdf.ts";
-import { acharLinha, numerarLinhas } from "../../linhas-da-os.ts";
+import { acharLinha, avisoDeServicoCancelado, numerarComCancelados, type ServicoCanceladoParaAchar } from "../../linhas-da-os.ts";
 
 /** Quem manda a via a alguém da equipe e marca responsável: só o administrador. */
 export const CARGOS_DA_VIA_A_EQUIPE: Role[] = ["admin"];
@@ -278,10 +278,17 @@ const TIRAR = new Set(["", "ninguem", "nenhum", "sem responsavel", "tirar", "rem
  */
 export function escolherLinha(
   servico: string,
-  linhas: Array<{ id: string; nome: string }>,
+  linhas: Array<{ id: string; nome: string; created_at?: string | null }>,
+  cancelados: readonly ServicoCanceladoParaAchar[] = [],
 ): { linha: { id: string; nome: string; n: number } } | { erro: string } {
-  const r = acharLinha(numerarLinhas(linhas), servico);
+  // Item cancelado (F3): número fixo (IC-05); o cancelado não ganha responsável — devolve o aviso.
+  const { vivos, cancelados: cs } = numerarComCancelados(linhas, cancelados);
+  const r = acharLinha(vivos, servico);
   if ("linha" in r) return { linha: { id: r.linha.id, nome: r.linha.nome, n: r.linha.numero } };
+  if (r.motivo !== "ambiguo" && cs.length) {
+    const rc = acharLinha(cs.map((c) => ({ id: c.id, numero: c.numero, nome: c.nome || "Serviço", quando: c.cancelado_em })), servico);
+    if ("linha" in rc) return { erro: avisoDeServicoCancelado(rc.linha.numero, rc.linha.nome, rc.linha.quando) };
+  }
   return { erro: r.erro };
 }
 
@@ -306,17 +313,24 @@ export async function planoDosResponsaveis(
   const pedidos = lerPedidos(args);
   if (!pedidos.length) return { erro: "Diga qual serviço (número ou nome) e de quem é." };
   const { data: ls, error } = await admin.from("service_order_services")
-    .select("id, name_snapshot, responsavel_payee_id, services(name)")
+    .select("id, created_at, name_snapshot, responsavel_payee_id, services(name)")
     .eq("service_order_id", achado.ordem.id).order("created_at", { ascending: true }).order("id", { ascending: true });
   if (error) return { erro: `Não consegui ler os serviços da OS: ${error.message}` };
-  const linhas = ((ls ?? []) as Array<{ id: string; name_snapshot: string | null; responsavel_payee_id: string | null; services?: { name?: string | null } | null }>)
-    .map((l) => ({ id: l.id, nome: l.name_snapshot || l.services?.name || "Serviço", atual: l.responsavel_payee_id }));
+  const linhas = ((ls ?? []) as Array<{ id: string; created_at?: string | null; name_snapshot: string | null; responsavel_payee_id: string | null; services?: { name?: string | null } | null }>)
+    .map((l) => ({ id: l.id, created_at: l.created_at ?? null, nome: l.name_snapshot || l.services?.name || "Serviço", atual: l.responsavel_payee_id }));
+  // Item cancelado (F3): conta no número dos outros; pedir responsável para ele devolve o aviso.
+  const { data: cl, error: erroCancelados } = await admin.from("service_order_itens_cancelados")
+    .select("id, ordem_em, nome, cancelado_em")
+    .eq("service_order_id", achado.ordem.id).eq("tipo", "servico")
+    .order("ordem_em", { ascending: true }).order("id", { ascending: true });
+  if (erroCancelados) return { erro: `Não consegui ler os itens cancelados da OS: ${erroCancelados.message}` };
+  const cancelados = (cl ?? []) as ServicoCanceladoParaAchar[];
   if (!linhas.length) return { erro: `A ${achado.ordem.service_order_number} não tem serviço lançado.` };
   const equipe = await equipeAtiva(admin);
   const nomeDe = (id: string | null) => (id ? equipe.find((p) => p.id === id)?.nome ?? "outra pessoa (inativa)" : null);
   const mudancas: Array<{ id: string; n: number; nome: string; de: string | null; para: { id: string; nome: string } | null }> = [];
   for (const p of pedidos) {
-    const l = escolherLinha(p.servico, linhas);
+    const l = escolherLinha(p.servico, linhas, cancelados);
     if ("erro" in l) return { erro: l.erro };
     let para: { id: string; nome: string } | null = null;
     if (!TIRAR.has(semAcento(p.pessoa))) {

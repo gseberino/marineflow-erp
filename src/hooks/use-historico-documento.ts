@@ -118,6 +118,9 @@ export interface DiferencasDoDocumento {
   cabecalho: MudancaDoHistorico[];
   itens_incluidos: Array<{ item: string; quantidade: number | string | null; total: string | null }>;
   itens_removidos: Array<{ item: string; quantidade: number | string | null; total: string | null }>;
+  /** Item cancelado (F1/F3): cancelados a pedido do cliente e reativados entre as duas versões. Só vêm quando há. */
+  itens_cancelados?: Array<{ item: string; quantidade: number | string | null; total: string | null }>;
+  itens_reativados?: Array<{ item: string; quantidade: number | string | null; total: string | null }>;
   itens_alterados: Array<{ item: string; mudancas: MudancaDoHistorico[] }>;
   sem_diferenca: boolean;
 }

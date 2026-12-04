@@ -86,6 +86,26 @@ export function ordenarCancelados<C extends LinhaCanceladaOrdenavel>(cancelados:
   return [...cancelados].sort((a, b) => compararLinhas(comoOrdenavel(a), comoOrdenavel(b)));
 }
 
+/** Uma linha da vitrine (tipo 'servico') como os achadores das tools a leem. */
+export interface ServicoCanceladoParaAchar extends LinhaCanceladaOrdenavel {
+  id: string;
+  nome?: string | null;
+  cancelado_em?: string | null;
+}
+
+/**
+ * "O serviço 2 (Troca das baterias) foi cancelado pelo cliente em 26/11 — …": o que as tools respondem quando o dono
+ * aponta um serviço cancelado (pelo número ou pelo nome). O número cancelado não se mexe (IC-05).
+ */
+export function avisoDeServicoCancelado(numero: number, nome: string, quando?: string | null): string {
+  const ms = quando ? Date.parse(String(quando)) : NaN;
+  const dia = Number.isNaN(ms)
+    ? ''
+    : new Date(ms).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+  return `O serviço ${numero} (${nome}) foi cancelado pelo cliente${dia ? ` em ${dia}` : ''} — não se mexe nele; ` +
+    'para voltar, ele precisa ser reativado.';
+}
+
 export type LinhaIntercalada<V, C> = { cancelado: false; linha: V } | { cancelado: true; linha: C };
 
 /**

@@ -235,6 +235,13 @@ function linhasDoQueMuda(d: any): string[] {
   for (const i of Array.isArray(d?.itens_removidos) ? d.itens_removidos : []) {
     linhas.push(`- Sai: ${i?.item ?? "item"} (${valor(i?.quantidade)} un., ${valor(i?.total)})`);
   }
+  // Item cancelado (F3): a comparação (F1) traz os cancelados e os reativados à parte — só quando há.
+  for (const i of Array.isArray(d?.itens_cancelados) ? d.itens_cancelados : []) {
+    linhas.push(`- Cancelado a pedido do cliente: ${i?.item ?? "item"} (${valor(i?.quantidade)} un., ${valor(i?.total)})`);
+  }
+  for (const i of Array.isArray(d?.itens_reativados) ? d.itens_reativados : []) {
+    linhas.push(`- Reativado: ${i?.item ?? "item"} (${valor(i?.quantidade)} un., ${valor(i?.total)})`);
+  }
   for (const i of Array.isArray(d?.itens_alterados) ? d.itens_alterados : []) {
     const m = (Array.isArray(i?.mudancas) ? i.mudancas : []) as Mudanca[];
     linhas.push(`- ${i?.item ?? "item"}: ${m.map((x) => `${textoDaMudanca(x)}${x.calculado ? " (recalculado)" : ""}`).join(", ")}`);
