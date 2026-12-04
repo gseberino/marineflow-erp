@@ -7,6 +7,7 @@ import { acharOS } from "./os-referencia.ts";
 import { servicoComMesmoNome } from "./products.ts";
 import { ehErro } from "./caixa.ts";
 import { reais } from "../../papelada/texto.ts";
+import { cancelarItemLigado, type SinalDeQueOClienteViu, sinalDeQueOClienteViu } from "./item-cancelado-sinais.ts";
 import { ROTULOS_STATUS_OS, STATUS_OS, statusAoAgendar, type StatusOS } from "../../service-order-status.ts";
 import { modoDaPropostaNoBanco } from "../../agenda-modo.ts";
 import { canalDaRpc, ehDataCalculada, type ResultadoParaOModelo, resultadoDoRascunho } from "../../agenda/rpc-das-ferramentas.ts";
@@ -83,7 +84,7 @@ async function recalcSoTotals(sb: any, soId: string | undefined | null): Promise
 // Um item de OS/orçamento vive em UMA de duas tabelas: produtos em service_order_parts,
 // serviços/materiais em service_order_services. As tools de editar/remover precisam achar
 // o item em qualquer das duas, por id (vindo de get_service_order) ou por descrição.
-type SoItem = {
+export type SoItem = {
   table: "service_order_parts" | "service_order_services";
   id: string;
   label: string;
@@ -137,7 +138,7 @@ export function avisoDeItemFisico(nome: string): string | null {
 }
 
 /** Uma linha da vitrine do item cancelado (F3), como as tools a leem. */
-type ItemCanceladoDaOS = {
+export type ItemCanceladoDaOS = {
   id: string;
   tipo: "servico" | "peca";
   ordem_em: string | null;
@@ -163,7 +164,7 @@ async function loadItensCancelados(sb: any, soId: string): Promise<ItemCancelado
 }
 
 /** "26/11" no fuso de Brasília. */
-const diaMesBR = (iso: string | null | undefined) => {
+export const diaMesBR = (iso: string | null | undefined) => {
   const ms = iso ? Date.parse(iso) : NaN;
   return Number.isNaN(ms) ? "" : new Date(ms).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
 };
@@ -200,19 +201,19 @@ function dicaDoCancelado(items: SoItens, itemId: unknown, descricao: unknown, ac
   const quem = achado.tipo === "servico" && achado.numero ? `o serviço ${achado.numero} (${achado.nome})` : `"${achado.nome}"`;
   return {
     error: `Não dá para ${acao}: ${quem} está cancelado a pedido do cliente desde ${diaMesBR(achado.cancelado_em)}. ` +
-      `Para mexer nele, ele precisa ser reativado primeiro.`,
+      `Para mexer nele, ele precisa ser reativado primeiro (cancelar_item_do_orcamento com reativar: true).`,
     nada_alterado: true,
     item_cancelado: { item_id: achado.id, ...(achado.numero ? { numero: achado.numero } : {}), descricao: achado.nome },
   };
 }
 
 /** Os itens vivos, com os cancelados ao lado (para o número fixo e a dica). */
-type SoItens = SoItem[] & { cancelados?: ItemCanceladoDaOS[] };
+export type SoItens = SoItem[] & { cancelados?: ItemCanceladoDaOS[] };
 
 // Leitura que falha LANÇA (o agent.ts devolve { error }): engolida, uma falha virava "Item não encontrado", dito como
 // fato. Na ordem da via (created_at, id), e cada serviço com o número dele (porte da via v2, F0) — que conta os
 // cancelados (F3 do item cancelado, IC-05).
-async function loadSoItems(sb: any, soId: string): Promise<SoItens> {
+export async function loadSoItems(sb: any, soId: string): Promise<SoItens> {
   const { data: parts, error: erroPecas } = await sb
     .from("service_order_parts")
     .select("id, product_id, quantity, unit_sale_snapshot, unit_cost_snapshot, line_total_sale, discount_amount, products(name)")
@@ -266,7 +267,7 @@ async function loadSoItems(sb: any, soId: string): Promise<SoItens> {
  * uma peça — já o número da via é só de serviço. Devolve a pergunta com o serviço N (se existir) e as peças à parte,
  * sem número; `null` = a descrição não é número (segue o caminho do nome).
  */
-function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" | "editar"): Record<string, unknown> | null {
+export function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" | "editar" | "cancelar"): Record<string, unknown> | null {
   // O ordinal por extenso também ("o quarto" casava calado com "Ar-condicionado do quarto"; revisão da F0, achador-2).
   const numero = numeroDito(descricao);
   const ordinal = numero === null ? ordinalDito(descricao) : null;
@@ -334,7 +335,7 @@ function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" |
  * os parecidos pelo começo de palavra (a mesma regra do último passo do acharLinha); sem nenhum, todos os itens:
  * serviços como "N · nome" e peças à parte. Nunca executa pelo começo de palavra (revisão da F0, achador-3).
  */
-function perguntaDoNome(items: SoItem[], descricao: unknown, acao: "remover" | "editar"): Record<string, unknown> {
+export function perguntaDoNome(items: SoItem[], descricao: unknown, acao: "remover" | "editar" | "cancelar"): Record<string, unknown> {
   const dito = String(descricao ?? "").trim();
   const descricaoDe = (i: SoItem) => (i.table === "service_order_services" && i.numero ? `${i.numero} · ${i.label}` : i.label);
   const opcao = (i: SoItem) => ({
@@ -407,7 +408,7 @@ export async function applyStockDelta(
 // quando há exatamente um; { matches } quando a descrição é ambígua (>1) — ou quando o único achado só casou porque o
 // "linha" do começo saiu como rótulo ("a linha de combustível" → "Filtro de combustível"): aí o handler pergunta
 // (perguntaDoNome), nunca apaga nem edita (revisão final, c-2). Número sozinho nem chega aqui (perguntaDoNumero).
-function resolveSoItem(items: SoItem[], itemId?: string, description?: string): { item?: SoItem; matches?: SoItem[] } {
+export function resolveSoItem(items: SoItem[], itemId?: string, description?: string): { item?: SoItem; matches?: SoItem[] } {
   if (itemId) {
     const item = items.find((i) => i.id === itemId);
     return item ? { item } : {};
@@ -454,6 +455,60 @@ async function assertEditableSo(sb: any, soId: string): Promise<{ error: string 
 // deno-lint-ignore no-explicit-any
 function portaDoItem(sb: any, admin: any): any {
   return admin ?? sb;
+}
+
+/**
+ * Item cancelado, F5 (D7 do PLANO): antes de APAGAR um item de documento que o cliente já viu, pergunta "cancelar (fica
+ * riscado e dá para reativar) ou apagar de vez?". null = segue apagando: cancelar item desligado (ou a leitura do
+ * interruptor falhou — o comportamento de sempre) ou rascunho sem sinal nenhum. Sinal que não deu para ler pergunta
+ * também (lado seguro: nada é apagado). `db` = o admin do turno (as revisões só abrem para o service_role).
+ */
+// deno-lint-ignore no-explicit-any
+async function perguntaCancelarOuApagar(db: any, soId: string, item: SoItem, cargo: string | undefined): Promise<Record<string, unknown> | null> {
+  try {
+    if (!(await cancelarItemLigado(db))) return null;
+  } catch {
+    return null;
+  }
+  let viu: SinalDeQueOClienteViu | null;
+  let falha = "";
+  try {
+    viu = await sinalDeQueOClienteViu(db, soId);
+  } catch (e) {
+    viu = null;
+    falha = String((e as Error)?.message ?? e);
+  }
+  if (!viu && !falha) return null;
+  const descricao = item.table === "service_order_services" && item.numero ? `${item.numero} · ${item.label}` : item.label;
+  const doc = viu?.documento ?? "o documento";
+  const artigo = /^OS\b/i.test(doc) ? "A" : "O";
+  const soEscritorio = cargo === "admin" || cargo === "financial" ? "" : " (cancelar é com administrador ou financeiro)";
+  const message = falha
+    ? `Não consegui conferir se o cliente já viu o documento (${falha}). Cancelar "${descricao}" (fica riscado e dá para reativar)${soEscritorio} ou apagar de vez? Pergunte ao dono.`
+    : `${artigo} ${doc} já foi ao cliente${viu!.revisao ? ` (Rev. ${viu!.revisao})` : ""}: ${viu!.sinal}. Cancelar "${descricao}" ` +
+      `(fica riscado e dá para reativar)${soEscritorio} ou apagar de vez? Pergunte ao dono.`;
+  return {
+    needs_choice: true,
+    nada_alterado: true,
+    message,
+    options: [
+      {
+        escolha: "cancelar",
+        descricao: "Cancelar a pedido do cliente (fica riscado; dá para reativar)",
+        ferramenta: "cancelar_item_do_orcamento",
+        argumentos: { service_order_id: soId, itens: [item.id] },
+      },
+      {
+        escolha: "apagar_de_vez",
+        descricao: "Apagar de vez (foi lançado errado)",
+        ferramenta: "remove_service_order_item",
+        argumentos: { service_order_id: soId, item_id: item.id, apagar_de_vez: true },
+      },
+    ],
+    instruction:
+      "Nada foi apagado. Cancelar: cancelar_item_do_orcamento com este item (junto dos outros que o cliente recusou, numa " +
+      "chamada só). Apagar de vez: remove_service_order_item de novo com apagar_de_vez = true.",
+  };
 }
 
 /**
@@ -853,7 +908,7 @@ export const serviceOrderTools: ToolDef[] = [
   },
   {
     name: "get_service_order",
-    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento). Quando houver, itens_cancelados: o que o cliente pediu para tirar (sai riscado no documento e fora do total; o serviço cancelado guarda o numero dele, e os outros não mudam de número) — não se edita nem remove item cancelado.",
+    description: "Detalhes completos de uma OS incluindo itens e serviços — cada serviço com a situação na via do técnico (situacao_na_via: a_fazer, so_levantar, aguarda_peca, feito, parcial, nao_feito) e o motivo, e o numero = o número do serviço na via do técnico e na tela (quando o dono disser 'serviço N', é esse numero, nunca a posição na lista). Em cada peça, item_id serve para editar/remover a linha e product_id para get_product_price_history. Quando houver, traz despesas (expense_id, para remove_service_order_expense) e horas apontadas (time_entry_id, o id de cada apontamento). Quando houver, itens_cancelados: o que o cliente pediu para tirar (sai riscado no documento e fora do total; o serviço cancelado guarda o numero dele, e os outros não mudam de número) — não se edita nem remove item cancelado; ele volta com cancelar_item_do_orcamento (reativar: true).",
     input_schema: {
       type: "object",
       properties: { id: { type: "string", description: "UUID ou número (OS-00112 / ORÇ-00112)." } },
@@ -1393,18 +1448,22 @@ export const serviceOrderTools: ToolDef[] = [
   {
     name: "remove_service_order_item",
     description:
-      "Remove um item (produto OU serviço/material) de um orçamento/OS. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total, margem e as contas a receber numa operação só: se o total ficaria abaixo do que o cliente já pagou, ou se o já pago cobre o novo total e a conta do saldo ficaria zerada, recusa com a frase (nada alterado) — repasse ao dono. Os campos parcelas/avisos dizem o que mudou nas contas: repasse também. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
+      "Remove (APAGA) um item (produto OU serviço/material) de um orçamento/OS: é para o que foi lançado errado. O cliente recusou o item? É cancelar_item_do_orcamento (fica riscado e dá para reativar). Se o cliente já viu o documento e cancelar item estiver ligado, volta needs_choice 'cancelar ou apagar de vez?': pergunte ao dono; para apagar mesmo, chame de novo com apagar_de_vez = true. Identifique o item por item_id (campo item_id vindo de get_service_order) ou por descrição. Se a descrição casar com vários itens, a tool retorna a lista (needs_choice) para você perguntar qual — nunca adivinhe. Descrição que é só um número ('o 4') nunca remove: volta needs_choice com o serviço N da via e as peças à parte. Recalcula total, margem e as contas a receber numa operação só: se o total ficaria abaixo do que o cliente já pagou, ou se o já pago cobre o novo total e a conta do saldo ficaria zerada, recusa com a frase (nada alterado) — repasse ao dono. Os campos parcelas/avisos dizem o que mudou nas contas: repasse também. Não funciona em OS cancelada, faturada ou com nota fiscal emitida.",
     input_schema: {
       type: "object",
       properties: {
         service_order_id: { type: "string", description: "UUID do orçamento/OS" },
         item_id: { type: "string", description: "ID do item (campo item_id de get_service_order). Forma preferencial." },
         description: { type: "string", description: "Nome/descrição do item, quando não se tem o item_id." },
+        apagar_de_vez: {
+          type: "boolean",
+          description: "true só depois de o dono escolher 'apagar de vez' na pergunta 'cancelar ou apagar?' (o cliente já tinha visto o documento).",
+        },
       },
       required: ["service_order_id"],
     },
     risk: "low",
-    async execute(args, { sb, admin }) {
+    async execute(args, { sb, admin, userRole }) {
       if (!args.item_id && !args.description) return { error: "Informe item_id ou description do item a remover." };
       const guard = await assertEditableSo(sb, args.service_order_id);
       if (guard) return guard;
@@ -1426,6 +1485,12 @@ export const serviceOrderTools: ToolDef[] = [
         }
         if (args.item_id) return { error: "Item não encontrado neste orçamento/OS." };
         return perguntaDoNome(items, args.description, "remover");
+      }
+      // Item cancelado, F5 (D7): o cliente já viu o documento → pergunta "cancelar ou apagar de vez?" (só com cancelar item
+      // ligado). Rascunho nunca impresso nem enviado apaga como sempre.
+      if (args.apagar_de_vez !== true) {
+        const cancelarOuApagar = await perguntaCancelarOuApagar(portaDoItem(sb, admin), args.service_order_id, item, userRole);
+        if (cancelarOuApagar) return cancelarOuApagar;
       }
       // Conserto "piso": apagar, recalcular e redistribuir as contas numa transação só, com o piso do já pago conferido
       // ANTES de gravar (antes, o DELETE e o total ficavam feitos e a recusa chegava depois). A porta só abre para o
@@ -1470,7 +1535,7 @@ export const serviceOrderTools: ToolDef[] = [
       if (args.quantity == null && args.unit_price == null && args.new_description == null) {
         return { error: "Informe ao menos quantity, unit_price ou new_description para editar." };
       }
-      if (args.quantity != null && Number(args.quantity) <= 0) return { error: "Quantidade deve ser maior que zero. Para remover o item, use remove_service_order_item." };
+      if (args.quantity != null && Number(args.quantity) <= 0) return { error: "Quantidade deve ser maior que zero. Para tirar o item: o cliente recusou → cancelar_item_do_orcamento; lançado errado → remove_service_order_item." };
       if (args.unit_price != null && Number(args.unit_price) < 0) return { error: "Preço não pode ser negativo." };
       if (!args.item_id && !args.description) return { error: "Informe item_id ou description do item a editar." };
       const guard = await assertEditableSo(sb, args.service_order_id);
@@ -1932,7 +1997,7 @@ export const serviceOrderTools: ToolDef[] = [
   },
   {
     name: "cancel_service_order",
-    description: "Cancela uma OS/orçamento (RPC atômica): restaura estoque de peças, cancela recebíveis e pagamentos vinculados.",
+    description: "Cancela a OS/orçamento INTEIRO (RPC atômica): restaura estoque de peças, cancela recebíveis e pagamentos vinculados. Um item só (o cliente recusou a bateria) é cancelar_item_do_orcamento.",
     input_schema: {
       type: "object",
       properties: {

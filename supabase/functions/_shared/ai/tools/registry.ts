@@ -114,6 +114,17 @@ export interface ToolDef {
    */
   preValidar?: (args: any, ctx: ToolCtx) => ({ error: string } & Record<string, unknown>) | null;
   /**
+   * Item cancelado, F5 (04/12/2026): a conferência COM banco, chamada pelo runAgentLoop depois do preValidar e ANTES de a
+   * pendência nascer (só para ações que pediriam confirmação). Devolve o resultado da tool — um `{ error }` ou um
+   * `{ needs_choice }` (item em dúvida, pergunta do sistema) — ou null para seguir com o cartão. Nada é registrado quando
+   * devolve algo. Só leitura e simulação: nunca grava. Pode lançar: o runAgentLoop responde "não consegui conferir o
+   * pedido agora" e também não registra.
+   *
+   * Existe porque a recusa do resumo (RESUMO_QUE_RESOLVE) é só uma linha "⚠️", e uma pergunta com opções precisa voltar
+   * ao modelo inteira, com as opções e a instrução de chamar de novo.
+   */
+  antesDaPendencia?: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<Record<string, unknown> | null>;
+  /**
    * true = a pendência leva QUEM PEDIU: o runAgentLoop grava `{ user_id, nome, cargo }` no
    * payload, na chave CHAVE_DO_SOLICITANTE, e uma linha "Pedido por" no resumo.
    *

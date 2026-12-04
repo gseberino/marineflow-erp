@@ -94,6 +94,7 @@ import { parceiroSoPelaPendencia } from "./parceiro.ts";
 import { agendaProducaoTools } from "./agenda-producao.ts";
 // Histórico de documentos (16/11/2026): o que mudou, quem mudou, as versões e restaurar (paridade com a linha do tempo da tela).
 import { historicoDocumentoTools } from "./historico-documento.ts";
+import { cancelarItemTools } from "./cancelar-item.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -186,6 +187,7 @@ export const allTools: ToolDef[] = [
   ...retornoTools,
   // histórico de documentos (16/11/2026)
   ...historicoDocumentoTools,
+  ...cancelarItemTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**
