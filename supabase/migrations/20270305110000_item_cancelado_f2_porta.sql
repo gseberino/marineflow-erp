@@ -44,12 +44,14 @@
 -- retrato do serviço cancelado quando a peça foi cancelada; a dica do piso calcula o total com "manter" (taxa do
 -- cartão repassada inclusa). Refutado: o piso tolera 1 centavo (a folga da casa, a mesma do MF002).
 --
--- Rodada 3 (04/12, 4 achados): a base do reativar com subtotal zero é o retrato do cancelar que LEVOU a zero (o mais novo
--- da OS) e cada valor só volta se hoje ainda é o que aquele cancelar deixou (os_depois) — o que o usuário gravou depois
--- fica; a G17 só recusa com o desagrupar ainda possível e conta movida/saldo do agrupar (assinada, em andamento ou sem
--- conta cancelam), e o desagrupar (e os_para_agrupar) recusa de vez quando a porta cancelou item depois de agrupar
--- numa agrupada com conta movida — o impedimento passageiro que some não reabre o Z5; no kit, a peça que volta antes do
--- serviço cancelado de novo entra no religar do cancelamento vigente dele (a promessa "volta a ele" se cumpre).
+-- Rodadas 3 e 4 (04/12): a base do reativar com subtotal zero é o retrato mais novo da OS cujo cancelar LEVOU o subtotal
+-- de > 0 a 0 (e que ainda vale) — um cancelar de linha de R$ 0 feito depois não conta — e cada valor só volta se hoje
+-- ainda é o que aquele cancelar deixou (os_depois): o que o usuário gravou depois fica; no kit, a peça que volta antes
+-- do serviço cancelado de novo entra no religar do cancelamento vigente dele (a promessa "volta a ele" se cumpre).
+-- Agrupada (decisão da rodada 4, simplificar): em OS destino de agrupamento ativo que moveu conta ou lançou saldo do
+-- agrupar, a porta recusa cancelar item SEMPRE (com ou sem impedimento para desagrupar); sem conta movida, segue a F1
+-- (cancela; o desagrupar recusa enquanto houver item cancelado depois de agrupar). A guarda definitiva do desagrupar
+-- da rodada 3 saiu: sem cancelar em agrupada com conta movida, nem o Z5 nem o beco (não desagrupa e não cancela) existem.
 --
 -- Funções de produção alteradas (corpos lidos em 04/12/2026 com pg_get_functiondef; md5 sem \r). A guarda do começo
 -- recusa se o md5 de hoje não for o de produção nem o novo (o novo deixa rodar 2x):
@@ -63,13 +65,13 @@
 --     produção e92dd433a2eb38849d3c587d213e035a → novo 3a1b556f50af5a22f0007f56acf0a98c
 --     cancel/reopen de item vindo de fora do banco recusa
 --   public.os_para_agrupar(uuid,uuid,uuid,uuid[])
---     produção ec3e388b3aec43be13f79a6bd9f6e146 → novo 2f917fc378acc8efc72dbe51b47e7ad6
+--     produção ec3e388b3aec43be13f79a6bd9f6e146 → novo e4ea2e50bc0f13429540c07145daae46
 --     desagrupar_pendente (frase) com item cancelado depois de agrupar (helper único); pode_desagrupar segue a guarda do Cancelar
 --   public.orcamentos_para_agrupar(uuid,uuid,uuid,uuid[])
 --     produção 77fd051090cabf8c40a64bc6f2fda1d2 → novo 26d98bfbc7a79cbf1b45f56007576f2d
 --     pode_desagrupar = false com item cancelado depois de agrupar (helper único)
 --   public._desagrupar_os_desfazer(uuid,uuid)
---     produção 7dc7bad0b9c03c34155cab3960845732 → novo eba02102d5d8ec00bad1e3a20f5fb5af
+--     produção 7dc7bad0b9c03c34155cab3960845732 → novo b544a4172f0c74f3a533f76246828c77
 --     a recusa do cancelado depois de agrupar pelo helper único
 --   public._desagrupar_orcamentos_desfazer(uuid,uuid)
 --     produção 42c03820178bac432b3973b6fb0492c0 → novo 790163d1ea86326877c72ea5425e152a
@@ -96,9 +98,9 @@ begin
     ('public.documento_restaurar(text,integer,uuid[],text,boolean,text,uuid)', '9c44b1fee7ce4d91d455ffe691d58cca', '3ac8c089025347fc7fcbb100ec92a7e5'),
     ('private.historico_retrato_legivel(jsonb)', 'cc4dcb7dae897c9ece4237a2f07fbe6c', '0b162ac49803c8184dc786a85f9863cf'),
     ('private.audit_log_carimbar()', 'e92dd433a2eb38849d3c587d213e035a', '3a1b556f50af5a22f0007f56acf0a98c'),
-    ('public.os_para_agrupar(uuid,uuid,uuid,uuid[])', 'ec3e388b3aec43be13f79a6bd9f6e146', '2f917fc378acc8efc72dbe51b47e7ad6'),
+    ('public.os_para_agrupar(uuid,uuid,uuid,uuid[])', 'ec3e388b3aec43be13f79a6bd9f6e146', 'e4ea2e50bc0f13429540c07145daae46'),
     ('public.orcamentos_para_agrupar(uuid,uuid,uuid,uuid[])', '77fd051090cabf8c40a64bc6f2fda1d2', '26d98bfbc7a79cbf1b45f56007576f2d'),
-    ('public._desagrupar_os_desfazer(uuid,uuid)', '7dc7bad0b9c03c34155cab3960845732', 'eba02102d5d8ec00bad1e3a20f5fb5af'),
+    ('public._desagrupar_os_desfazer(uuid,uuid)', '7dc7bad0b9c03c34155cab3960845732', 'b544a4172f0c74f3a533f76246828c77'),
     ('public._desagrupar_orcamentos_desfazer(uuid,uuid)', '42c03820178bac432b3973b6fb0492c0', '790163d1ea86326877c72ea5425e152a'),
     ('private.os_recebiveis_redistribuir(uuid,numeric,uuid)', '5be4d160a7da22a7bedce7000408be1a', '9c10cdf9c825730d931c0a42442b2b79')
   ) as t(f, prod, novo) loop
@@ -1099,17 +1101,17 @@ begin
   -- também simulando. O desagrupar devolve às OS de origem as contas como estiverem, e a porta as teria mexido (a
   -- diferença sumiria sem cobrança). Reativar, motivo e excluir de vez do que já está cancelado seguem livres.
   -- (Orçamento agrupado não entra: o desagrupar de orçamentos não move contas.)
-  -- Rodada 3: só quando o desagrupar AINDA é possível e o agrupar moveu conta ou lançou saldo. Com impedimento
-  -- (assinada, em andamento...) as contas não voltam às originais e o cancelar segue; se o impedimento for passageiro e
-  -- sumir depois, o próprio desagrupar recusa (a porta mexeu nas contas depois de agrupar: _desagrupar_os_desfazer).
+  -- Rodada 4 (decisão: simplificar): vale SEMPRE que o agrupamento ativo moveu conta ou lançou saldo do agrupar, com ou
+  -- sem impedimento para desagrupar — nessa OS a porta não cancela item (a saída é desagrupar, se der, ou desconto na
+  -- linha). Agrupamento que não moveu conta segue a F1: cancelar pode, e o desagrupar recusa enquanto houver item
+  -- cancelado depois de agrupar (private._agrupado_cancelado_depois), o que se desfaz ao reativar.
   if exists (select 1 from public.orcamento_agrupamentos g
               where g.agrupado_id = v_os and g.desfeito_em is null and g.tipo = 'os'
                 and (g.saldo_criado_id is not null
                      or exists (select 1 from public.os_agrupamento_movidos mv
-                                 where mv.agrupamento_id = g.id and mv.tabela = 'receivables')))
-     and public._os_impedimento_para_desagrupar(v_os) is null then
-    raise exception 'A % junta outras OS: para cancelar um item, desagrupe antes.', v_so.service_order_number
-      using errcode = 'P0001';
+                                 where mv.agrupamento_id = g.id and mv.tabela = 'receivables'))) then
+    raise exception 'A % junta outras OS e as contas delas foram reunidas aqui: cancelar item não está disponível nesta OS. Para tirar o item, desagrupe antes (se ainda der) ou dê desconto na linha.',
+      v_so.service_order_number using errcode = 'P0001';
   end if;
 
   -- G16 serviço com comissão viva (20270305100000, item 6): o gatilho trg_servico_com_comissao_nao_sai recusaria no DELETE;
@@ -1466,13 +1468,16 @@ begin
   v_c0 := coalesce(v_so.commission_amount, 0);
   select coalesce(sum(coalesce(r.paid_amount, 0)), 0) into v_pago
     from public.receivables r where r.service_order_id = v_os and r.status is distinct from 'cancelled';
-  -- Rodada 3: a base é o retrato do cancelar que LEVOU o subtotal a zero — o mais novo da OS (não só dos itens que
-  -- voltam), e só se ele foi de fato de "> 0" para "0". Cada valor (desconto fixo, imposto em R$, comissão) só volta se
-  -- hoje ainda é o que aquele cancelar deixou (os_depois); o que alguém gravou depois fica como está.
+  -- Rodadas 3 e 4: a base é o retrato do cancelar que LEVOU o subtotal a zero — o mais novo da OS (não só dos itens
+  -- que voltam) ENTRE os que foram de fato de "> 0" para "0" e ainda valem (não reativados nem excluídos de vez); um
+  -- cancelar de linha de R$ 0 feito depois, com o subtotal já em zero, não conta. Cada valor (desconto fixo, imposto em
+  -- R$, comissão) só volta se hoje ainda é o que aquele cancelar deixou (os_depois); o que alguém gravou depois fica.
   if v_s0 < 0.005 then
     select x.dependentes into v_ref
       from private.itens_cancelados_retrato x
-     where x.service_order_id = v_os
+     where x.service_order_id = v_os and x.reativado_em is null and x.apagado_em is null
+       and coalesce((x.dependentes #>> '{os_antes,subtotal}')::numeric, 0) > 0
+       and coalesce((x.dependentes #>> '{os_depois,subtotal}')::numeric, 1) < 0.005
      order by x.cancelado_em desc, x.id
      limit 1;
     if coalesce((v_ref #>> '{os_antes,subtotal}')::numeric, 0) > 0
@@ -2346,15 +2351,7 @@ begin
                'motivo', d.motivo,
                -- Item cancelado (F2, revisão): pode_desagrupar segue a régua da guarda do Cancelar da agrupada (a tela
                -- esconde o Cancelar e mostra o Desagrupar); o cancelado depois de agrupar vai aqui, frase inteira com o número
-               -- (rodada 3: a porta já mexeu nas contas depois de agrupar → não dá mais para desagrupar; a frase vem antes)
-               'desagrupar_pendente', case when d.motivo is null
-                                            and (g.saldo_criado_id is not null
-                                                 or exists (select 1 from public.os_agrupamento_movidos mv
-                                                             where mv.agrupamento_id = g.id and mv.tabela = 'receivables'))
-                                            and exists (select 1 from private.itens_cancelados_retrato x
-                                                         where x.service_order_id = so.id and x.cancelado_em > g.criado_em)
-                                           then so.service_order_number || ' teve item cancelado depois de agrupar e as contas foram refeitas: não dá mais para desagrupar.'
-                                           when d.motivo is null and k.cancelados is not null
+               'desagrupar_pendente', case when d.motivo is null and k.cancelados is not null
                                            then so.service_order_number || ' tem item cancelado depois de agrupar (' || k.cancelados
                                                 || '): reative o item antes de desagrupar.' end
              ) as item
@@ -2669,16 +2666,6 @@ begin
   -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.
   -- A recusa fica aqui, no desagrupar de verdade, e não em _os_impedimento_para_desagrupar: o gatilho
   -- _os_agrupada_guarda_destino usa o impedimento para deixar cancelar a agrupada direto, e esta recusa se desfaz (reativar).
-  -- Item cancelado (F2, rodada 3): a porta cancelou item aqui DEPOIS de agrupar (mesmo que reativado) e o agrupar moveu
-  -- conta ou lançou saldo: as contas foram refeitas e não voltam certas às OS de origem — desagrupar fica impossível
-  -- (a G17 da porta só deixa cancelar quando o desagrupar já estava impedido; se o impedimento era passageiro, é aqui)
-  if (v_grupo.saldo_criado_id is not null
-      or exists (select 1 from public.os_agrupamento_movidos mv where mv.agrupamento_id = v_grupo.id and mv.tabela = 'receivables'))
-     and exists (select 1 from private.itens_cancelados_retrato x
-                  where x.service_order_id = p_agrupado and x.cancelado_em > v_grupo.criado_em) then
-    raise exception '% teve item cancelado depois de agrupar e as contas foram refeitas: não dá mais para desagrupar (as contas não voltariam certas às OS de origem).',
-      v_ag.service_order_number using errcode = '22023';
-  end if;
   v_bloqueio := private._agrupado_cancelado_depois(p_agrupado, v_grupo.criado_em);   -- F2: o helper único
   if v_bloqueio is not null then
     raise exception '% tem item cancelado depois de agrupar (%): reative o item antes de desagrupar.',
