@@ -126,3 +126,47 @@ describe('o cliente já viu o documento', () => {
     expect(clienteJaViuODocumento(null)).toBe(false);
   });
 });
+
+// Revisão independente da F4 (04/12/2026) e contrato final da F2 (20270305110000).
+describe('revisão: respostas, ids do feito, avisos, rede e faturamento', () => {
+  it('resposta nula é "não respondida" (a porta recusa nulo) e não vai no pedido; false é resposta', async () => {
+    const { respondida } = await import('./item-cancelado');
+    expect(respondida({ peca_usada: null as never }, 'peca_usada')).toBe(false);
+    expect(respondida({ peca_usada: undefined as never }, 'peca_usada')).toBe(false);
+    expect(respondida({ peca_usada: false }, 'peca_usada')).toBe(true);
+    expect(respondeuTudo([PERGUNTA_PECA], { peca_usada: null as never })).toBe(false);
+    expect(respostasDasPerguntas([PERGUNTA_PECA, PERGUNTA_DESCONTO], { peca_usada: false, desconto: null as never }))
+      .toEqual({ peca_usada: false });
+  });
+
+  it('o Desfazer usa os ids que a porta mexeu (o serviço e as peças do kit), sem repetir; sem itens, os do clique', async () => {
+    const { idsDoFeito } = await import('./item-cancelado');
+    expect(idsDoFeito({ itens: [{ id: 's1' }, { id: 'p1' }, { id: 'p2' }, { id: 'p1' }] }, ['s1'])).toEqual(['s1', 'p1', 'p2']);
+    expect(idsDoFeito({ itens: [] }, ['s1'])).toEqual(['s1']);
+    expect(idsDoFeito(null, ['s1'])).toEqual(['s1']);
+  });
+
+  it('os avisos viram frases com maiúscula, na ordem do banco, sem vazios', async () => {
+    const { frasesDosAvisos } = await import('./item-cancelado');
+    expect(frasesDosAvisos([
+      { tipo: 'contas', perda_real: false, texto: 'a cobrança aberta de "Parcela 1" ainda mostra R$ 1.000,00' },
+      { tipo: 'x', perda_real: false, texto: '  ' },
+      { tipo: 'documento_enviado', perda_real: false, texto: 'o cliente já recebeu o documento: mande o novo' },
+    ])).toEqual(['A cobrança aberta de "Parcela 1" ainda mostra R$ 1.000,00', 'O cliente já recebeu o documento: mande o novo']);
+    expect(frasesDosAvisos(undefined)).toEqual([]);
+  });
+
+  it('falha de rede no formato REAL do postgrest-js ("TypeError: …") vira frase neutra — Chrome, Firefox e Safari', () => {
+    for (const m of ['TypeError: Failed to fetch', 'TypeError: NetworkError when attempting to fetch resource.', 'TypeError: Load failed']) {
+      expect(fraseDaRecusa({ message: m }), m).toBe('Não deu para concluir. Nada foi alterado.');
+    }
+    // a frase do banco continua passando inteira
+    expect(fraseDaRecusa({ message: 'O serviço "Pintura" tem comissão lançada: cancele a comissão antes.' })).toMatch(/comissão lançada/);
+  });
+
+  it('nota emitida (invoicing_status = invoiced) esconde o Cancelar, o Reativar e o Excluir, como a porta recusa', () => {
+    expect(podeCancelarItem({ ...base, status: 'in_progress', invoicingStatus: 'invoiced', ligado: true })).toBe(false);
+    expect(podeReativarOuExcluir({ ...base, status: 'in_progress', invoicingStatus: 'invoiced' })).toBe(false);
+    expect(podeCancelarItem({ ...base, status: 'in_progress', invoicingStatus: 'partial', ligado: true })).toBe(true);
+  });
+});
