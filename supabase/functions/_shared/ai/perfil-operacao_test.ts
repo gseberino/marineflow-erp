@@ -93,6 +93,8 @@ ACRESCENTADAS.push("agenda_ver");
 ACRESCENTADAS.push("registrar_servico_prestador");
 // a via do técnico pelo WhatsApp (13/11/2026, pedido do dono): à equipe com o SIM e quem faz cada serviço.
 ACRESCENTADAS.push("enviar_via_do_tecnico", "definir_responsavel_do_servico");
+// a Folha de comissão do técnico pelo assistente (04/12/2026, pedido do dono): lançar por serviço e mandar a folha/resumo.
+ACRESCENTADAS.push("lancar_comissao_servico", "enviar_folha_comissao");
 // converter sem sinal (27/10/2026, pedido do dono): orçamento vira OS com tudo na conclusão.
 ACRESCENTADAS.push("converter_sem_sinal");
 // agrupar OS (28/10/2026, pedido do dono): as mesmas três, para ordens de serviço.

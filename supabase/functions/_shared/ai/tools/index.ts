@@ -47,6 +47,7 @@ import { fechamentoTools } from "./fechamento.ts";
 import { caixaTools } from "./caixa.ts";
 // Diárias de freelancers (28/09/2026): substituem as 5 de jornada, que nunca foram chamadas (D7).
 import { diariasTools } from "./diarias.ts";
+import { comissaoServicoTools } from "./comissao-servico.ts";
 import { followupTools } from "./followups.ts";
 import { condicaoPagamentoTools } from "./condicao-pagamento.ts";
 // 27/10/2026: orçamento vira OS sem sinal, valor inteiro na conclusão (paridade com a tela).
@@ -149,6 +150,7 @@ export const allTools: ToolDef[] = [
   ...fechamentoTools,
   ...caixaTools,
   ...diariasTools,
+  ...comissaoServicoTools,
   ...followupTools,
   // operacional (07/10/2026)
   ...agendaSugestaoTools,

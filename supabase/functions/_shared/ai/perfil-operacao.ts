@@ -208,6 +208,11 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   // 13/11/2026 (pedido do dono): a via do técnico à equipe (com o SIM) e quem faz cada serviço da OS.
   "enviar_via_do_tecnico",
   "definir_responsavel_do_servico",
+  // 04/12/2026 (pedido do dono): a Folha de comissão do técnico pelo assistente — lançar a comissão de um serviço pelo
+  // código do papel e mandar a folha (a si) ou o resumo (ao comissionado, com o SIM). Fora de PERFIL_ADMIN (teto de 113):
+  // no admin, pela rede, como registrar_servico_prestador.
+  "lancar_comissao_servico",
+  "enviar_folha_comissao",
   // 06/10/2026 (pedido do dono): "atualize o extrato" e "me manda o PDF das despesas de setembro".
   "atualizar_extrato",
   "enviar_relatorio_pdf",

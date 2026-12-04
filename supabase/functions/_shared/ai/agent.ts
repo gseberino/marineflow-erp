@@ -5,6 +5,7 @@ import {
 } from "./tools/diarias.ts";
 import { resumirEnvioAoCliente } from "./tools/whatsapp.ts";
 import { resumirEnvioDaVia, resumirResponsaveis } from "./tools/via-do-tecnico.ts";
+import { resumirEnvioDaFolhaDeComissao, resumirLancamentoDaComissao } from "./tools/comissao-servico.ts";
 import { resumirPropostaDoCaso, resumirRespostaDoCaso, resumirUnidadeDoCaso, riscoDoEnvioLivre } from "./tools/retorno.ts";
 import { resumirOrcamentoLivre } from "./tools/quote-builder.ts";
 import { resumirAgendamento } from "./tools/agendamento.ts";
@@ -232,6 +233,9 @@ const TOOL_LABELS_PT: Record<string, string> = {
   cadastrar_freelancer: "Cadastrar freelancer",
   saida_da_equipe: "Saída da equipe (freelancer)",
   registrar_servico_prestador: "Registrar serviço do prestador",
+  // A Folha de comissão do técnico pelo assistente (04/12/2026)
+  lancar_comissao_servico: "Lançar comissão de um serviço",
+  enviar_folha_comissao: "Mandar o resumo da comissão ao técnico",
   // A via do técnico pelo WhatsApp (13/11/2026)
   enviar_via_do_tecnico: "Mandar a via do técnico à equipe",
   definir_responsavel_do_servico: "Marcar quem faz cada serviço da OS",
@@ -719,6 +723,15 @@ export async function buildPendingSummary(
   if (toolName === "registrar_servico_prestador") {
     try {
       const r = await resumirServico({ admin } as unknown as ToolCtx, args);
+      if (r) return r;
+    } catch { /* cai no resumo genérico */ }
+  }
+  // Comissão por serviço (04/12/2026): o "sim" é a frase do banco simulando (valor de hoje, teto de 30%, se entra na
+  // conta); o resumo ao técnico mostra o número inteiro e o TEXTO que vai (só OS, data, serviço e o valor dele).
+  if (toolName === "lancar_comissao_servico" || toolName === "enviar_folha_comissao") {
+    try {
+      const ctx = { admin } as unknown as ToolCtx;
+      const r = toolName === "lancar_comissao_servico" ? await resumirLancamentoDaComissao(ctx, args) : await resumirEnvioDaFolhaDeComissao(ctx, args);
       if (r) return r;
     } catch { /* cai no resumo genérico */ }
   }

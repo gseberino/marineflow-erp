@@ -191,6 +191,9 @@ export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   linhas: "Serviços e responsáveis",
   // Serviço do prestador (12/11/2026)
   prestador: "Prestador",
+  // Folha de comissão do técnico (04/12/2026)
+  comissionado: "Comissionado",
+  servico: "Serviço da OS",
   percentual: "Percentual",
   base: "Percentual sobre",
   apagar: "Apagar",

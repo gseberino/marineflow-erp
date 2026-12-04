@@ -53,6 +53,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
   registrar_diaria: ["freelancer", "data", "data_ate", "dias"],
   registrar_pagamento_freelancer: ["freelancer", "data"],
   registrar_servico_prestador: ["prestador", "os"],
+  lancar_comissao_servico: ["comissionado", "os", "servico"],
+  enviar_folha_comissao: ["comissionado", "documento", "para", "mes"],
   // a via do técnico (13/11/2026): outra OS ou outras pessoas = outro pedido
   enviar_via_do_tecnico: ["documento", "para"],
   definir_responsavel_do_servico: ["documento"],

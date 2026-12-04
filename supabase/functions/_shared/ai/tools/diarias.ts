@@ -1275,7 +1275,7 @@ async function falhaDoExtrato(motivo: string) {
   };
 }
 
-type DocumentoPronto = { html: string; arquivo: string; legenda: string; chave: string };
+export type DocumentoPronto = { html: string; arquivo: string; legenda: string; chave: string };
 
 async function cadastroDoFreelancer(ctx: ToolCtx, f: Freelancer) {
   const { data } = await ctx.admin.from("payees").select("name, document, pix_key, phone").eq("id", f.id).maybeSingle();
@@ -1368,7 +1368,7 @@ async function documentoDoRecibo(ctx: ToolCtx, f: Freelancer, a: Acerto): Promis
 }
 
 /** Renderiza com token de uso único, guarda por minutos, manda pela Evolution e apaga. */
-async function mandarPdf(ctx: ToolCtx, telefone: string, doc: DocumentoPronto, contexto: string, rotulo: string) {
+export async function mandarPdf(ctx: ToolCtx, telefone: string, doc: DocumentoPronto, contexto: string, rotulo: string) {
   const { data: token, error: tErr } = await ctx.admin.rpc("emitir_token_de_pdf", { p_finalidade: rotulo });
   if (tErr || !token) return { ok: false as const, motivo: `sem credencial para o servidor de PDF (${tErr?.message ?? "token vazio"})` };
   const chave = chaveDeEnvio(doc.chave, telefone, janelaDeDoisMinutos());
@@ -1390,7 +1390,7 @@ async function mandarPdf(ctx: ToolCtx, telefone: string, doc: DocumentoPronto, c
   return { ok: true as const, deduplicated: !!envio.deduplicated, modoTeste: desviadoPorTeste(ctx.settings) };
 }
 
-async function telefoneDeQuemPediu(ctx: ToolCtx): Promise<string | { error: string }> {
+export async function telefoneDeQuemPediu(ctx: ToolCtx): Promise<string | { error: string }> {
   const { data: u, error } = await ctx.admin.from("app_users").select("phone_normalized").eq("id", ctx.userId).maybeSingle();
   if (error) return { error: `Falha ao ler o seu cadastro: ${error.message}` };
   const t = String(u?.phone_normalized ?? "").replace(/\D/g, "");

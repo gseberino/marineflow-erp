@@ -1,0 +1,395 @@
+// Folha de comissão do técnico pelo assistente (04/12/2026, pedido do dono: "pode seguir").
+//
+// Duas ferramentas, as duas só para administrador e financeiro:
+//  · lancar_comissao_servico: lança (ou corrige, ou apaga) a comissão de um comissionado num SERVIÇO da OS, pelo código do
+//    papel ("OS-00129 · 2") ou pelo nome do serviço. Quem calcula e recusa é o banco (registrar_comissao_servico, migration
+//    20270305100000): teto de 30% do serviço para a soma de quem fez. Pede o SIM, e o cartão é a frase do banco simulando.
+//  · enviar_folha_comissao: a Folha de comissão do técnico (interna) ou o resumo dos serviços, em PDF. A folha vai só a
+//    quem pediu. O resumo vai a quem pediu, ou ao comissionado SÓ quando o dono pede, com o SIM: a régua "técnico só
+//    recebe o que é urgente de campo" vale para o que o sistema manda SOZINHO; o que o dono pede e confirma vai, como o
+//    recibo das diárias (enviar_acerto_ao_freelancer).
+//
+// Nomes (decisão do dono, 04/12/2026): "Folha de comissão do técnico" é esta, de dinheiro. O "Checklist de entrega técnica"
+// (o antigo "Folha de comissionamento", teste dos equipamentos) é outra coisa e não passa por aqui.
+import { blockTechnician, type Role, type ToolCtx, type ToolDef } from "./registry.ts";
+import { localizarOrdem } from "./documentos-pdf.ts";
+import { escolherLinha, escolherPessoa } from "./via-do-tecnico.ts";
+import { mandarPdf, numeroDito, telefoneDeQuemPediu, type DocumentoPronto } from "./diarias.ts";
+import { chaveDeEnvio } from "../../whatsapp/idempotencia.ts";
+import { limitarNomeDoArquivo } from "../../pdf/gerar-e-guardar.ts";
+import type { ServicoCanceladoParaAchar } from "../../linhas-da-os.ts";
+import {
+  codigoDaLinha, montarFolhaConferenciaHtml, montarResumoComissaoHtml, nomeDoArquivoDaFolha, reais,
+  type FolhaComissao, type ResumoComissao,
+} from "../../comissao/conferencia.ts";
+
+const CARGOS: Role[] = ["admin", "financial"];
+/** Quem pode ter comissão por serviço (o mesmo filtro da tela e do banco). */
+const TIPOS_COM_COMISSAO = ["prestador", "comissionado", "diarista"] as const;
+/** Contexto do envio ao comissionado (não é cliente nem o dono; nunca 'quote'). */
+const CONTEXTO_AO_COMISSIONADO = "comissao_ao_tecnico";
+/** Contexto do PDF que vai a quem pediu. */
+const CONTEXTO_PARA_SI = "comissao_para_si";
+
+function semAcesso(ctx: ToolCtx): { error: string } | null {
+  const b = blockTechnician(ctx);
+  if (b) return b;
+  if (!CARGOS.includes(ctx.userRole as Role)) return { error: "Apenas administrador ou financeiro." };
+  return null;
+}
+
+/** A função do banco com quem pediu de autor; o erro sem o código do Postgres. */
+async function chamar(ctx: ToolCtx, fn: string, params: Record<string, unknown>) {
+  const { data, error } = await ctx.sb.rpc(fn, { ...params, p_autor: ctx.userId || null });
+  if (error) return { error: String(error.message).replace(/^(P0001|42501|23514|23505):\s*/, "") };
+  return data;
+}
+
+// ═══ O que o dono disse ══════════════════════════════════════════════════════════════════════════
+
+/**
+ * "OS-00129 · 2" (o código do papel) num campo só → a OS e o serviço. Com o serviço dito à parte, ele manda. Aceita
+ * "OS-00129 · 2", "OS-00129-2", "129 · 2", "129/2" e "129 item 2"; o resto fica como veio.
+ */
+export function separarCodigo(os: unknown, servico: unknown): { os: string; servico: string } {
+  const o = String(os ?? "").trim();
+  const s = String(servico ?? "").trim();
+  if (s) return { os: o, servico: s };
+  const m = o.match(/^(.*?\d)\s*(?:·|•|\/|-|\bitem\b|\bservi[cç]o\b|\blinha\b)\s*(\d{1,3})$/i);
+  if (m && /\d/.test(m[1])) return { os: m[1].trim(), servico: m[2] };
+  return { os: o, servico: s };
+}
+
+const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const semAcentoMin = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const isoDoDia = (ano: number, mes: number, dia: number) => `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+const ultimoDia = (ano: number, mes: number) => new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+
+/**
+ * O mês da conclusão das OS, como o dono diz: "novembro", "11", "11/2026", "2026-11", "este mês", "mês passado".
+ * Sem mês = o mês corrente (Brasília). O ano, quando não dito, é o do mês mais recente com esse nome que já começou.
+ */
+export function mesDito(v: unknown, agora: Date = new Date()): { de: string; ate: string; rotulo: string } | { error: string } {
+  const hoje = new Date(agora.getTime() - 3 * 3600_000); // Brasília
+  const anoHoje = hoje.getUTCFullYear();
+  const mesHoje = hoje.getUTCMonth() + 1;
+  const bruto = semAcentoMin(String(v ?? "")).replace(/^(de|do|em)\s+/, "");
+  let ano = anoHoje;
+  let mes = mesHoje;
+  if (!bruto || /^(este|esse)[ _]mes$/.test(bruto) || bruto === "este_mes" || bruto === "mes atual") {
+    // o corrente
+  } else if (/^mes[ _](passado|anterior)$/.test(bruto)) {
+    mes = mesHoje === 1 ? 12 : mesHoje - 1;
+    ano = mesHoje === 1 ? anoHoje - 1 : anoHoje;
+  } else {
+    let m = bruto.match(/^(\d{4})-(\d{1,2})$/);
+    let ditoAno: number | null = null;
+    let ditoMes: number | null = null;
+    if (m) { ditoAno = Number(m[1]); ditoMes = Number(m[2]); }
+    m = m ? m : bruto.match(/^(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if (m && ditoMes == null) { ditoMes = Number(m[1]); ditoAno = m[2] ? (m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2])) : null; }
+    if (ditoMes == null) {
+      const n = bruto.match(/^([a-z]+)(?:\s+(?:de\s+)?(\d{4}))?$/);
+      const i = n ? MESES.findIndex((x) => x === n[1] || (n[1].length >= 3 && x.startsWith(n[1]))) : -1;
+      if (i < 0) return { error: `Não entendi o mês "${String(v)}". Diga como "novembro" ou "11/2026".` };
+      ditoMes = i + 1;
+      ditoAno = n?.[2] ? Number(n[2]) : null;
+    }
+    if (!(ditoMes >= 1 && ditoMes <= 12)) return { error: `Não entendi o mês "${String(v)}". Diga como "novembro" ou "11/2026".` };
+    mes = ditoMes;
+    ano = ditoAno ?? (mes > mesHoje ? anoHoje - 1 : anoHoje);
+  }
+  const nome = MESES[mes - 1].replace("marco", "março");
+  return { de: isoDoDia(ano, mes, 1), ate: isoDoDia(ano, mes, ultimoDia(ano, mes)), rotulo: `${nome} de ${ano}` };
+}
+
+export interface LancamentoDito { valor: number | null; percentual: number | null; apagar: boolean }
+
+/** Só o que foi DITO: o valor combinado OU o percentual do serviço (o banco confere o teto). Nada é suposto. */
+export function lancamentoDito(args: Record<string, unknown>): LancamentoDito | { error: string } {
+  if (args.apagar === true) return { valor: null, percentual: null, apagar: true };
+  const valor = numeroDito(args.valor);
+  const pct = numeroDito(args.percentual);
+  if (valor != null && pct != null) return { error: "Diga só um: o valor combinado OU o percentual do serviço." };
+  if (valor == null && pct == null) {
+    return { error: "Falta o valor: quanto (em reais) ou qual percentual do serviço? Sem nada dito, a folha sugere o teto de 30%, mas o lançamento precisa do número." };
+  }
+  if ((valor ?? pct ?? 0) <= 0) return { error: "O valor tem de ser maior que zero. Para tirar a comissão, use apagar." };
+  return { valor, percentual: pct, apagar: false };
+}
+
+// ═══ Achar o comissionado, a OS e o serviço ══════════════════════════════════════════════════════
+
+type Pessoa = { id: string; nome: string; telefone: string };
+
+async function comissionados(ctx: ToolCtx): Promise<Pessoa[]> {
+  const { data, error } = await ctx.admin.from("payees").select("id, name, phone, kind")
+    .eq("active", true).in("kind", [...TIPOS_COM_COMISSAO]);
+  if (error) throw new Error(`não consegui ler os comissionados: ${error.message}`);
+  return ((data ?? []) as Array<{ id: string; name: string; phone: string | null }>)
+    .map((p) => ({ id: p.id, nome: p.name, telefone: String(p.phone ?? "").replace(/\D/g, "") }));
+}
+
+async function acharComissionado(ctx: ToolCtx, nome: unknown): Promise<Pessoa | { error: string }> {
+  const dito = String(nome ?? "").trim();
+  if (!dito) return { error: "Diga de quem é a comissão (o nome)." };
+  const achada = escolherPessoa(dito, await comissionados(ctx));
+  if (!achada) return { error: `Não achei "${dito}" entre os comissionados ativos (prestador, comissionado ou diarista). Ele está cadastrado em Financeiro › Favorecidos com esse tipo?` };
+  if ("opcoes" in achada) return { error: `Mais de uma pessoa com esse nome: ${achada.opcoes.join(" e ")}. Pergunte qual.` };
+  return achada.pessoa;
+}
+
+type Alvo = { pessoa: Pessoa; os: { id: string; numero: string }; linha: { id: string; n: number; nome: string } };
+
+/** Comissionado + OS + serviço (número do papel ou parte do nome; o cancelado avisa). Só leitura. */
+async function resolverAlvo(ctx: ToolCtx, args: Record<string, unknown>): Promise<Alvo | { error: string }> {
+  const pessoa = await acharComissionado(ctx, args.comissionado);
+  if ("error" in pessoa) return pessoa;
+  const { os, servico } = separarCodigo(args.os, args.servico);
+  if (!os) return { error: "Diga a OS (o número, como no papel: OS-00129)." };
+  if (!servico) return { error: `Diga qual serviço da ${os}: o número da linha (o da folha, "OS-00129 · 2") ou parte do nome.` };
+  const achado = await localizarOrdem(ctx.admin, os, "os");
+  if ("erro" in achado) return { error: achado.erro };
+  if ("opcoes" in achado) return { error: `Há mais de um documento com esse número: ${achado.opcoes.join(" e ")}. Pergunte qual.` };
+  const { data: ls, error } = await ctx.admin.from("service_order_services")
+    .select("id, created_at, name_snapshot, services(name)")
+    .eq("service_order_id", achado.ordem.id).order("created_at", { ascending: true }).order("id", { ascending: true });
+  if (error) return { error: `Não consegui ler os serviços da OS: ${error.message}` };
+  const linhas = ((ls ?? []) as Array<{ id: string; created_at?: string | null; name_snapshot: string | null; services?: { name?: string | null } | null }>)
+    .map((l) => ({ id: l.id, created_at: l.created_at ?? null, nome: l.name_snapshot || l.services?.name || "Serviço" }));
+  const { data: cl, error: erroCancelados } = await ctx.admin.from("service_order_itens_cancelados")
+    .select("id, ordem_em, nome, cancelado_em")
+    .eq("service_order_id", achado.ordem.id).eq("tipo", "servico")
+    .order("ordem_em", { ascending: true }).order("id", { ascending: true });
+  if (erroCancelados) return { error: `Não consegui ler os itens cancelados da OS: ${erroCancelados.message}` };
+  if (!linhas.length) return { error: `A ${achado.ordem.service_order_number} não tem serviço lançado.` };
+  const l = escolherLinha(servico, linhas, (cl ?? []) as ServicoCanceladoParaAchar[]);
+  if ("erro" in l) return { error: l.erro };
+  return { pessoa, os: { id: achado.ordem.id, numero: achado.ordem.service_order_number }, linha: l.linha };
+}
+
+/** A comissão viva dele nesse serviço, se houver. */
+async function comissaoNaLinha(ctx: ToolCtx, alvo: Alvo): Promise<{ id: string; amount: number } | null> {
+  const { data } = await ctx.admin.from("commissions").select("id, amount")
+    .eq("service_order_service_id", alvo.linha.id).eq("payee_id", alvo.pessoa.id).neq("status", "cancelled").maybeSingle();
+  return data ? { id: String(data.id), amount: Number(data.amount ?? 0) } : null;
+}
+
+const titulo = (a: Alvo) => `Comissão de *${a.pessoa.nome}* no serviço ${codigoDaLinha(a.os.numero, a.linha.n)} (${a.linha.nome})`;
+
+const paramsDoLancamento = (a: Alvo, d: LancamentoDito, args: Record<string, unknown>) => ({
+  p_linha_id: a.linha.id, p_favorecido_id: a.pessoa.id, p_valor: d.valor, p_percentual: d.percentual,
+  p_descricao: String(args.descricao ?? "").trim() || null,
+});
+
+/** O cartão do SIM: a frase do banco simulando (o valor de hoje, o teto, se entra na conta) ou o porquê de recusar. */
+export async function resumirLancamentoDaComissao(ctx: ToolCtx, args: Record<string, unknown>): Promise<string | null> {
+  const d = lancamentoDito(args);
+  if ("error" in d) return null;
+  const alvo = await resolverAlvo(ctx, args);
+  if ("error" in alvo) return `Lançar comissão\n⚠️ ${alvo.error}`;
+  if (d.apagar) {
+    const atual = await comissaoNaLinha(ctx, alvo);
+    return atual
+      ? `Apagar a ${titulo(alvo).charAt(0).toLowerCase()}${titulo(alvo).slice(1)}: ${reais(atual.amount)}. O serviço volta a sair em branco na folha.`
+      : `${titulo(alvo)}\n⚠️ Não há comissão dele nesse serviço — nada a apagar.`;
+  }
+  const { data, error } = await ctx.admin.rpc("registrar_comissao_servico", { ...paramsDoLancamento(alvo, d, args), p_autor: null, p_simular: true });
+  if (error) return `${titulo(alvo)}\n⚠️ ${String(error.message).replace(/^(P0001|42501|23514|23505):\s*/, "")} — o sistema vai recusar.`;
+  return String((data as Record<string, unknown> | null)?.message ?? "") || null;
+}
+
+// ═══ O PDF: folha (interna) ou resumo ═════════════════════════════════════════════════════════════
+
+export type DocumentoDaComissao = "folha" | "resumo";
+export type Destino = "mim" | "comissionado";
+
+/** A folha é interna (preço do serviço, %, pagamento do cliente): nunca vai ao comissionado. */
+export function destinoRecusado(documento: DocumentoDaComissao, para: Destino): string | null {
+  return documento === "folha" && para === "comissionado"
+    ? "A Folha de comissão do técnico é interna (tem o preço do serviço, o percentual e o pagamento do cliente): ela não vai ao comissionado. A ele vai o resumo (documento=resumo)."
+    : null;
+}
+
+const documentoDito = (v: unknown): DocumentoDaComissao => (String(v ?? "") === "resumo" ? "resumo" : "folha");
+const destinoDito = (v: unknown): Destino => (String(v ?? "") === "comissionado" ? "comissionado" : "mim");
+const empresaDe = (s: Record<string, string>) => ({ nome: s.company_name || "HBR", logoUrl: s.company_logo_url || null });
+
+async function lerFolha(ctx: ToolCtx, pessoa: Pessoa, de: string, ate: string): Promise<FolhaComissao | { error: string }> {
+  const r = await chamar(ctx, "folha_comissao", { p_favorecido_id: pessoa.id, p_de: de, p_ate: ate });
+  if (r && typeof r === "object" && "error" in (r as Record<string, unknown>)) return r as { error: string };
+  return r as FolhaComissao;
+}
+
+async function lerResumo(ctx: ToolCtx, pessoa: Pessoa, de: string, ate: string): Promise<ResumoComissao | { error: string }> {
+  const r = await chamar(ctx, "resumo_comissao_comissionado", { p_favorecido_id: pessoa.id, p_de: de, p_ate: ate });
+  if (r && typeof r === "object" && "error" in (r as Record<string, unknown>)) return r as { error: string };
+  return r as ResumoComissao;
+}
+
+/** O cartão do SIM do resumo ao comissionado: para quem, que número e o texto inteiro que vai. */
+export function textoDoCartaoDoResumo(pessoa: Pessoa, rotulo: string, resumo: ResumoComissao): string {
+  return [
+    `Mandar a *${pessoa.nome}* (WhatsApp ${pessoa.telefone || "SEM TELEFONE NO CADASTRO"}) o resumo dos serviços de ${rotulo}, em PDF, com este texto:`,
+    "",
+    resumo.texto,
+    "",
+    "Vai só OS, data, serviço e o valor dele — sem o preço do serviço, o percentual ou o pagamento do cliente.",
+  ].join("\n");
+}
+
+export async function resumirEnvioDaFolhaDeComissao(ctx: ToolCtx, args: Record<string, unknown>): Promise<string | null> {
+  const documento = documentoDito(args.documento);
+  const para = destinoDito(args.para);
+  const recusa = destinoRecusado(documento, para);
+  if (recusa) return `Mandar ao comissionado\n⚠️ ${recusa}`;
+  if (para !== "comissionado") return null;
+  const pessoa = await acharComissionado(ctx, args.comissionado);
+  if ("error" in pessoa) return `Mandar o resumo ao comissionado\n⚠️ ${pessoa.error}`;
+  const mes = mesDito(args.mes);
+  if ("error" in mes) return `Mandar o resumo a ${pessoa.nome}\n⚠️ ${mes.error}`;
+  const { data, error } = await ctx.admin.rpc("resumo_comissao_comissionado", { p_favorecido_id: pessoa.id, p_de: mes.de, p_ate: mes.ate, p_autor: null });
+  if (error) return `Mandar o resumo a ${pessoa.nome}\n⚠️ ${error.message}`;
+  const resumo = data as ResumoComissao;
+  if (!resumo?.linhas?.length) return `Mandar o resumo a ${pessoa.nome}\n⚠️ Nenhum serviço com valor lançado em ${mes.rotulo} — não há o que mandar.`;
+  return textoDoCartaoDoResumo(pessoa, mes.rotulo, resumo);
+}
+
+// ═══ As ferramentas ══════════════════════════════════════════════════════════════════════════════
+
+export const comissaoServicoTools: ToolDef[] = [
+  {
+    name: "lancar_comissao_servico",
+    description:
+      "Lança a COMISSÃO de um comissionado num SERVIÇO da OS (a Folha de comissão do técnico, em Comissões): 'OS-00129 · 2 do " +
+      "Alex, 25%', 'lança 180 pro Roberto no serviço 1 da OS 131', 'o Alex fez a instalação das baterias da 129: 30%'. O código " +
+      "do papel 'OS-00129 · 2' = os 'OS-00129' e servico '2'; o serviço também pode ser parte do nome. Valor combinado em reais " +
+      "OU percentual do serviço (o banco recusa se a soma de quem fez passar de 30% do serviço e diz quanto sobra). Lançar de " +
+      "novo corrige; dois técnicos no mesmo serviço = um lançamento para cada. Entra no saldo quando o cliente pagar a OS. " +
+      "Se faltar o valor, PERGUNTE (nunca suponha os 30%). apagar=true tira a comissão dele desse serviço. Não confundir com " +
+      "registrar_servico_prestador (comissão da OS inteira) nem com o Checklist de entrega técnica (teste de equipamento). " +
+      "Pede confirmação.",
+    input_schema: {
+      type: "object",
+      properties: {
+        comissionado: { type: "string", description: "Nome como a pessoa falou ('Alex')." },
+        os: { type: "string", description: "Número da OS ('129', 'OS-00129') ou o código inteiro do papel ('OS-00129 · 2')." },
+        servico: { type: "string", description: "Número da linha na folha/OS (2) ou parte do nome do serviço. Vazio se veio no código." },
+        valor: { type: "number", description: "Valor combinado em reais. Só se a pessoa DISSER. Sem percentual." },
+        percentual: { type: "number", description: "Percentual do valor do serviço (25 = 25%). Só se a pessoa DISSER. Sem valor." },
+        descricao: { type: "string", description: "O que ele fez, se a pessoa disser." },
+        apagar: { type: "boolean", description: "Tirar a comissão dele desse serviço (lançada por engano)." },
+      },
+      required: ["comissionado", "os"],
+    },
+    risk: "medium",
+    roles: CARGOS,
+    preValidar(args) {
+      const d = lancamentoDito((args ?? {}) as Record<string, unknown>);
+      return "error" in d ? d : null;
+    },
+    async execute(args, ctx) {
+      const b = semAcesso(ctx);
+      if (b) return b;
+      const d = lancamentoDito(args ?? {});
+      if ("error" in d) return d;
+      const alvo = await resolverAlvo(ctx, args ?? {});
+      if ("error" in alvo) return alvo;
+      if (d.apagar) {
+        const atual = await comissaoNaLinha(ctx, alvo);
+        if (!atual) return { error: `Não há comissão de ${alvo.pessoa.nome} no serviço ${codigoDaLinha(alvo.os.numero, alvo.linha.n)}.` };
+        const r = await chamar(ctx, "apagar_servico_prestador", { p_servico_id: atual.id }) as Record<string, unknown>;
+        if (r && "error" in r) return r;
+        return { ok: true, aviso: String(r?.message ?? "Comissão apagada.") };
+      }
+      const r = await chamar(ctx, "registrar_comissao_servico", paramsDoLancamento(alvo, d, args)) as Record<string, unknown>;
+      if (r && "error" in r) return r;
+      return { ok: true, valor: r?.valor, teto: r?.teto, aviso: String(r?.message ?? "") };
+    },
+  },
+  {
+    name: "enviar_folha_comissao",
+    description:
+      "Manda em PDF a FOLHA DE COMISSÃO DO TÉCNICO de um comissionado no mês (cada serviço das OS concluídas no mês: o lançado " +
+      "preenchido e o resto em branco, com a sugestão de 30%) ou o RESUMO dos serviços dele (só OS, data, serviço e o valor " +
+      "dele, com o total). 'me manda a folha de comissão do Alex de novembro' → documento=folha (vai a você). 'manda o resumo " +
+      "de novembro pro Alex' → documento=resumo, para=comissionado (vai ao WhatsApp dele, só porque você pediu, com o SIM). " +
+      "A folha é interna e NUNCA vai ao comissionado. Sem mês dito = o mês corrente. Não é o Checklist de entrega técnica.",
+    input_schema: {
+      type: "object",
+      properties: {
+        comissionado: { type: "string", description: "Nome como a pessoa falou ('Alex')." },
+        documento: { type: "string", enum: ["folha", "resumo"], description: "folha (padrão; interna) ou resumo (o que pode ir ao comissionado)." },
+        para: { type: "string", enum: ["mim", "comissionado"], description: "mim (padrão: quem pediu) ou comissionado (só o resumo, só quando pedirem)." },
+        mes: { type: "string", description: "Mês da conclusão das OS: 'novembro', '11/2026', 'mês passado'. Vazio = o corrente." },
+      },
+      required: ["comissionado"],
+    },
+    risk: "medium",
+    computeRisk: (args) => (destinoDito(args?.para) === "comissionado" ? "medium" : "low"),
+    roles: CARGOS,
+    preValidar(args) {
+      const recusa = destinoRecusado(documentoDito(args?.documento), destinoDito(args?.para));
+      return recusa ? { error: recusa } : null;
+    },
+    async execute(args, ctx) {
+      const b = semAcesso(ctx);
+      if (b) return b;
+      const documento = documentoDito(args?.documento);
+      const para = destinoDito(args?.para);
+      const recusa = destinoRecusado(documento, para);
+      if (recusa) return { error: recusa };
+      const pessoa = await acharComissionado(ctx, args?.comissionado);
+      if ("error" in pessoa) return pessoa;
+      const mes = mesDito(args?.mes);
+      if ("error" in mes) return mes;
+      const empresa = empresaDe(ctx.settings);
+      let doc: DocumentoPronto;
+      if (documento === "folha") {
+        const folha = await lerFolha(ctx, pessoa, mes.de, mes.ate);
+        if ("error" in folha) return folha;
+        const servicos = folha.os.reduce((n, o) => n + o.linhas.length + o.os_inteira.length, 0);
+        doc = {
+          html: montarFolhaConferenciaHtml({ folha, empresa, geradoEm: new Date() }),
+          arquivo: limitarNomeDoArquivo(nomeDoArquivoDaFolha("folha-comissao", pessoa.nome, mes.de, mes.ate)),
+          legenda: `Folha de comissão do técnico — ${pessoa.nome}, OS concluídas em ${mes.rotulo}` +
+            (folha.os.length ? ` (${folha.os.length} OS, ${servicos} serviço(s)).` : ": nenhuma OS concluída no mês."),
+          chave: chaveDeEnvio("agente-folha-comissao", pessoa.id, mes.de, mes.ate),
+        };
+      } else {
+        const resumo = await lerResumo(ctx, pessoa, mes.de, mes.ate);
+        if ("error" in resumo) return resumo;
+        if (!resumo.linhas?.length) return { error: `${pessoa.nome} não tem serviço com valor lançado em ${mes.rotulo}: não há resumo a mandar.` };
+        doc = {
+          html: montarResumoComissaoHtml({ resumo, empresa, geradoEm: new Date() }),
+          arquivo: limitarNomeDoArquivo(nomeDoArquivoDaFolha("resumo-servicos", pessoa.nome, mes.de, mes.ate)),
+          legenda: para === "comissionado" ? resumo.texto : `Resumo de ${pessoa.nome} (o que iria a ele):\n${resumo.texto}`,
+          chave: chaveDeEnvio("agente-resumo-comissao", pessoa.id, mes.de, mes.ate, para),
+        };
+      }
+      let telefone: string;
+      if (para === "comissionado") {
+        if (!pessoa.telefone) return { error: `${pessoa.nome} não tem telefone no cadastro. Cadastre o WhatsApp dele em Financeiro › Favorecidos e peça de novo.` };
+        telefone = pessoa.telefone;
+      } else {
+        const t = await telefoneDeQuemPediu(ctx);
+        if (typeof t !== "string") return t;
+        telefone = t;
+      }
+      const envio = await mandarPdf(ctx, telefone, doc, para === "comissionado" ? CONTEXTO_AO_COMISSIONADO : CONTEXTO_PARA_SI,
+        `${documento === "folha" ? "folha de comissão" : "resumo de comissão"} de ${pessoa.nome}`);
+      if (!envio.ok) {
+        return { error: `Não consegui mandar o PDF (${envio.motivo}). A folha e o resumo também saem pela tela, em Financeiro › Contas a Pagar › Comissões.` };
+      }
+      if (envio.deduplicated) return { ok: true, deduplicated: true, aviso: "Esse PDF já foi mandado há instantes; não reenviei." };
+      return {
+        ok: true,
+        aviso: envio.modoTeste
+          ? `Modo de teste do WhatsApp ligado: o PDF foi para o número de TESTE${para === "comissionado" ? `, não para ${pessoa.nome}` : ""}.`
+          : para === "comissionado"
+            ? `Resumo de ${mes.rotulo} mandado a ${pessoa.nome}.`
+            : `${documento === "folha" ? "Folha de comissão" : "Resumo"} de ${pessoa.nome} (${mes.rotulo}) mandado a você.`,
+      };
+    },
+  },
+];
