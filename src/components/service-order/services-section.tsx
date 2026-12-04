@@ -1,7 +1,7 @@
 /* Seção E — Serviços de Mão de Obra da OS, extraída 1:1 do ServiceOrderForm (Fase 3, passo 5). */
 import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Ban, Loader2, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ServiceTimer } from '@/components/ServiceTimer';
 import { useServiceOrderSteps } from '@/hooks/use-service-steps';
@@ -23,10 +23,18 @@ import {
   useItensCancelados, servicosCancelados, veValoresDoCancelado, AVISO_FALHA_DOS_CANCELADOS,
 } from '@/hooks/use-itens-cancelados';
 import { LinhaCancelada, resumoDosCancelados } from './linha-cancelada';
+import { AcoesDoCancelado, useItemCanceladoNaSecao } from './item-cancelado-fluxo';
+import { FRASE_EXCLUIR_JA_VISTO } from '@/lib/item-cancelado';
 
 interface ServicesSectionProps {
   isNew: boolean;
   orderId?: string;
+  /** Item cancelado (F4): a situação GRAVADA da OS, a trava da tela e a origem de agrupamento — quando o Cancelar some. */
+  statusDaOS?: string | null;
+  isLocked?: boolean;
+  mergedIntoId?: string | null;
+  /** O cliente já recebeu o documento: o "Excluir" lembra que recusa se registra com Cancelar. */
+  clienteViuODocumento?: boolean;
   services: any[] | undefined;
   soServices: any[] | undefined;
   appUsers: any[] | undefined;
@@ -60,8 +68,12 @@ export function ServicesSection(props: ServicesSectionProps) {
     addNewSvcCard, cancelSvcCard, handleConfirmNewSvcCard, handleConfirmEditSvc,
     startEditPersisted, applyQuickDiscountToService,
     updateSvcLine, removeService, addService,
+    statusDaOS, isLocked, mergedIntoId, clienteViuODocumento = false,
   } = props;
   const queryClient = useQueryClient();
+  // Item cancelado (F4): cancelar no menu da linha (com o interruptor ligado); reativar, motivo e excluir de vez na
+  // linha cancelada. A porta do banco decide; aqui só o que aparece.
+  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, isLocked, mergedIntoId });
   // Linhas que já têm roteiro: nelas o cronômetro vira leitura, porque o tempo
   // passa a vir da soma dos passos (aba Roteiro). Dois donos do mesmo número é
   // como o dado se perde. O cache do react-query é o mesmo do painel do roteiro.
@@ -129,6 +141,7 @@ export function ServicesSection(props: ServicesSectionProps) {
   return (
     <>
       {dialogo}
+      {itemCancelado.fluxo.elementos}
       {/* E - Labor Services — always visible (with always-on entry row) */}
       <section className="rounded-xl border bg-card shadow-sm overflow-hidden">
         <div className="p-5 border-b">
@@ -219,6 +232,8 @@ export function ServicesSection(props: ServicesSectionProps) {
             discountAmount?: number;
             onExpand: () => void;
             onDelete: () => void;
+            /** Item cancelado (F4): "Cancelar este serviço" no menu, antes do separador. Só linha gravada. */
+            onCancelar?: () => void;
             onApplyDiscount?: (pct: number, discountAmount: number) => void;
             /** Cabe na própria linha, ao lado dos valores (ex.: cronômetro). */
             extra?: React.ReactNode;
@@ -294,15 +309,25 @@ export function ServicesSection(props: ServicesSectionProps) {
               </Button>
               <AcoesDaLinha
                 rotulo={opts.name}
-                menu={[{
-                  texto: 'Excluir este serviço', icone: Trash2, perigo: true,
-                  onClick: () => pedirConfirmacao({
-                    titulo: `Excluir ${opts.name}?`,
-                    descricao: opts.isDraft ? 'O serviço sai do rascunho.' : 'O serviço sai da OS e o total é recalculado.',
-                    confirmar: 'Excluir',
-                    acao: opts.onDelete,
-                  }),
-                }]}
+                ocupada={itemCancelado.fluxo.ocupado}
+                menu={[
+                  ...(opts.onCancelar ? [{
+                    texto: 'Cancelar este serviço', icone: Ban,
+                    titulo: 'O cliente recusou: fica riscado no documento e sai do total',
+                    onClick: opts.onCancelar,
+                  }] : []),
+                  {
+                    texto: 'Excluir este serviço', icone: Trash2, perigo: true,
+                    onClick: () => pedirConfirmacao({
+                      titulo: `Excluir ${opts.name}?`,
+                      descricao: opts.isDraft
+                        ? 'O serviço sai do rascunho.'
+                        : `O serviço sai da OS e o total é recalculado.${clienteViuODocumento ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
+                      confirmar: 'Excluir',
+                      acao: opts.onDelete,
+                    }),
+                  },
+                ]}
               />
             </div>
             {opts.below && <div className="px-4 pb-3">{opts.below}</div>}
@@ -345,6 +370,15 @@ export function ServicesSection(props: ServicesSectionProps) {
                       formatCurrency={formatCurrency}
                       unidade={BILLING_UNIT_LABELS[x.linha.unidade || ''] || x.linha.unidade || ''}
                       semValores={semValoresDoCancelado}
+                      acoes={(itemCancelado.podeReativar || itemCancelado.podeMotivo) ? (
+                        <AcoesDoCancelado
+                          item={x.linha}
+                          rotulo={`o serviço "${x.linha.nome}"`}
+                          fluxo={itemCancelado.fluxo}
+                          podeReativar={itemCancelado.podeReativar}
+                          podeMotivo={itemCancelado.podeMotivo}
+                        />
+                      ) : undefined}
                     />
                   );
                 }
@@ -388,6 +422,9 @@ export function ServicesSection(props: ServicesSectionProps) {
                   onExpand: () => startEditPersisted(s),
                   onDelete: () =>
                     removeService.mutate({ id: s.id, service_order_id: orderId! }),
+                  onCancelar: itemCancelado.podeCancelar
+                    ? () => itemCancelado.fluxo.cancelarItens([s.id], `o serviço "${s.name_snapshot}"`)
+                    : undefined,
                   extra: orderId ? (
                     <ServiceTimer
                       serviceLineId={s.id}
