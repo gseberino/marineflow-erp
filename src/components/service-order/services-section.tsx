@@ -31,6 +31,8 @@ interface ServicesSectionProps {
   orderId?: string;
   /** Item cancelado (F4): a situação GRAVADA da OS, a trava da tela e a origem de agrupamento — quando o Cancelar some. */
   statusDaOS?: string | null;
+  /** O faturamento gravado: com nota emitida a porta recusa, e o Cancelar some como ela. */
+  invoicingStatus?: string | null;
   isLocked?: boolean;
   mergedIntoId?: string | null;
   /** O cliente já recebeu o documento: o "Excluir" lembra que recusa se registra com Cancelar. */
@@ -68,12 +70,12 @@ export function ServicesSection(props: ServicesSectionProps) {
     addNewSvcCard, cancelSvcCard, handleConfirmNewSvcCard, handleConfirmEditSvc,
     startEditPersisted, applyQuickDiscountToService,
     updateSvcLine, removeService, addService,
-    statusDaOS, isLocked, mergedIntoId, clienteViuODocumento = false,
+    statusDaOS, invoicingStatus, isLocked, mergedIntoId, clienteViuODocumento = false,
   } = props;
   const queryClient = useQueryClient();
   // Item cancelado (F4): cancelar no menu da linha (com o interruptor ligado); reativar, motivo e excluir de vez na
   // linha cancelada. A porta do banco decide; aqui só o que aparece.
-  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, isLocked, mergedIntoId });
+  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, invoicingStatus, isLocked, mergedIntoId });
   // Linhas que já têm roteiro: nelas o cronômetro vira leitura, porque o tempo
   // passa a vir da soma dos passos (aba Roteiro). Dois donos do mesmo número é
   // como o dado se perde. O cache do react-query é o mesmo do painel do roteiro.
@@ -322,7 +324,7 @@ export function ServicesSection(props: ServicesSectionProps) {
                       titulo: `Excluir ${opts.name}?`,
                       descricao: opts.isDraft
                         ? 'O serviço sai do rascunho.'
-                        : `O serviço sai da OS e o total é recalculado.${clienteViuODocumento ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
+                        : `O serviço sai da OS e o total é recalculado.${clienteViuODocumento && itemCancelado.podeCancelar ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
                       confirmar: 'Excluir',
                       acao: opts.onDelete,
                     }),
