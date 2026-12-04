@@ -170,8 +170,12 @@ const diaMesBR = (iso: string | null | undefined) => {
 
 /**
  * Remover/editar um item que está CANCELADO (F3): a linha não existe mais nas tabelas vivas, então sem isto o modelo
- * ouvia "não achei" e dizia ao dono que o item não existe. Pelo item_id, pelo número do serviço (fixo, IC-05) ou pelo
- * nome — só quando nenhum item vivo casa —, devolve a dica: "está cancelado desde dd/mm; para mexer, reative".
+ * ouvia "não achei" e dizia ao dono que o item não existe. Pelo item_id ou pelo nome — só quando nenhum item vivo
+ * casa —, devolve a recusa: "está cancelado desde dd/mm; para mexer, reative".
+ *
+ * Número ou ordinal sozinho ("tira o 4", "o quarto") NÃO recusa aqui (revisão da F3): o "4" do cartão da proposta
+ * costuma ser uma peça, e "o quarto" pode ser o cômodo — quem responde é a pergunta de `perguntaDoNumero`, que só
+ * acrescenta o cancelado como informação. A exceção é a OS sem nenhum item vivo: aí não há o que perguntar.
  */
 function dicaDoCancelado(items: SoItens, itemId: unknown, descricao: unknown, acao: "remover" | "editar"): Record<string, unknown> | null {
   const cancelados = items.cancelados ?? [];
@@ -180,8 +184,10 @@ function dicaDoCancelado(items: SoItens, itemId: unknown, descricao: unknown, ac
   if (itemId) achado = cancelados.find((c) => c.id === itemId);
   else if (descricao) {
     const n = numeroDito(descricao) ?? ordinalDito(descricao);
-    if (n !== null) achado = cancelados.find((c) => c.tipo === "servico" && c.numero === n);
-    else {
+    if (n !== null) {
+      if (items.length > 0) return null; // pergunta (perguntaDoNumero), com o cancelado como informação
+      achado = cancelados.find((c) => c.tipo === "servico" && c.numero === n);
+    } else {
       const { item, matches } = resolveSoItem(items, undefined, String(descricao));
       if (!item && !(matches && matches.length)) {
         const q = semAcentoDaLinha(descricao);
@@ -269,6 +275,16 @@ function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" |
   const servicos = items.filter((i) => i.table === "service_order_services");
   const pecas = items.filter((i) => i.table === "service_order_parts");
   const servico = servicos.find((s) => s.numero === n);
+  // O serviço N cancelado a pedido do cliente (F3): entra como INFORMAÇÃO na pergunta, não como recusa — o número
+  // pode ser a peça do cartão ou o cômodo do ordinal (revisão da F3). Não vira opção: não se mexe nele.
+  const cancelado = servico ? undefined : (items as SoItens).cancelados?.find((c) => c.tipo === "servico" && c.numero === n);
+  const sobreOCancelado = cancelado
+    ? ` O serviço ${n} da via ("${cancelado.nome}") está cancelado a pedido do cliente desde ${diaMesBR(cancelado.cancelado_em)}: ` +
+      `não se mexe nele (para isso, ele precisa ser reativado primeiro).`
+    : "";
+  const itemCancelado = cancelado
+    ? { item_cancelado: { item_id: cancelado.id, numero: n, descricao: cancelado.nome } }
+    : {};
   const opcao = (s: SoItem) => ({ item_id: s.id, numero: s.numero, descricao: `${s.numero} · ${s.label}`, quantidade: s.quantity, total: s.total });
   const avisoDasPecas = pecas.length
     ? ` As peças não têm número na via (o número do cartão da proposta conta peças e mão de obra juntas): se for uma peça, use o item_id dela em pecas.`
@@ -284,15 +300,18 @@ function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" |
       : { item_id: i.id, descricao: i.label, quantidade: i.quantity, total: i.total });
     const doNumero = servico
       ? `o serviço ${n} da via ("${servico.label}")`
+      : cancelado
+      ? `o serviço ${n} da via ("${cancelado.nome}", cancelado a pedido do cliente)`
       : `o serviço ${n} (este orçamento/OS tem ${servicos.length} serviço${servicos.length === 1 ? "" : "s"})`;
     return {
       needs_choice: true,
       nada_alterado: true,
       message: `"${dito}" pode ser ${doNumero} ou o que tem "${ORDINAIS[n - 1]}" no nome: ` +
         `${peloNome.map((i) => opcaoDoNome(i).descricao).join("; ")}. Pergunte ao dono qual é para ${acao} e passe o item_id — ` +
-        `não ${acao} sem a confirmação.${avisoDasPecas}`,
+        `não ${acao} sem a confirmação.${sobreOCancelado}${avisoDasPecas}`,
       options: [...(servico ? [opcao(servico)] : []), ...peloNome.map(opcaoDoNome)],
       pecas: pecas.map((p) => ({ item_id: p.id, descricao: p.label, quantidade: p.quantity, total: p.total })),
+      ...itemCancelado,
     };
   }
   return {
@@ -300,9 +319,12 @@ function perguntaDoNumero(items: SoItem[], descricao: unknown, acao: "remover" |
     nada_alterado: true,
     message: servico
       ? `"${dito}" é só um número. O serviço ${n} da via é "${servico.label}" — é esse que é para ${acao}? Confirme com o dono e passe o item_id.${avisoDasPecas}`
+      : cancelado
+      ? `"${dito}" é só um número.${sobreOCancelado} Pergunte ao dono qual item ${acao} e passe o item_id.${avisoDasPecas}`
       : `"${dito}" é só um número, e este orçamento/OS tem ${servicos.length} serviço${servicos.length === 1 ? "" : "s"}: não existe o serviço ${n}. Pergunte qual item ${acao} e passe o item_id.${avisoDasPecas}`,
     options: servico ? [opcao(servico)] : servicos.map(opcao),
     pecas: pecas.map((p) => ({ item_id: p.id, descricao: p.label, quantidade: p.quantity, total: p.total })),
+    ...itemCancelado,
   };
 }
 
@@ -860,7 +882,8 @@ export const serviceOrderTools: ToolDef[] = [
         .order("created_at", { ascending: true }).order("id", { ascending: true });
       if (erroServicos) throw new Error(`Não consegui ler os serviços da OS: ${erroServicos.message}`);
       // Item cancelado (F3): o que o cliente pediu para tirar. Conta no número dos serviços (IC-05) e vem à parte, em
-      // itens_cancelados — só quando há. O motivo vai (é o escritório perguntando); o valor, não para o técnico.
+      // itens_cancelados — só quando há. Para o escritório vão o valor, o motivo e quem cancelou; para o técnico, nenhum
+      // dos três (revisão da F3: a regra da tela — técnico não vê R$ nem motivo do cancelado).
       const cancelados = await loadItensCancelados(sb, args.id);
       const numeracao = numerarComCancelados(
         (services || []) as Array<{ id: string; created_at?: string | null }>,
@@ -962,8 +985,8 @@ export const serviceOrderTools: ToolDef[] = [
               quantidade: c.quantidade,
               ...(veValor ? { valor: c.total } : {}),
               cancelado_em: c.cancelado_em,
-              ...(c.motivo ? { motivo: c.motivo } : {}),
-              ...(c.cancelado_por && nomeDeQuem.get(c.cancelado_por) ? { quem: nomeDeQuem.get(c.cancelado_por) } : {}),
+              ...(veValor && c.motivo ? { motivo: c.motivo } : {}),
+              ...(veValor && c.cancelado_por && nomeDeQuem.get(c.cancelado_por) ? { quem: nomeDeQuem.get(c.cancelado_por) } : {}),
             })),
             ...(veValor
               ? { valor_cancelado: Math.round(cancelados.reduce((s, c) => s + c.total, 0) * 100) / 100 }

@@ -105,12 +105,15 @@ Deno.test("get_service_order: itens_cancelados só com cancelado, número fixo, 
   const tecnico = await tool.execute({ id: "os1" }, ctx(bancoFalso({ ...tabelas, service_order_itens_cancelados: [CANCELADO] }), "technician"));
   assertEquals("valor" in tecnico.itens_cancelados[0], false);
   assertEquals("valor_cancelado" in tecnico, false);
+  // Revisão da F3: o técnico também não recebe o motivo nem quem cancelou (a regra da tela).
+  assertEquals("motivo" in tecnico.itens_cancelados[0], false);
+  assertEquals("quem" in tecnico.itens_cancelados[0], false);
+  assertEquals(tecnico.itens_cancelados[0].numero, 2);
 });
 
 Deno.test("remover/editar item cancelado: a dica de reativar, sem chamar a porta", async () => {
   for (const [nome, args] of [
     ["remove_service_order_item", { service_order_id: "os1", description: "Troca das baterias" }],
-    ["remove_service_order_item", { service_order_id: "os1", description: "2" }],
     ["remove_service_order_item", { service_order_id: "os1", item_id: "c2" }],
     ["edit_service_order_item", { service_order_id: "os1", description: "baterias", quantity: 2 }],
   ] as const) {
@@ -125,4 +128,69 @@ Deno.test("remover/editar item cancelado: a dica de reativar, sem chamar a porta
     assertEquals(r.nada_alterado, true);
     assertEquals(db.gravacoes, []);
   }
+});
+
+// Revisão da F3: número/ordinal que cai no serviço cancelado NÃO atropela a pergunta (o "4" do cartão da proposta
+// costuma ser peça; "o quarto" pode ser o cômodo). A pergunta sai com as opções e as peças, e o cancelado vem só como
+// informação — nunca como opção, e nada é gravado.
+const PECA = { id: "p1", service_order_id: "os1", created_at: "2026-12-01T12:00:00Z", product_id: "prod1", quantity: 1, unit_sale_snapshot: 80, unit_cost_snapshot: 40, line_total_sale: 80, discount_amount: 0, products: { name: "Disjuntor 40A" } };
+
+Deno.test("remover/editar pelo número do serviço cancelado: pergunta com as peças e o cancelado como informação", async () => {
+  for (const nome of ["remove_service_order_item", "edit_service_order_item"] as const) {
+    const db = bancoFalso({
+      service_orders: [{ id: "os1", service_order_number: "OS-00200", status: "in_progress" }],
+      service_order_services: VIVAS,
+      service_order_parts: [PECA],
+      service_order_itens_cancelados: [CANCELADO],
+    });
+    const args = nome === "edit_service_order_item"
+      ? { service_order_id: "os1", description: "2", quantity: 2 }
+      : { service_order_id: "os1", description: "2" };
+    const r = await ferramenta(serviceOrderTools, nome).execute(args, ctx(db));
+    assertEquals(r.needs_choice, true, nome);
+    assertEquals(r.nada_alterado, true);
+    assertEquals("error" in r, false);
+    // a peça do cartão continua oferecida
+    assertEquals(r.pecas.map((p: { item_id: string }) => p.item_id), ["p1"]);
+    // os vivos são as opções; o cancelado, não
+    assertEquals(r.options.map((o: { item_id: string }) => o.item_id), ["s1", "s3"]);
+    assertStringIncludes(r.message, "cancelado a pedido do cliente desde 26/11");
+    assertEquals(r.item_cancelado, { item_id: "c2", numero: 2, descricao: "Troca das baterias" });
+    assertEquals(db.gravacoes, []);
+  }
+});
+
+Deno.test("remover pelo ordinal do serviço cancelado: o cômodo do nome entra nas opções, o cancelado só informa", async () => {
+  const cancelado4 = { ...CANCELADO, id: "c4", ordem_em: "2026-12-01T11:30:00Z", nome: "Troca do guincho" };
+  const vivas = [
+    ...VIVAS,
+    { id: "s5", service_order_id: "os1", created_at: "2026-12-01T12:00:00Z", name_snapshot: "Ar-condicionado do quarto", quantity: 1, unit_price_snapshot: 100, line_total: 100, discount_amount: 0 },
+  ];
+  const db = bancoFalso({
+    service_orders: [{ id: "os1", service_order_number: "OS-00200", status: "in_progress" }],
+    service_order_services: vivas,
+    service_order_parts: [],
+    service_order_itens_cancelados: [CANCELADO, cancelado4],
+  });
+  const r = await ferramenta(serviceOrderTools, "remove_service_order_item").execute({ service_order_id: "os1", description: "o quarto" }, ctx(db));
+  assertEquals(r.needs_choice, true);
+  assertEquals("error" in r, false);
+  // s1=1, c2=2, s3=3, c4=4, s5=5: "o quarto" é o cancelado 4 OU o cômodo do s5 — a opção é o s5
+  assertEquals(r.options.map((o: { item_id: string }) => o.item_id), ["s5"]);
+  assertStringIncludes(r.message, "Ar-condicionado do quarto");
+  assertStringIncludes(r.message, "cancelado a pedido do cliente");
+  assertEquals(r.item_cancelado, { item_id: "c4", numero: 4, descricao: "Troca do guincho" });
+  assertEquals(db.gravacoes, []);
+});
+
+Deno.test("número do cancelado numa OS sem nenhum item vivo: aí recusa (não há o que perguntar)", async () => {
+  const db = bancoFalso({
+    service_orders: [{ id: "os1", service_order_number: "OS-00200", status: "in_progress" }],
+    service_order_services: [],
+    service_order_parts: [],
+    service_order_itens_cancelados: [{ ...CANCELADO, ordem_em: "2026-12-01T08:00:00Z" }],
+  });
+  const r = await ferramenta(serviceOrderTools, "remove_service_order_item").execute({ service_order_id: "os1", description: "1" }, ctx(db));
+  assertStringIncludes(String(r.error), "está cancelado a pedido do cliente desde 26/11");
+  assertEquals(db.gravacoes, []);
 });
