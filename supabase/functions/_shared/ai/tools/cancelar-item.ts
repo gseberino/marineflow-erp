@@ -293,9 +293,12 @@ const ASSUNTO_DA_RESPOSTA: Record<string, string> = {
 /** Quantas simulações, no máximo, para o banco perguntar tudo (levar_pecas abre peca_usada; uma por rodada). */
 const MAX_RODADAS = 6;
 
-/** A frase do banco numa linha, sem o "Nada foi alterado." do fim (quem chama acrescenta o dele). */
+/**
+ * A frase do banco numa linha, sem o "Nada foi alterado." do fim (quem chama acrescenta o dele) — também entre
+ * parênteses, como na trava da F2 rodada 2 ("Tente de novo em instantes (nada foi alterado).").
+ */
 function fraseDoBanco(error: unknown): string {
-  return umaLinha(mensagemDoBanco(error)).replace(/\s*Nada foi alterado\.?$/i, "").replace(/\.$/, "");
+  return umaLinha(mensagemDoBanco(error)).replace(/\s*\(?\s*nada foi alterado\s*\.?\s*\)?\s*\.?$/i, "").replace(/\.$/, "");
 }
 
 interface PerguntaDoBanco {

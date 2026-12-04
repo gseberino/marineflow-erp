@@ -253,6 +253,30 @@ Deno.test("F5 recusa: a frase do banco numa linha ⚠️ — o modelo recebe o e
   assert(resumoQueRecusa(tool.name, resumo));
 });
 
+// F2 rodada 2 (24aef2da): as recusas novas da porta chegam como UMA frase, sem "nada foi alterado" repetido.
+Deno.test("F5 recusas da F2 rodada 2: OS que junta outras e trava de concorrência viram uma linha ⚠️", async () => {
+  const casos: Array<[string, string]> = [
+    ["A OS-00140 junta outras OS: para cancelar um item, desagrupe antes.", "A OS-00140 junta outras OS: para cancelar um item, desagrupe antes"],
+    [
+      "Alguém está mexendo nos itens de OS-00140 agora. Tente de novo em instantes (nada foi alterado).",
+      "Alguém está mexendo nos itens de OS-00140 agora. Tente de novo em instantes",
+    ],
+  ];
+  for (const [frase, limpa] of casos) {
+    const b = banco(undefined, {}, frase);
+    const r = await executarChamadaDeTool({ name: tool.name, input: { service_order_id: OS, itens: [P1] } }, aVista(tool, b.db));
+    assertEquals(r.toolResult, { error: `Não dá para cancelar: ${limpa}. Nada foi alterado.`, nada_registrado: true });
+    assertEquals(b.tabelas.ai_operator_pending_actions, []);
+    const resumo = await resumirCancelamentoDeItem(b.db, { service_order_id: OS, itens: [P1] }, "dono-1");
+    assertEquals(resumo, `⚠️ Não dá para cancelar: ${limpa}. Nada foi alterado.`);
+    assert(resumoQueRecusa(tool.name, resumo));
+    // no "sim" (a trava pegou na hora de gravar): a mesma frase, com "nada foi alterado" uma vez só
+    const retrato = { acao: "cancelar", itens: [P1], hash: "h" };
+    const g = await tool.execute({ service_order_id: OS, itens: [P1], _retrato: retrato }, ctxDe(b.db)) as { error: string };
+    assertEquals(g.error, `Nada foi alterado: ${limpa}.`);
+  }
+});
+
 Deno.test("F5 mesma OS: um pedido novo substitui o cartão que esperava; outra OS fica guardada", () => {
   const a = { action_name: tool.name, payload: { service_order_id: OS, itens: [P1] } };
   const b = { action_name: tool.name, payload: { service_order_id: OS, itens: [P1, S3] } };
