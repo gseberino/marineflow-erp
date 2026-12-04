@@ -152,6 +152,7 @@ import { ServicesSection } from './service-order/services-section';
 import { TravelDialog } from './service-order/travel-dialog';
 import { FinancialSection } from './service-order/financial-section';
 import { textoDaRevisao, useRevisaoDoDocumento } from '@/hooks/use-revisao-do-documento';
+import { clienteJaViuODocumento } from '@/lib/item-cancelado';
 export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const navigate = useNavigate();
   const { t, formatCurrency, formatDateTime, formatDate } = useI18n();
@@ -1937,6 +1938,8 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const validTransitions = STATUS_TRANSITIONS[currentStatus] || [];
   const marina = marinas?.find((m) => m.id === form.marina_id);
   const isLocked = currentStatus === 'invoiced' || currentStatus === 'cancelled';
+  // Item cancelado (F4): o cliente já recebeu este documento? O "Excluir" de um item lembra que recusa é Cancelar.
+  const clienteViuODocumento = !isNew && clienteJaViuODocumento(orderData as any, situacaoDaRevisao);
 
   /* Agrupar / desagrupar. As condições olham o registro SALVO (orderData), não a tela: é ele que
      o banco vai ler. A origem de um agrupamento fica cancelada (isLocked acima trava a edição). */
@@ -2713,6 +2716,10 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
       <ServicesSection
         isNew={isNew}
         orderId={orderId}
+        statusDaOS={orderData?.status ?? null}
+        isLocked={isLocked}
+        mergedIntoId={orderData?.merged_into_id ?? null}
+        clienteViuODocumento={clienteViuODocumento}
         services={services}
         soServices={soServices}
         appUsers={appUsers}
@@ -2757,6 +2764,10 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
       <PartsSection
         isNew={isNew}
         orderId={orderId}
+        statusDaOS={orderData?.status ?? null}
+        isLocked={isLocked}
+        mergedIntoId={orderData?.merged_into_id ?? null}
+        clienteViuODocumento={clienteViuODocumento}
         orderData={orderData}
         parts={parts}
         products={products}
