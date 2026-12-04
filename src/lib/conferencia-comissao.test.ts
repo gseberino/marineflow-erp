@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  codigoDaLinha, montarFolhaConferenciaHtml, observacaoDaLinha, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
+  codigoDaLinha, linkDaComissaoDaOs, mesEmBrasilia, montarFolhaConferenciaHtml, observacaoDaLinha, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
   type FolhaComissao, type ResumoComissao,
 } from './conferencia-comissao';
 import { FAIXAS_DA_OPEN_SANS_DO_SERVIDOR } from '../../supabase/functions/_shared/pdf/open-sans-faixas';
@@ -60,6 +60,17 @@ describe('conferência da comissão por serviço', () => {
     const html = montarFolhaConferenciaHtml({ folha, empresa: { nome: 'HBR' }, geradoEm: AGORA });
     expect(html).toContain('<div class="sub">Instalou e testou</div>');
     expect(html).not.toContain('lítio: Instalou');
+  });
+
+  it('botão Comissão da OS: lista pela OS, folha no mês da saída em Brasília, responsável só quando é um', () => {
+    expect(mesEmBrasilia('2026-12-01T01:30:00Z')).toBe('2026-11');
+    expect(mesEmBrasilia('2026-12-01T03:30:00Z')).toBe('2026-12');
+    expect(mesEmBrasilia('lixo')).toBeNull();
+    expect(linkDaComissaoDaOs({ numero: 'OS-00129', saidaEm: '2026-11-10T15:00:00Z', responsaveis: ['p1', null, 'p1'] }))
+      .toBe('/v2/financial/payables/comissoes?os=OS-00129&mes=2026-11&quem=p1');
+    expect(linkDaComissaoDaOs({ numero: 'OS-00129', saidaEm: null, responsaveis: ['p1', 'p2'] }))
+      .toBe('/v2/financial/payables/comissoes?os=OS-00129');
+    expect(linkDaComissaoDaOs({ numero: null, saidaEm: null, responsaveis: [] })).toBe('/v2/financial/payables/comissoes');
   });
 
   it('código da linha e percentual', () => {

@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 
 const banco = vi.hoisted(() => ({
   contasAPagar: [] as Array<Record<string, unknown>>,
@@ -51,9 +52,11 @@ describe('PainelDeComissoes — descrição da conta a pagar sem "OS #" repetido
   it('aprovar grava "Comissão OS-00060 - Roberto"', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(
-      <QueryClientProvider client={qc}>
-        <PainelDeComissoes />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <PainelDeComissoes />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     const [aprovar] = await screen.findAllByRole('button', { name: /Aprovar/ });
     fireEvent.click(aprovar);

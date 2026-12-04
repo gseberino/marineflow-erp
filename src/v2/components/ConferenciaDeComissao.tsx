@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ClipboardList, Copy, Download, MessageCircle, Printer, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -34,8 +35,12 @@ export function ConferenciaDeComissao() {
   const { data: favorecidos } = usePayees(true);
   const comissionados = useMemo(() => (favorecidos ?? []).filter((f) => TIPOS_COM_COMISSAO.has(f.kind)), [favorecidos]);
   const meses = useMemo(() => mesesParaEscolher(hojeLocal()), []);
-  const [favorecidoId, setFavorecidoId] = useState<string | null>(null);
-  const [mes, setMes] = useState(meses[0]);
+  // Vindo do botão Comissão da OS (?mes=AAAA-MM&quem=<favorecido>): a folha já abre no mês da saída e no responsável.
+  const [params] = useSearchParams();
+  const [escolhaId, setFavorecidoId] = useState<string | null>(() => params.get('quem'));
+  const [mes, setMes] = useState(() => { const m = params.get('mes'); return m && meses.includes(m) ? m : meses[0]; });
+  // Quem chega pelo endereço e não está entre os comissionados (tipo de cadastro sem comissão) não fica escolhido.
+  const favorecidoId = comissionados.some((f) => f.id === escolhaId) ? escolhaId : null;
   const { de, ate } = intervaloDoMes(mes);
   const [lancando, setLancando] = useState(false);
   const [resumo, setResumo] = useState<ResumoComissao | null>(null);

@@ -2,7 +2,10 @@
 // erro de hook depois de return, que tsc e build não pegam) e o lançamento manda a linha certa ao banco.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { FolhaComissao } from '@/lib/conferencia-comissao';
+import { nomeDoMes, somarMes } from '@/lib/diarias';
+import { hojeLocal } from '@/lib/dia';
 
 const ctrl = vi.hoisted(() => ({
   carregando: true,
@@ -59,8 +62,23 @@ beforeEach(() => {
 });
 
 describe('ConferenciaDeComissao', () => {
+  it('vindo do botão Comissão da OS: abre no mês da saída e no responsável', () => {
+    const mes = somarMes(hojeLocal().slice(0, 7), -1);
+    render(<MemoryRouter initialEntries={[`/v2/financial/payables/comissoes?os=OS-00129&mes=${mes}&quem=p1`]}><ConferenciaDeComissao /></MemoryRouter>);
+    expect(screen.getByRole('combobox', { name: 'Comissionado' }).textContent).toContain('Alex Gonçalves');
+    expect(screen.getByRole('combobox', { name: 'Mês da conclusão' }).textContent).toContain(nomeDoMes(mes));
+    expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('responsável que não recebe comissão (fornecedor) ou mês fora da lista não ficam escolhidos', () => {
+    render(<MemoryRouter initialEntries={['/v2/financial/payables/comissoes?mes=1999-01&quem=f1']}><ConferenciaDeComissao /></MemoryRouter>);
+    expect(screen.getByRole('combobox', { name: 'Comissionado' }).textContent).not.toContain('Loja de Tintas');
+    expect(screen.getByRole('combobox', { name: 'Mês da conclusão' }).textContent).toContain(nomeDoMes(hojeLocal().slice(0, 7)));
+    expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('abre com os botões travados até escolher o comissionado', () => {
-    render(<ConferenciaDeComissao />);
+    render(<MemoryRouter><ConferenciaDeComissao /></MemoryRouter>);
     expect(screen.getByText('Folha de comissão do técnico')).toBeTruthy();
     expect((screen.getByRole('button', { name: /Imprimir folha/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(true);
