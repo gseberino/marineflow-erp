@@ -112,6 +112,12 @@ begin
           E'  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_bloqueio\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;\n',
           E'  v_bloqueio := private._agrupado_cancelado_depois(p_agrupado, v_grupo.criado_em);   -- F2: o helper único\n');
       end if;
+      -- Item cancelado, F2 rodada 3: a troca DECLARADA — antes do helper, a recusa definitiva "a porta mexeu nas contas
+      -- depois de agrupar" (lê private.itens_cancelados_retrato; na bancada, a tabela vem vazia pelo calço).
+      if position('teve item cancelado depois de agrupar e as contas foram refeitas' in v_novo) > 0 then
+        v_fonte := replace(v_fonte, E'  v_bloqueio := private._agrupado_cancelado_depois(p_agrupado, v_grupo.criado_em);   -- F2: o helper único\n',
+          E'  -- Item cancelado (F2, rodada 3): a porta cancelou item aqui DEPOIS de agrupar (mesmo que reativado) e o agrupar moveu\n  -- conta ou lançou saldo: as contas foram refeitas e não voltam certas às OS de origem — desagrupar fica impossível\n  -- (a G17 da porta só deixa cancelar quando o desagrupar já estava impedido; se o impedimento era passageiro, é aqui)\n  if (v_grupo.saldo_criado_id is not null\n      or exists (select 1 from public.os_agrupamento_movidos mv where mv.agrupamento_id = v_grupo.id and mv.tabela = ''receivables''))\n     and exists (select 1 from private.itens_cancelados_retrato x\n                  where x.service_order_id = p_agrupado and x.cancelado_em > v_grupo.criado_em) then\n    raise exception ''% teve item cancelado depois de agrupar e as contas foram refeitas: não dá mais para desagrupar (as contas não voltariam certas às OS de origem).'',\n      v_ag.service_order_number using errcode = ''22023'';\n  end if;\n  v_bloqueio := private._agrupado_cancelado_depois(p_agrupado, v_grupo.criado_em);   -- F2: o helper único\n');
+      end if;
     end if;
     perform pg_temp.ok(format('C1 %s: sem os blocos "-- PÓS-MERGE: (C)", é o corpo da fonte (com pelo menos um bloco)', v_nome),
       v_fonte is not null and position('-- PÓS-MERGE: (C)' in v_novo) > 0 and pg_temp.sem_blocos(v_novo) = v_fonte,

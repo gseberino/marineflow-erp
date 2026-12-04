@@ -282,6 +282,8 @@ export const FORA_DA_BANCADA = new Set([
  *     (schema private). Das que a bancada cobre, recria só _desagrupar_os_desfazer: a recusa da F1 passa a ler o helper único
  *     private._agrupado_cancelado_depois (o mesmo select, agora num lugar). O calço cria o schema private (vazio na bancada; nenhum teste
  *     da agenda o olha, procurado em 04/12), o helper (lê só a vitrine pública) e o CREATE OR REPLACE do desagrupar, sem a guarda de md5.
+ *     Desde a rodada 3 da revisão (04/12), o desagrupar também lê private.itens_cancelados_retrato (a porta mexeu nas contas depois de
+ *     agrupar): o calço cria essa tabela vazia, com a DDL tirada do arquivo da F1 (a bancada pula o resto da F1).
  */
 const pedacoDe = (sql, quem) => (inicio, fim, nome) => {
   const i = sql.indexOf(inicio);
@@ -301,8 +303,10 @@ export const CALCOS_DA_BANCADA = {
   },
   '20270305110000_item_cancelado_f2_porta.sql': (sql) => {
     const pedaco = pedacoDe(sql, 'da F2 do item cancelado');
+    const pedacoF1 = pedacoDe(ler(join(MIG, '20270304120000_item_cancelado_f1_banco.sql')), 'da F1 do item cancelado');
     return [
       'create schema if not exists private;',
+      pedacoF1('create table if not exists private.itens_cancelados_retrato (', '\n);', 'o retrato'),
       pedaco('create or replace function private._agrupado_cancelado_depois(', '$function$;', 'o helper _agrupado_cancelado_depois'),
       pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n\n;', '_desagrupar_os_desfazer'),
     ].join('\n');
