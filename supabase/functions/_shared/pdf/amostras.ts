@@ -163,3 +163,34 @@ export const OS_COM_PAGAMENTO: PDFData = {
   parts: [{ name: 'Bateria AGM 105 Ah', quantity: 4, unit_price: 1_000, line_total: 4_000 }],
   photos: [],
 };
+
+/**
+ * Item cancelado a pedido do cliente (F3, 04/12/2026): o ORCAMENTO com um serviço cancelado ENTRE os dois vivos (com
+ * desconto no item: não abre coluna nem soma) e uma peça cancelada no fim. Cancelados às 22h30 de Brasília do dia 25
+ * (01h30 UTC do dia 26): a nota tem de dizer "em 25/09/2026" em qualquer fuso. O motivo não existe aqui (IC-07).
+ */
+export const ORCAMENTO_COM_CANCELADO: PDFData = {
+  ...ORCAMENTO,
+  servicosCancelados: [
+    {
+      name: 'Troca do guincho de âncora', description: 'Retirado a pedido do cliente', billing_unit: 'unit', quantity: 1,
+      unit_price: 5_000, discount_amount: 50, line_total: 4_950, cancelado_em: '2026-09-26T01:30:00.000Z', depoisDe: 1,
+    },
+  ],
+  pecasCanceladas: [
+    { name: 'Guincho 1000 W', sku: 'GUI-1000', quantity: 1, unit_price: 7_500, line_total: 7_500, cancelado_em: '2026-09-26T01:30:00.000Z', depoisDe: 2 },
+  ],
+};
+
+/**
+ * A seção de serviços INTEIRA cancelada (F3): sem serviço vivo, a tabela ainda sai — com a linha riscada e a nota —,
+ * mas sem linha de total; o quadro de valores fica sem a linha "Serviços" (data.services vazio).
+ */
+export const SECAO_INTEIRA_CANCELADA: PDFData = {
+  ...OS_COM_PAGAMENTO,
+  serviceOrder: { ...OS_COM_PAGAMENTO.serviceOrder, labor_cost_total: 0, grand_total: 4_000 },
+  services: [],
+  servicosCancelados: [
+    { name: 'Troca de baterias', billing_unit: 'unit', quantity: 1, unit_price: 1_000, line_total: 1_000, cancelado_em: '2026-09-20T15:00:00.000Z', depoisDe: 0 },
+  ],
+};

@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { despesasDoCliente, faltaAColunaDoComprovante, seletorSemOrigem } from "./dados.ts";
+import { despesasDoCliente, faltaAColunaDoComprovante, linhasDoDocumento, seletorSemOrigem } from "./dados.ts";
 import { DESPESA_PUBLICA } from "./colunas-publicas.ts";
 
 /* O documento do cliente (PDF, portal, anexo do WhatsApp) — ajustes do dono, 11/10/2026: o que foi
@@ -51,4 +51,44 @@ Deno.test("as leituras do PDF: sem a coluna origem_codigo (migration ainda não 
   const fonte = Deno.readTextFileSync(new URL("./dados.ts", import.meta.url));
   // só a leitura interna tenta de novo (a pública nunca pede a coluna)
   assertStringIncludes(fonte, "soPrimeiro.error && !opcoes.publico && faltaAColunaDoComprovante(soPrimeiro.error)");
+});
+
+// ═══ Item cancelado (F3, 04/12/2026): a montagem das linhas ═══════════════════════════════════════════════════════════
+
+const viva = (id: string, created_at: string, nome: string) => ({
+  id, created_at, name_snapshot: nome, quantity: 1, unit_price_snapshot: 100, line_total: 100,
+});
+const cancelada = (id: string, tipo: "servico" | "peca", ordem_em: string, nome: string, extra: Record<string, unknown> = {}) => ({
+  id, tipo, ordem_em, nome, quantidade: 1, preco_unitario: 300, total: 300, cancelado_em: "2026-12-01T13:00:00Z",
+  motivo: "MOTIVO-SECRETO", cancelado_por: "u-1", cancelado_via: "tela", ...extra,
+});
+
+Deno.test("linhasDoDocumento: sem cancelado, a ordem é a do embutido e as chaves dos cancelados nem existem", () => {
+  const r = linhasDoDocumento(
+    [viva("b", "2026-12-01T10:00:00Z", "B"), viva("a", "2026-12-01T09:00:00Z", "A")],
+    [],
+    [],
+  );
+  assertEquals(r.services.map((s) => s.name), ["B", "A"]);
+  assertEquals(Object.keys(r).sort(), ["parts", "services"]);
+  assertEquals(Object.keys(linhasDoDocumento(null, null, null)).sort(), ["parts", "services"]);
+});
+
+Deno.test("linhasDoDocumento: o cancelado sai no lugar (depoisDe), os vivos em created_at, id, e sem o motivo (IC-07)", () => {
+  const r = linhasDoDocumento(
+    [viva("c", "2026-12-01T11:00:00Z", "C"), viva("a", "2026-12-01T09:00:00Z", "A")],
+    [],
+    [
+      cancelada("x", "servico", "2026-12-01T10:00:00Z", "X (entre A e C)"),
+      cancelada("y", "servico", "2026-12-01T12:00:00Z", "Y (no fim)"),
+      cancelada("z", "peca", "2026-12-01T08:00:00Z", "Z", { sku: "SKU-Z", imagem_url: "https://x/z.png" }),
+    ],
+  );
+  assertEquals(r.services.map((s) => s.name), ["A", "C"]);
+  assertEquals(r.servicosCancelados?.map((c) => [c.name, c.depoisDe]), [["X (entre A e C)", 1], ["Y (no fim)", 2]]);
+  assertEquals(r.pecasCanceladas?.map((c) => [c.name, c.sku, c.depoisDe]), [["Z", "SKU-Z", 0]]);
+  assertEquals(r.servicosCancelados?.[0].line_total, 300);
+  const texto = JSON.stringify(r);
+  assert(!texto.includes("MOTIVO-SECRETO"), "o motivo nunca chega ao documento");
+  assert(!texto.includes("cancelado_por") && !texto.includes("cancelado_via"));
 });

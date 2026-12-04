@@ -63,6 +63,65 @@ export function numerarLinhas<T>(linhas: readonly T[]): Array<T & { numero: numb
   return linhas.map((l, i) => ({ ...l, numero: i + 1 }));
 }
 
+// ═══ Item cancelado (F3, 04/12/2026): o número não anda ═══════════════════════════════════════════
+//
+// A linha cancelada sai de service_order_services e vai para a vitrine service_order_itens_cancelados com o
+// `created_at` original em `ordem_em`. O número de um serviço é a posição entre VIVOS e CANCELADOS juntos, na ordem
+// canônica: cancelar o 2 não transforma o 3 em 2 — o papel, a via e o "serviço 3" do WhatsApp continuam iguais
+// (IC-05). Sem cancelado nenhum, numerar daqui é exatamente `numerarLinhas`.
+
+/** O mínimo de uma linha da vitrine para entrar na ordem: `ordem_em` é o `created_at` que ela tinha viva. */
+export interface LinhaCanceladaOrdenavel {
+  id?: string | null;
+  ordem_em?: string | null;
+}
+
+/** A linha da vitrine vista como linha ordenável (`ordem_em` no lugar de `created_at`). */
+function comoOrdenavel(c: LinhaCanceladaOrdenavel): LinhaOrdenavel {
+  return { id: c.id, created_at: c.ordem_em };
+}
+
+export type LinhaIntercalada<V, C> = { cancelado: false; linha: V } | { cancelado: true; linha: C };
+
+/**
+ * Vivos e cancelados numa lista só, na ordem canônica. Os dois já chegam ordenados (quem lê do banco ordena: vivos por
+ * `created_at, id`, cancelados por `ordem_em, id`); aqui só intercala — cada cancelada entra antes da 1ª viva que
+ * compara maior. Empate total: a viva primeiro.
+ */
+export function intercalarCancelados<V extends LinhaOrdenavel, C extends LinhaCanceladaOrdenavel>(
+  vivos: readonly V[],
+  cancelados: readonly C[],
+): Array<LinhaIntercalada<V, C>> {
+  const saida: Array<LinhaIntercalada<V, C>> = [];
+  let i = 0;
+  let j = 0;
+  while (i < vivos.length || j < cancelados.length) {
+    if (j >= cancelados.length) saida.push({ cancelado: false, linha: vivos[i++] });
+    else if (i >= vivos.length) saida.push({ cancelado: true, linha: cancelados[j++] });
+    else if (compararLinhas(comoOrdenavel(cancelados[j]), vivos[i]) < 0) saida.push({ cancelado: true, linha: cancelados[j++] });
+    else saida.push({ cancelado: false, linha: vivos[i++] });
+  }
+  return saida;
+}
+
+/**
+ * O número fixo: vivos e cancelados numerados juntos (1, 2, 3…) e devolvidos separados. Sem cancelado nenhum,
+ * `vivos` sai idêntico a `numerarLinhas(vivos)` e `cancelados` vazio.
+ */
+export function numerarComCancelados<V extends LinhaOrdenavel, C extends LinhaCanceladaOrdenavel>(
+  vivos: readonly V[],
+  cancelados: readonly C[] | null | undefined,
+): { vivos: Array<V & { numero: number }>; cancelados: Array<C & { numero: number }> } {
+  if (!cancelados?.length) return { vivos: numerarLinhas(vivos), cancelados: [] };
+  const v: Array<V & { numero: number }> = [];
+  const c: Array<C & { numero: number }> = [];
+  intercalarCancelados(vivos, cancelados).forEach((x, k) => {
+    if (x.cancelado) c.push({ ...x.linha, numero: k + 1 });
+    else v.push({ ...x.linha, numero: k + 1 });
+  });
+  return { vivos: v, cancelados: c };
+}
+
 /**
  * `n` instantes em sequência depois de `base` (base + 1 ms, base + 2 ms…), para gravar várias linhas num INSERT só
  * sem empatar (o precedente é `_agrupar_os_montar`: `v_ts + interval '1 millisecond'`). `base` = o `created_at` da OS

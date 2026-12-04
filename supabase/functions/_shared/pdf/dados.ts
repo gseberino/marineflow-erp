@@ -4,11 +4,12 @@
  * Mora em _shared para o assistente do WhatsApp (Edge Function) montar o documento
  * exatamente como a tela monta. src/hooks/use-pdf.ts delega para cá.
  */
-import type { PDFData } from './documento.ts';
+import type { PDFData, PecaCanceladaDoPDF, ServicoCanceladoDoPDF } from './documento.ts';
 import {
   OS_PUBLICA, CLIENTE_PUBLICO, VEICULO_PUBLICO, MARINA_PUBLICA, LINHA_SERVICO_PUBLICA,
-  PECA_PUBLICA, PRODUTO_PUBLICO, DESPESA_PUBLICA,
+  PECA_PUBLICA, PRODUTO_PUBLICO, DESPESA_PUBLICA, ITEM_CANCELADO_PUBLICO,
 } from './colunas-publicas.ts';
+import { intercalarCancelados, ordenarLinhas } from '../linhas-da-os.ts';
 
 /**
  * O mínimo que a montagem precisa de um cliente do banco: `.from(tabela)`.
@@ -170,6 +171,97 @@ export function parcelasProprias(so: any): any[] | null {
   return Array.isArray(p) && p.length > 0 ? p : null;
 }
 
+// deno-lint-ignore no-explicit-any
+type Linha = any;
+
+const servicoDoPDF = (s: Linha): PDFData['services'][number] => ({
+  name: s.name_snapshot || s.services?.name || '—',
+  description: s.description_snapshot ?? undefined,
+  billing_unit: s.billing_unit_snapshot || 'unit',
+  quantity: s.quantity || 1,
+  unit_price: s.unit_price_snapshot || 0,
+  line_total: s.line_total || 0,
+  // O desconto do item (R$ é a fonte da verdade; line_total já sai líquido dele). Até
+  // 14/11/2026 a consulta trazia as duas colunas e o mapeamento as descartava: a linha
+  // dizia "2 × R$ 500 = R$ 900" sem mostrar de onde saíram os R$ 100.
+  discount_amount: Number(s.discount_amount) || 0,
+  discount_pct: Number(s.discount_pct) || 0,
+});
+
+const pecaDoPDF = (p: Linha): PDFData['parts'][number] => ({
+  name: p.products?.name || '—',
+  sku: p.products?.sku ?? undefined,
+  quantity: p.quantity || 1,
+  unit_price: p.unit_sale_snapshot || 0,
+  line_total: p.line_total_sale || 0,
+  discount_amount: Number(p.discount_amount) || 0,
+  discount_pct: Number(p.discount_pct) || 0,
+  image_url: p.products?.image_url || null,
+});
+
+/**
+ * As linhas do documento, com os cancelados (F3 do item cancelado, 04/12/2026). Sem linha na vitrine
+ * (service_order_itens_cancelados), sai exatamente o de antes: os vivos na ordem em que o embutido os devolveu e sem
+ * as chaves dos cancelados. Com cancelado, os vivos saem na ordem canônica (`created_at, id`) e cada cancelado leva
+ * `depoisDe` — quantos vivos da mesma seção vêm antes dele pelo `ordem_em` —, para sair riscado no lugar em que
+ * estava. O motivo, quem cancelou e por onde nunca entram aqui (IC-07): o papel não os mostra.
+ */
+export function linhasDoDocumento(
+  servicosBrutos: Linha[] | null | undefined,
+  pecasBrutas: Linha[] | null | undefined,
+  canceladosBrutos: Linha[] | null | undefined,
+): Pick<PDFData, 'services' | 'parts' | 'servicosCancelados' | 'pecasCanceladas'> {
+  const servicos = servicosBrutos || [];
+  const pecas = pecasBrutas || [];
+  const cancelados = canceladosBrutos || [];
+  const csServ = cancelados.filter((c) => c.tipo === 'servico');
+  const csPeca = cancelados.filter((c) => c.tipo === 'peca');
+  if (!csServ.length && !csPeca.length) {
+    return { services: servicos.map(servicoDoPDF), parts: pecas.map(pecaDoPDF) };
+  }
+  const comLugar = (vivos: Linha[], doTipo: Linha[]) => {
+    let antes = 0;
+    const lugar = new Map<Linha, number>();
+    for (const x of intercalarCancelados(vivos, doTipo)) {
+      if (x.cancelado) lugar.set(x.linha, antes);
+      else antes++;
+    }
+    return lugar;
+  };
+  const vivosServ = ordenarLinhas(servicos);
+  const vivosPeca = ordenarLinhas(pecas);
+  const lugarServ = comLugar(vivosServ, csServ);
+  const lugarPeca = comLugar(vivosPeca, csPeca);
+  const base = (c: Linha) => ({
+    quantity: Number(c.quantidade) || 1,
+    unit_price: Number(c.preco_unitario) || 0,
+    line_total: Number(c.total) || 0,
+    discount_amount: Number(c.desconto_valor) || 0,
+    discount_pct: Number(c.desconto_pct) || 0,
+    cancelado_em: String(c.cancelado_em),
+  });
+  const servicosCancelados: ServicoCanceladoDoPDF[] = csServ.map((c) => ({
+    name: c.nome || '—',
+    description: c.descricao ?? undefined,
+    billing_unit: c.unidade || 'unit',
+    ...base(c),
+    depoisDe: lugarServ.get(c) ?? vivosServ.length,
+  }));
+  const pecasCanceladas: PecaCanceladaDoPDF[] = csPeca.map((c) => ({
+    name: c.nome || '—',
+    sku: c.sku ?? undefined,
+    image_url: c.imagem_url || null,
+    ...base(c),
+    depoisDe: lugarPeca.get(c) ?? vivosPeca.length,
+  }));
+  return {
+    services: vivosServ.map(servicoDoPDF),
+    parts: vivosPeca.map(pecaDoPDF),
+    ...(servicosCancelados.length ? { servicosCancelados } : {}),
+    ...(pecasCanceladas.length ? { pecasCanceladas } : {}),
+  };
+}
+
 export async function carregarPDFData(
   serviceOrderId: string,
   db: LeitorDoBanco,
@@ -219,7 +311,7 @@ export async function carregarPDFData(
     .select(sel)
     .eq('id', serviceOrderId)
     .single();
-  const [soPrimeiro, settingsRes, receivablesRes] = await Promise.all([
+  const [soPrimeiro, settingsRes, receivablesRes, canceladosRes] = await Promise.all([
     pedirOrdem(selecao),
     db.from('app_settings')
       .select('key, value'),
@@ -231,6 +323,13 @@ export async function carregarPDFData(
       .eq('service_order_id', serviceOrderId)
       .not('status', 'eq', 'cancelled')
       .order('due_date', { ascending: true }),
+    // Os itens cancelados a pedido do cliente (F3): saem riscados no lugar. O link do cliente pede só as colunas
+    // liberadas ao anônimo — nunca o motivo (IC-07).
+    db.from('service_order_itens_cancelados')
+      .select(opcoes.publico ? ITEM_CANCELADO_PUBLICO : '*')
+      .eq('service_order_id', serviceOrderId)
+      .order('ordem_em', { ascending: true })
+      .order('id', { ascending: true }),
   ]);
 
   const soRes = soPrimeiro.error && !opcoes.publico && faltaAColunaDoComprovante(soPrimeiro.error)
@@ -245,6 +344,8 @@ export async function carregarPDFData(
   // Sob o token do portal, política ausente FILTRA linha (não é erro) — nada muda lá.
   if (settingsRes.error) throw settingsRes.error;
   if (receivablesRes.error) throw receivablesRes.error;
+  // Vitrine falha = derruba (NOVO-lev-16): sem ela o documento sairia sem a linha riscada e com a nota faltando.
+  if (canceladosRes.error) throw canceladosRes.error;
   const so = soRes.data;
   const receivables: LinhaRecebivel[] = receivablesRes.data || [];
   const depositPaid = receivables
@@ -374,29 +475,11 @@ export async function carregarPDFData(
       name: (so.marinas as any).name || '—',
       city: (so.marinas as any).city ?? undefined,
     } : undefined,
-    services: ((so as any).service_order_services || []).map((s: any) => ({
-      name: s.name_snapshot || s.services?.name || '—',
-      description: s.description_snapshot ?? undefined,
-      billing_unit: s.billing_unit_snapshot || 'unit',
-      quantity: s.quantity || 1,
-      unit_price: s.unit_price_snapshot || 0,
-      line_total: s.line_total || 0,
-      // O desconto do item (R$ é a fonte da verdade; line_total já sai líquido dele). Até
-      // 14/11/2026 a consulta trazia as duas colunas e o mapeamento as descartava: a linha
-      // dizia "2 × R$ 500 = R$ 900" sem mostrar de onde saíram os R$ 100.
-      discount_amount: Number(s.discount_amount) || 0,
-      discount_pct: Number(s.discount_pct) || 0,
-    })),
-    parts: ((so as any).service_order_parts || []).map((p: any) => ({
-      name: p.products?.name || '—',
-      sku: p.products?.sku ?? undefined,
-      quantity: p.quantity || 1,
-      unit_price: p.unit_sale_snapshot || 0,
-      line_total: p.line_total_sale || 0,
-      discount_amount: Number(p.discount_amount) || 0,
-      discount_pct: Number(p.discount_pct) || 0,
-      image_url: p.products?.image_url || null,
-    })),
+    ...linhasDoDocumento(
+      (so as any).service_order_services,
+      (so as any).service_order_parts,
+      canceladosRes.data,
+    ),
     // Pagas pela empresa, menos a despesa interna que nasceu de comprovante (ajustes do dono, 11/10/2026).
     expenses: despesasDoCliente((so as any).service_order_expenses)
       .map((e: any) => ({

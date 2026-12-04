@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { buildHTMLDocument, DEFAULT_PDF_OPTIONS, type PDFData, type PDFOptions } from './pdf-generator';
 import {
   ORCAMENTO, ORCAMENTO_COM_PARCELAS, OS_COM_PAGAMENTO, VALIDADE_POR_DATA, AGORA,
+  ORCAMENTO_COM_CANCELADO, SECAO_INTEIRA_CANCELADA,
 } from '../../supabase/functions/_shared/pdf/amostras';
 
 /**
@@ -70,6 +71,36 @@ describe('o documento não depende do fuso de quem gera', () => {
     expect(parcelas).toContain('<td style="padding:6px 12px;">05/10/2026</td>'); // vencimento
     expect(parcelas).toContain('<td style="padding:6px 12px;">05/11/2026</td>');
     expect(parcelas).toContain('Válido até 10/10/2026');                        // validade por data
+  });
+});
+
+// Item cancelado (F3, 04/12/2026): a nota "cancelado em dd/mm/aaaa" também é data — cancelado às 22h30 de Brasília
+// do dia 25 (01h30 UTC do dia 26) sai "em 25/09/2026" em qualquer fuso, e o documento inteiro não depende dele.
+describe('item cancelado: o documento não depende do fuso de quem gera', () => {
+  const gerar = (dados: PDFData, opcoes: PDFOptions, fuso: string) => {
+    process.env.TZ = fuso;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(AGORA));
+    return buildHTMLDocument(dados, opcoes);
+  };
+  const casos: Array<[string, PDFData, PDFOptions]> = [
+    ['orçamento com cancelado', ORCAMENTO_COM_CANCELADO, { ...DEFAULT_PDF_OPTIONS, validity: { mode: 'days', days: 7 } }],
+    ['seção inteira cancelada', SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS }],
+    ['via de execução com cancelado', SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS, hideFinancials: true }],
+  ];
+  for (const [nome, dados, opcoes] of casos) {
+    it(`${nome}: igual nos quatro fusos`, () => {
+      const base = gerar(dados, opcoes, 'America/Sao_Paulo');
+      for (const fuso of FUSOS.slice(1)) {
+        vi.useRealTimers();
+        expect(gerar(dados, opcoes, fuso)).toBe(base);
+      }
+    });
+  }
+
+  it('a nota sai com o dia de Brasília', () => {
+    const html = gerar(ORCAMENTO_COM_CANCELADO, casos[0][2], 'UTC').replace(/ /g, ' ');
+    expect(html).toContain('1 item cancelado a pedido do cliente em 25/09/2026 (R$ 4.950,00) não entra no total.');
   });
 });
 

@@ -8,6 +8,8 @@ import {
   instantesEmSequencia,
   linhaDitaForaDoNome,
   numeroDito,
+  intercalarCancelados,
+  numerarComCancelados,
   numerarLinhas,
   ordenarLinhas,
   ordinalDito,
@@ -256,4 +258,39 @@ Deno.test("comecaComAsPalavras: começo de palavra com 4 letras ou mais; curta s
   assertEquals(comecaComAsPalavras("Cabos 6 mm", "6"), false);
   assertEquals(comecaComAsPalavras("Cabos 6 mm", "pintura"), false);
   assertEquals(comecaComAsPalavras("Cabos 6 mm", ""), false);
+});
+
+// ═══ Item cancelado (F3, 04/12/2026): o número não anda ═══════════════════════════════════════════════════════════════
+
+const VIVOS = [
+  { id: "a", created_at: "2026-12-01T09:00:00Z", nome: "A" },
+  { id: "c", created_at: "2026-12-01T11:00:00Z", nome: "C" },
+  { id: "d", created_at: "2026-12-01T12:00:00Z", nome: "D" },
+];
+
+Deno.test("numerarComCancelados: sem cancelado é exatamente numerarLinhas", () => {
+  assertEquals(numerarComCancelados(VIVOS, []), { vivos: numerarLinhas(VIVOS), cancelados: [] });
+  assertEquals(numerarComCancelados(VIVOS, null), { vivos: numerarLinhas(VIVOS), cancelados: [] });
+});
+
+Deno.test("numerarComCancelados: cancelar o 2 não transforma o 3 em 2 (IC-05)", () => {
+  const r = numerarComCancelados(VIVOS, [{ id: "b", ordem_em: "2026-12-01T10:00:00Z", nome: "B" }]);
+  assertEquals(r.vivos.map((l) => [l.nome, l.numero]), [["A", 1], ["C", 3], ["D", 4]]);
+  assertEquals(r.cancelados.map((l) => [l.nome, l.numero]), [["B", 2]]);
+});
+
+Deno.test("numerarComCancelados: cancelado no começo e no fim; empate total = o vivo primeiro", () => {
+  const r = numerarComCancelados(VIVOS, [
+    { id: "0", ordem_em: "2026-12-01T08:00:00Z", nome: "antes" },
+    { id: "z", ordem_em: "2026-12-01T13:00:00Z", nome: "depois" },
+    { id: "a", ordem_em: "2026-12-01T09:00:00Z", nome: "empate com A" },
+  ].sort((x, y) => (x.ordem_em < y.ordem_em ? -1 : x.ordem_em > y.ordem_em ? 1 : 0)));
+  assertEquals(r.cancelados.map((l) => [l.nome, l.numero]), [["antes", 1], ["empate com A", 3], ["depois", 6]]);
+  assertEquals(r.vivos.map((l) => l.numero), [2, 4, 5]);
+});
+
+Deno.test("intercalarCancelados: a ordem é a do papel (created_at do vivo × ordem_em do cancelado, depois id)", () => {
+  const x = intercalarCancelados(VIVOS, [{ id: "b", ordem_em: "2026-12-01T11:00:00Z" }]);
+  // mesmo instante do C: desempata pelo id ("b" < "c")
+  assertEquals(x.map((i) => (i.cancelado ? "x:" + i.linha.id : i.linha.id)), ["a", "x:b", "c", "d"]);
 });

@@ -413,6 +413,13 @@ export type PDFData = {
     discount_pct?: number;
     image_url?: string | null;
   }>;
+  /**
+   * Itens cancelados a pedido do cliente (F3 do item cancelado, 04/12/2026): FORA de services/parts, que continuam só
+   * com os vivos — a fatura, o recibo, o quadro de valores e a soma das tabelas não os veem. Ausente ou vazio: o
+   * documento sai byte a byte como antes. Cada um sai riscado NO LUGAR em que estava (decisão IC-01, A1).
+   */
+  servicosCancelados?: ServicoCanceladoDoPDF[];
+  pecasCanceladas?: PecaCanceladaDoPDF[];
   expenses?: Array<{
     category: string;
     description: string;
@@ -439,6 +446,15 @@ export type PDFData = {
   terms?: string;
   photos?: string[];
 };
+
+/**
+ * O que um item cancelado traz além de um item vivo: quando foi cancelado (a nota "… em dd/mm/aaaa") e ONDE estava —
+ * `depoisDe` = quantos itens VIVOS da mesma seção vêm antes dele na ordem canônica (`created_at, id`; o dele é o
+ * `ordem_em` da vitrine). O motivo não está aqui de propósito: nunca vai ao papel (IC-07).
+ */
+export type CanceladoNoPDF = { cancelado_em: string; depoisDe: number };
+export type ServicoCanceladoDoPDF = PDFData['services'][number] & CanceladoNoPDF;
+export type PecaCanceladaDoPDF = PDFData['parts'][number] & CanceladoNoPDF;
 
 /**
  * A unidade do documento (barco, motorhome, trailer…) no formato da regra única de
@@ -1143,6 +1159,79 @@ export function linhaDeTotalDaTabela(
     </tr>`;
 }
 
+// ═══ Item cancelado a pedido do cliente (F3, 04/12/2026 — o desenho A1 do protótipo de 27/11) ═══════════════════════
+// Tudo em estilo INLINE na linha, como o resto da tabela: o CSS do pageWrapper não muda, e sem item cancelado o
+// documento sai byte a byte igual (as três referências de __referencia__ são a prova).
+
+/**
+ * O cinza do item cancelado: o mais claro que a vigia de cor aceita (luminância 0,0648; o limite é a do azul #274A6D
+ * + 0,001). É só reforço: o significado está no risco, na palavra CANCELADO e no total sem ele.
+ */
+export const COR_DO_CANCELADO = '#484848';
+
+const RISCO = 'text-decoration:line-through;';
+
+/**
+ * O selo em TEXTO, FORA do trecho riscado. inline-block: o text-decoration do pai não se propaga para ele (não sai
+ * riscado). Borda, não fundo: a borda sai no modo rascunho da impressora, fundo claro some. currentColor: a cor da linha.
+ */
+export const SELO_CANCELADO =
+  '<span style="display:inline-block;margin-left:6px;padding:0 5px;border:1px solid currentColor;border-radius:3px;' +
+  'font-size:7.5px;font-weight:700;letter-spacing:0.05em;line-height:1.6;vertical-align:1px;white-space:nowrap;">CANCELADO</span>';
+
+/** Valor do cancelado: riscado à mostra, na cor do cancelado. */
+function celulaDeValorCancelado(valor: number, negrito = false): string {
+  return `<td style="text-align:right;white-space:nowrap;color:${COR_DO_CANCELADO};${negrito ? 'font-weight:600;' : ''}${RISCO}">${fmtCurrency(valor)}</td>`;
+}
+
+/** Desconto do cancelado: na cor do riscado, nunca no vermelho #B91C1C (que no documento é desconto concedido). */
+function celulaDeDescontoCancelado(item: { discount_amount?: number | null }): string {
+  const desconto = descontoDoItem(item);
+  if (desconto <= 0) return `<td style="text-align:right;color:${COR_DO_CANCELADO};">—</td>`;
+  return `<td style="text-align:right;white-space:nowrap;color:${COR_DO_CANCELADO};${RISCO}">− ${fmtCurrency(desconto)}</td>`;
+}
+
+/**
+ * Embaixo da tabela (IC-01): "1 item cancelado a pedido do cliente em 26/11/2026 (R$ 4.950,00) não entra no total." —
+ * sem o valor quando a seção não mostra valor; na via de execução, "…: não executar.". Sem cancelado, nada.
+ */
+export function notaDosCancelados(
+  cancelados: ReadonlyArray<{ line_total: number; cancelado_em: string }>,
+  comValor: boolean,
+  semValores: boolean,
+): string {
+  if (cancelados.length === 0) return '';
+  const n = cancelados.length;
+  const dias = [...new Set(cancelados.map((c) => dataBR(c.cancelado_em)))];
+  const quando = dias.length === 1 ? ` em ${dias[0]}` : '';
+  const quantos = n === 1 ? '1 item cancelado' : `${n} itens cancelados`;
+  const soma = arred2(cancelados.reduce((s, i) => s + (Number(i.line_total) || 0), 0));
+  const texto = semValores
+    ? `${quantos} a pedido do cliente${quando}: não executar.`
+    : `${quantos} a pedido do cliente${quando}${comValor ? ` (${fmtCurrency(soma)})` : ''} ${n === 1 ? 'não entra' : 'não entram'} no total.`;
+  return `<div style="margin:-10px 0 16px;padding:0 12px;font-size:9px;color:var(--pdf-text-muted);">${texto}</div>`;
+}
+
+/**
+ * As linhas da tabela com os cancelados no lugar: antes do vivo de índice k saem os cancelados com `depoisDe === k`;
+ * o que passar do fim sai no fim. Sem cancelado, é o mesmo `vivos.map(...).join('')` de sempre.
+ */
+function linhasComCancelados<V, C extends { depoisDe: number }>(
+  vivos: readonly V[],
+  cancelados: readonly C[],
+  linhaViva: (v: V) => string,
+  linhaCancelada: (c: C) => string,
+): string {
+  if (cancelados.length === 0) return vivos.map(linhaViva).join('');
+  const lugar = (c: C) => Math.min(Math.max(0, Math.trunc(Number(c.depoisDe) || 0)), vivos.length);
+  const partes: string[] = [];
+  for (let k = 0; k <= vivos.length; k++) {
+    for (const c of cancelados) if (lugar(c) === k) partes.push(linhaCancelada(c));
+    if (k < vivos.length) partes.push(linhaViva(vivos[k]));
+  }
+  return partes.join('');
+}
+
 /**
  * As linhas do quadro de valores (acima do VALOR TOTAL) e a frase de descontos concedidos,
  * para orçamento, OS e fatura. As seções de serviço e peça saem pelo total JÁ com o desconto
@@ -1262,7 +1351,12 @@ export function buildOrderHTML(data: PDFData, options: PDFOptions): string {
   const colServico = itemColumnWidths(colunasServico.unitario, colunasServico.total, colunasServico.desconto);
   const colPeca = itemColumnWidths(colunasPeca.unitario, colunasPeca.total, colunasPeca.desconto);
 
-  const serviceRows = data.services.map(s => `
+  // Item cancelado (F3): os vivos continuam em data.services/data.parts; os cancelados vêm à parte e só desenham a
+  // linha riscada e a nota. A coluna Desconto e as somas seguem só os vivos (desconto só no cancelado não abre coluna).
+  const servicosCancelados = data.servicosCancelados ?? [];
+  const pecasCanceladas = data.pecasCanceladas ?? [];
+
+  const linhaDeServico = (s: PDFData['services'][number]) => `
     <tr>
       <td style="font-weight:600;">${esc(s.name)}${s.description ? `<div style="font-weight:400;color:var(--pdf-text-muted);font-size:9px;margin-top:2px;">${esc(s.description)}</div>` : ''}</td>
       <td style="text-align:center;">${s.quantity} ${esc(billingUnitLabel(s.billing_unit, s.quantity))}</td>
@@ -1270,28 +1364,56 @@ export function buildOrderHTML(data: PDFData, options: PDFOptions): string {
       ${colunasServico.desconto ? celulaDeDesconto(s) : ''}
       ${colunasServico.total ? `<td style="text-align:right;font-weight:600;white-space:nowrap;">${fmtCurrency(s.line_total)}</td>` : ''}
     </tr>
-  `).join('');
+  `;
+  // A linha cancelada: nome, descrição e quantidade riscados; o selo fora do risco; valores riscados. Na via de
+  // execução não há coluna de valor: sai o nome riscado e o selo.
+  const linhaDeServicoCancelado = (s: ServicoCanceladoDoPDF) => `
+    <tr>
+      <td style="font-weight:600;color:${COR_DO_CANCELADO};"><span style="${RISCO}">${esc(s.name)}</span>${SELO_CANCELADO}${s.description ? `<div style="font-weight:400;font-size:9px;margin-top:2px;${RISCO}">${esc(s.description)}</div>` : ''}</td>
+      <td style="text-align:center;color:${COR_DO_CANCELADO};${RISCO}">${s.quantity} ${esc(billingUnitLabel(s.billing_unit, s.quantity))}</td>
+      ${colunasServico.unitario ? celulaDeValorCancelado(unitarioImpresso(s, mostraDesconto)) : ''}
+      ${colunasServico.desconto ? celulaDeDescontoCancelado(s) : ''}
+      ${colunasServico.total ? celulaDeValorCancelado(s.line_total, true) : ''}
+    </tr>
+  `;
+  const serviceRows = linhasComCancelados(data.services, servicosCancelados, linhaDeServico, linhaDeServicoCancelado);
   // A última linha de cada tabela: total e soma dos descontos. Com um item só e sem desconto ela
-  // repetiria a linha de cima, então fica de fora.
-  const totalDosServicos = data.services.length > 1 || colunasServico.desconto
+  // repetiria a linha de cima, então fica de fora. Com cancelado, a condição conta a linha riscada (1 vivo + 1
+  // cancelado mostra o total: é ele que diz que o cancelado ficou de fora); a SOMA é só dos vivos. Sem vivo, não há total.
+  const totalDosServicos = data.services.length > 0 && (data.services.length + servicosCancelados.length > 1 || colunasServico.desconto)
     ? linhaDeTotalDaTabela('Total dos serviços', data.services, colunasServico)
     : '';
-  const totalDasPecas = data.parts.length > 1 || colunasPeca.desconto
+  const totalDasPecas = data.parts.length > 0 && (data.parts.length + pecasCanceladas.length > 1 || colunasPeca.desconto)
     ? linhaDeTotalDaTabela('Total das peças e materiais', data.parts, colunasPeca)
     : '';
+  const notaServicos = notaDosCancelados(servicosCancelados, colunasServico.total, semValores);
+  const notaPecas = notaDosCancelados(pecasCanceladas, colunasPeca.total, semValores);
 
-  const partsRows = data.parts.map(p => {
+  const celulaDaPeca = (p: PDFData['parts'][number], cancelado: boolean) => {
     const showImg = !!options.showProductImages && !!p.image_url;
-    const itemCell = showImg 
+    // No cancelado, nome e SKU riscados e o selo fora do risco.
+    const nome = cancelado
+      ? `<div style="font-weight:600;"><span style="${RISCO}">${esc(p.name)}</span>${SELO_CANCELADO}</div>`
+      : `<div style="font-weight:600;">${esc(p.name)}</div>`;
+    const sku = p.sku
+      ? (cancelado
+        ? `<div style="font-size:9px;${RISCO}">#${esc(p.sku)}</div>`
+        : `<div style="font-size:9px;color:var(--pdf-text-muted);">#${esc(p.sku)}</div>`)
+      : '';
+    return showImg
       ? `<div style="display:flex;align-items:center;gap:10px;">
            <img src="${esc(p.image_url!)}" style="width:40px;height:40px;object-fit:cover;border-radius:4px;border:1px solid var(--pdf-border);" crossorigin="anonymous" />
            <div>
-             <div style="font-weight:600;">${esc(p.name)}</div>
-             ${p.sku ? `<div style="font-size:9px;color:var(--pdf-text-muted);">#${esc(p.sku)}</div>` : ''}
+             ${nome}
+             ${sku}
            </div>
          </div>`
-      : `<div style="font-weight:600;">${esc(p.name)}</div>
-         ${p.sku ? `<div style="font-size:9px;color:var(--pdf-text-muted);">#${esc(p.sku)}</div>` : ''}`;
+      : `${nome}
+         ${sku}`;
+  };
+
+  const linhaDePeca = (p: PDFData['parts'][number]) => {
+    const itemCell = celulaDaPeca(p, false);
 
     return `
     <tr>
@@ -1301,7 +1423,17 @@ export function buildOrderHTML(data: PDFData, options: PDFOptions): string {
       ${colunasPeca.desconto ? celulaDeDesconto(p) : ''}
       ${colunasPeca.total ? `<td style="text-align:right;font-weight:600;white-space:nowrap;">${fmtCurrency(p.line_total)}</td>` : ''}
     </tr>
-  `;}).join('');
+  `;};
+  const linhaDePecaCancelada = (p: PecaCanceladaDoPDF) => `
+    <tr>
+      <td style="color:${COR_DO_CANCELADO};">${celulaDaPeca(p, true)}</td>
+      <td style="text-align:center;color:${COR_DO_CANCELADO};${RISCO}">${p.quantity}</td>
+      ${colunasPeca.unitario ? celulaDeValorCancelado(unitarioImpresso(p, mostraDesconto)) : ''}
+      ${colunasPeca.desconto ? celulaDeDescontoCancelado(p) : ''}
+      ${colunasPeca.total ? celulaDeValorCancelado(p.line_total, true) : ''}
+    </tr>
+  `;
+  const partsRows = linhasComCancelados(data.parts, pecasCanceladas, linhaDePeca, linhaDePecaCancelada);
 
   const photoGallery = (data.photos && data.photos.length > 0) ? `
     <div class="galeria" style="page-break-before: always; margin-top: 40px;">
@@ -1405,7 +1537,7 @@ ${(data.survey?.answers?.length || 0) > 0 ? `
   </div>` : ''}
 </div>` : ''}
 
-${data.services.length > 0 ? `
+${data.services.length + servicosCancelados.length > 0 ? `
 <div class="section-title">Cronograma de Serviços / Mão de Obra</div>
 <table>
   <thead>
@@ -1418,10 +1550,10 @@ ${data.services.length > 0 ? `
     </tr>
   </thead>
   <tbody>${serviceRows}${totalDosServicos}</tbody>
-</table>
+</table>${notaServicos}
 ` : ''}
 
-${data.parts.length > 0 ? `
+${data.parts.length + pecasCanceladas.length > 0 ? `
 <div class="section-title">Peças, Equipamentos e Materiais</div>
 <table>
   <thead>
@@ -1434,7 +1566,7 @@ ${data.parts.length > 0 ? `
     </tr>
   </thead>
   <tbody>${partsRows}${totalDasPecas}</tbody>
-</table>
+</table>${notaPecas}
 ` : ''}
 
 ${!isQuote && data.serviceOrder.technical_notes ? `

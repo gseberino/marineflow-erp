@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { dirname, fromFileUrl, join } from "https://deno.land/std@0.224.0/path/mod.ts";
 import { FakeTime } from "https://deno.land/std@0.224.0/testing/time.ts";
 import {
@@ -7,12 +7,21 @@ import {
   nomeReduzidoDoCliente,
   tituloParaImpressao,
   DEFAULT_PDF_OPTIONS,
+  SELO_CANCELADO,
   opcoesPadraoDoDocumento,
   type PDFOptions,
   ultimoDiaDaValidade,
   validadeDoOrcamento,
 } from "./documento.ts";
-import { AGORA, ORCAMENTO, ORCAMENTO_COM_PARCELAS, OS_COM_PAGAMENTO, VALIDADE_POR_DATA } from "./amostras.ts";
+import {
+  AGORA,
+  ORCAMENTO,
+  ORCAMENTO_COM_CANCELADO,
+  ORCAMENTO_COM_PARCELAS,
+  OS_COM_PAGAMENTO,
+  SECAO_INTEIRA_CANCELADA,
+  VALIDADE_POR_DATA,
+} from "./amostras.ts";
 
 // A metade Deno da paridade (a outra é src/lib/pdf-paridade-fuso.test.ts, no vitest).
 //
@@ -223,4 +232,81 @@ Deno.test("via reduzida desligada: o HTML é o mesmo, caractere por caractere", 
   } finally {
     tempo.restore();
   }
+});
+
+// ═══ Item cancelado a pedido do cliente (F3, 04/12/2026) ═══════════════════════════════════════════════════════════
+// Riscado no lugar (IC-01, A1), fora da soma, com a nota embaixo; na via de execução, "não executar" sem valor (IC-05).
+// Sem cancelado, nada muda — as três referências acima são a prova; aqui, o invariante: lista vazia = sem a chave.
+
+function gerar(data: Parameters<typeof buildOrderHTML>[0], opcoes: PDFOptions): string {
+  const tempo = new FakeTime(new Date(AGORA));
+  try {
+    return buildOrderHTML(data, opcoes);
+  } finally {
+    tempo.restore();
+  }
+}
+const OPCOES_DO_ORCAMENTO: PDFOptions = { ...DEFAULT_PDF_OPTIONS, validity: { mode: "days", days: 7 } };
+
+Deno.test("item cancelado: lista vazia sai byte a byte igual a sem a chave (as referências não mudam)", () => {
+  assertEquals(
+    gerar({ ...ORCAMENTO, servicosCancelados: [], pecasCanceladas: [] }, OPCOES_DO_ORCAMENTO),
+    ler("orcamento.html"),
+  );
+  assertEquals(gerar({ ...OS_COM_PAGAMENTO, servicosCancelados: [], pecasCanceladas: [] }, { ...DEFAULT_PDF_OPTIONS }), ler("os-com-pagamento.html"));
+});
+
+Deno.test("item cancelado: riscado NO LUGAR, com o selo fora do risco, e fora do total", () => {
+  const html = gerar(ORCAMENTO_COM_CANCELADO, { ...OPCOES_DO_ORCAMENTO, showDiscount: true });
+  const a = html.indexOf("Instalação elétrica");
+  const b = html.indexOf("Troca do guincho de âncora");
+  const c = html.indexOf("Comissionamento");
+  assert(a > 0 && a < b && b < c, "o serviço cancelado sai entre os dois vivos, onde estava");
+  assertStringIncludes(html, `<span style="text-decoration:line-through;">Troca do guincho de âncora</span>${SELO_CANCELADO}`);
+  // A soma da tabela é só dos vivos: 4.000 + 2.000.
+  // O R$ sai com espaço não separável (U+00A0): normaliza antes de procurar.
+  const texto = html.replace(/\u00a0/g, " ");
+  assert(/Total dos serviços<\/td>[\s\S]*?R\$ 6\.000,00/.test(texto), "Total dos serviços = R$ 6.000,00");
+  assert(/Total das peças e materiais<\/td>[\s\S]*?R\$ 13\.000,00/.test(texto), "Total das peças = R$ 13.000,00");
+  // O desconto do cancelado não abre a coluna Desconto (os vivos não têm desconto).
+  assert(!html.includes(">Desconto</th>"), "desconto só no cancelado não abre coluna");
+  // A nota, com a data de Brasília (01h30 UTC do dia 26 = 22h30 do dia 25) e o valor de cada seção.
+  assertStringIncludes(texto, "1 item cancelado a pedido do cliente em 25/09/2026 (R$ 4.950,00) não entra no total.");
+  assertStringIncludes(texto, "1 item cancelado a pedido do cliente em 25/09/2026 (R$ 7.500,00) não entra no total.");
+  assertStringIncludes(html, `<span style="text-decoration:line-through;">Guincho 1000 W</span>${SELO_CANCELADO}`);
+});
+
+Deno.test("item cancelado: seção inteira cancelada mostra a tabela riscada, sem linha de total", () => {
+  const html = gerar(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS });
+  assertStringIncludes(html, `<span style="text-decoration:line-through;">Troca de baterias</span>${SELO_CANCELADO}`);
+  assert(!html.includes("Total dos serviços"), "sem serviço vivo, não há total da seção");
+  assertStringIncludes(html, "1 item cancelado a pedido do cliente em 20/09/2026");
+});
+
+Deno.test("item cancelado: na via de execução, sem valor nenhum e \"não executar\"", () => {
+  const html = gerar(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS, hideFinancials: true });
+  assertStringIncludes(html, "1 item cancelado a pedido do cliente em 20/09/2026: não executar.");
+  const nota = html.slice(html.indexOf("1 item cancelado"), html.indexOf("não executar."));
+  assert(!nota.includes("R$"), "a nota da via de execução não tem valor");
+});
+
+Deno.test("item cancelado: nenhum style=\"…\" fecha antes da hora (aspas duplas dentro do atributo)", () => {
+  // O achado do protótipo: FONTE_DOS_TITULOS tem aspas duplas e, dentro de style="…", fechava o atributo — o resto do
+  // estilo virava lixo grudado ("…font-family:"Archivo", …"). Depois do fecha-aspas vem espaço, > ou / — nunca letra.
+  for (const html of [
+    gerar(ORCAMENTO_COM_CANCELADO, { ...OPCOES_DO_ORCAMENTO, showDiscount: true }),
+    gerar(ORCAMENTO_COM_CANCELADO, { ...OPCOES_DO_ORCAMENTO, showProductImages: true }),
+    gerar(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS }),
+    gerar(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS, hideFinancials: true }),
+  ]) {
+    assertEquals(html.match(/style="[^"]*"[A-Za-z]/g) ?? [], []);
+  }
+});
+
+Deno.test("item cancelado: o motivo nunca vai ao papel (IC-07)", () => {
+  const comMotivo = {
+    ...ORCAMENTO_COM_CANCELADO,
+    servicosCancelados: ORCAMENTO_COM_CANCELADO.servicosCancelados!.map((s) => ({ ...s, motivo: "MOTIVO-SECRETO" })),
+  };
+  assert(!gerar(comMotivo, OPCOES_DO_ORCAMENTO).includes("MOTIVO-SECRETO"));
 });

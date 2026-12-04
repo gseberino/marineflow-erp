@@ -46,6 +46,10 @@ export const COLUNAS_INTERNAS: Record<string, readonly string[]> = {
     'notes', 'receipt_url', 'receipt_storage_path', 'supplier_id', 'technician_user_id',
     'reimbursed', 'reimbursed_at', 'reimbursed_payment_id', 'linked_payable_id', 'created_by',
   ],
+  // A vitrine do item cancelado (F1, 20270304120000) nasce fechada e dá ao anônimo só as colunas de
+  // ITEM_CANCELADO_PUBLICO. O motivo NUNCA vai ao papel, ao link nem ao anônimo (IC-07); quem cancelou e por onde,
+  // também não. Fica fora da migration 20261001190104 (anterior a ela): o teste compara cada migration com a sua parte.
+  service_order_itens_cancelados: ['motivo', 'cancelado_por', 'cancelado_via', 'product_id', 'service_id'],
 };
 
 /**
@@ -58,8 +62,14 @@ export const CLIENTE_PUBLICO = 'id, name, cpf_cnpj, phone, email, address_line_1
 export const VEICULO_PUBLICO = 'id, name, asset_type, manufacturer, model, year, hull_id_or_registration';
 export const MARINA_PUBLICA = 'id, name, city';
 export const LINHA_SERVICO_PUBLICA =
-  'id, name_snapshot, description_snapshot, billing_unit_snapshot, quantity, unit_price_snapshot, line_total, discount_pct, discount_amount';
+  'id, created_at, name_snapshot, description_snapshot, billing_unit_snapshot, quantity, unit_price_snapshot, line_total, discount_pct, discount_amount';
 export const PECA_PUBLICA =
-  'id, quantity, unit_sale_snapshot, line_total_sale, discount_pct, discount_amount';
+  'id, created_at, quantity, unit_sale_snapshot, line_total_sale, discount_pct, discount_amount';
+/**
+ * A linha cancelada como o cliente a vê (F3 do item cancelado): o grant por coluna da F1 dá ao anônimo exatamente estas.
+ * `ordem_em` é o `created_at` que ela tinha viva — é o que a põe no mesmo lugar, riscada, sem mudar o número dos outros.
+ */
+export const ITEM_CANCELADO_PUBLICO =
+  'id, service_order_id, tipo, ordem_em, nome, descricao, sku, imagem_url, unidade, quantidade, preco_unitario, desconto_pct, desconto_valor, total, cancelado_em';
 export const PRODUTO_PUBLICO = 'name, sku, image_url';
 export const DESPESA_PUBLICA = 'category, description, amount, paid_by';

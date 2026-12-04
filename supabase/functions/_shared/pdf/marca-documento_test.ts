@@ -1,7 +1,15 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { FakeTime } from "https://deno.land/std@0.224.0/testing/time.ts";
 import { buildOrderHTML, comFontesDaMarca, DEFAULT_PDF_OPTIONS } from "./documento.ts";
-import { AGORA, ORCAMENTO, ORCAMENTO_COM_PARCELAS, OS_COM_PAGAMENTO, VALIDADE_POR_DATA } from "./amostras.ts";
+import {
+  AGORA,
+  ORCAMENTO,
+  ORCAMENTO_COM_CANCELADO,
+  ORCAMENTO_COM_PARCELAS,
+  OS_COM_PAGAMENTO,
+  SECAO_INTEIRA_CANCELADA,
+  VALIDADE_POR_DATA,
+} from "./amostras.ts";
 import { cssDasFontesDaMarca, FIO_EM_DEGRADE, FONTE_DO_TEXTO, FONTE_DOS_TITULOS, MARCA, SLOGAN } from "./marca.ts";
 import { FAIXAS_DA_OPEN_SANS_DO_SERVIDOR } from "./open-sans-faixas.ts";
 import { caracteresForaDaFonteDoServidor, coresDeTextoClarasDemais } from "./marca-documento-regras.ts";
@@ -21,6 +29,10 @@ function documentos(): string[] {
       buildOrderHTML(ORCAMENTO_COM_PARCELAS, { ...DEFAULT_PDF_OPTIONS, validity: VALIDADE_POR_DATA }),
       buildOrderHTML(OS_COM_PAGAMENTO, { ...DEFAULT_PDF_OPTIONS }),
       buildOrderHTML(OS_COM_PAGAMENTO, { ...DEFAULT_PDF_OPTIONS, hideFinancials: true }),
+      // Item cancelado (F3, 04/12/2026): o cinza #484848 do riscado, o selo e a nota passam pelas mesmas vigias.
+      buildOrderHTML(ORCAMENTO_COM_CANCELADO, { ...DEFAULT_PDF_OPTIONS, validity: { mode: "days", days: 7 }, showDiscount: true }),
+      buildOrderHTML(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS }),
+      buildOrderHTML(SECAO_INTEIRA_CANCELADA, { ...DEFAULT_PDF_OPTIONS, hideFinancials: true }),
     ];
   } finally {
     tempo.restore();

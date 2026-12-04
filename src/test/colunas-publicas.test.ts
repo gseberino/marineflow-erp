@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   COLUNAS_INTERNAS, OS_PUBLICA, CLIENTE_PUBLICO, VEICULO_PUBLICO, MARINA_PUBLICA,
-  LINHA_SERVICO_PUBLICA, PECA_PUBLICA, PRODUTO_PUBLICO, DESPESA_PUBLICA,
+  LINHA_SERVICO_PUBLICA, PECA_PUBLICA, PRODUTO_PUBLICO, DESPESA_PUBLICA, ITEM_CANCELADO_PUBLICO,
 } from '../../supabase/functions/_shared/pdf/colunas-publicas';
 
 const lista = (s: string) => s.split(',').map((c) => c.trim()).filter(Boolean);
@@ -19,6 +19,7 @@ const PUBLICAS: Record<string, string> = {
   service_order_parts: PECA_PUBLICA,
   products: PRODUTO_PUBLICO,
   service_order_expenses: DESPESA_PUBLICA,
+  service_order_itens_cancelados: ITEM_CANCELADO_PUBLICO,
 };
 
 describe('portal do cliente — colunas públicas × internas', () => {
@@ -52,7 +53,22 @@ describe('portal do cliente — colunas públicas × internas', () => {
       'utf8',
     );
     const json = sql.match(/internas jsonb := '([\s\S]*?)'::jsonb/)![1];
-    expect(JSON.parse(json)).toEqual(COLUNAS_INTERNAS);
+    // A vitrine do item cancelado é de depois (F1, 20270304120000): o grant dela é conferido no teste seguinte.
+    const { service_order_itens_cancelados: _vitrine, ...daMigration } = COLUNAS_INTERNAS;
+    expect(JSON.parse(json)).toEqual(daMigration);
+  });
+
+  it('a vitrine do item cancelado: o anônimo lê exatamente ITEM_CANCELADO_PUBLICO, nunca o motivo (IC-07)', () => {
+    const sql = readFileSync(
+      resolve(__dirname, '../../supabase/migrations/20270304120000_item_cancelado_f1_banco.sql'),
+      'utf8',
+    );
+    const grant = sql.match(/grant select \(([^)]*)\)\s+on public\.service_order_itens_cancelados to anon/)![1];
+    expect(lista(grant)).toEqual(lista(ITEM_CANCELADO_PUBLICO));
+    expect(lista(ITEM_CANCELADO_PUBLICO)).not.toContain('motivo');
+    expect(COLUNAS_INTERNAS.service_order_itens_cancelados).toEqual(
+      expect.arrayContaining(['motivo', 'cancelado_por', 'cancelado_via']),
+    );
   });
 
   it('o portal não lê mais nada com select(\'*\')', () => {
