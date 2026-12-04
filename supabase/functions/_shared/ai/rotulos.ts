@@ -197,6 +197,7 @@ export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   percentual: "Percentual",
   base: "Percentual sobre",
   apagar: "Apagar",
+  lancamentos: "Comissões do lote",
   // Orçamento pelo cartão (Retorno F3, P8.3)
   unidade: "Unidade",
   trocas: "Linhas a trocar",

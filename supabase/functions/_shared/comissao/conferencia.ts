@@ -61,6 +61,27 @@ export interface OsDaFolha {
   os_inteira: ComissaoDaOsInteira[];
 }
 
+/** OS incluída à mão na folha (04/12/2026, folha_comissao_incluidas): pode estar em andamento (sem conclusão) e traz
+ *  TODOS os serviços, inclusive os de outro técnico. Sai numa seção à parte, fora dos totais. */
+export interface OsIncluida extends Omit<OsDaFolha, 'concluida_em'> {
+  concluida_em: string | null;
+  status: string;
+}
+
+/** Uma OS que a busca da tela oferece (buscar_os_para_folha). */
+export interface OsParaIncluir {
+  os_id: string;
+  numero: string;
+  cliente: string | null;
+  barco: string | null;
+  status: string;
+  concluida_em: string | null;
+  aberta_em: string | null;
+}
+
+/** No máximo tantas linhas totalmente em branco no fim do papel (para serviço que nem está no sistema). */
+export const MAX_LINHAS_EM_BRANCO = 20;
+
 export interface FolhaComissao {
   favorecido: { id: string; nome: string; tipo: string; conta_corrente_desde: string | null };
   de: string;
@@ -103,7 +124,7 @@ const SITUACAO: Record<SituacaoDaComissao, string> = {
   aguardando_cliente: 'aguarda o cliente',
 };
 
-function situacaoDoCliente(o: OsDaFolha): string {
+function situacaoDoCliente(o: Pick<OsDaFolha, 'cliente_pagou_em' | 'pagamento_os'>): string {
   if (o.cliente_pagou_em) return `cliente pagou em ${dataBR(o.cliente_pagou_em)}`;
   return o.pagamento_os === 'partially_paid' ? 'cliente pagou em parte' : 'cliente não pagou';
 }
@@ -156,7 +177,7 @@ export function observacaoDaLinha(servico: string | null, descricao: string | nu
   return d;
 }
 
-function linhaHtml(o: OsDaFolha, l: LinhaDaFolha, tetoPct: number, primeiroNome: string): string {
+function linhaHtml(o: Pick<OsDaFolha, 'numero'>, l: LinhaDaFolha, tetoPct: number, primeiroNome: string): string {
   const codigo = `<td class="cod">${esc(codigoDaLinha(o.numero, l.n))}</td>`;
   const quem = l.divisao.length
     ? `${esc(l.responsavel ?? '')}<div class="sub">divide com ${l.divisao.map((d) => `${esc(d.nome ?? 'outro')} (${esc(reais(d.valor))})`).join(', ')}</div>`
@@ -179,18 +200,41 @@ function linhaHtml(o: OsDaFolha, l: LinhaDaFolha, tetoPct: number, primeiroNome:
 <td class="num"><span class="anotar"></span></td><td class="sit"><span class="anotar curto"></span></td></tr>`;
 }
 
-function osHtml(o: OsDaFolha, tetoPct: number, primeiroNome: string): string {
+function osHtml(o: OsDaFolha | OsIncluida, tetoPct: number, primeiroNome: string): string {
   const titulo = [o.numero, [o.cliente, o.barco].filter(Boolean).join(' – ')].filter(Boolean).join(' · ');
   const inteira = o.os_inteira.map((c) => `<tr class="inteira"><td class="cod">${esc(o.numero)}</td><td>OS inteira${c.descricao ? `<div class="sub">${esc(c.descricao)}</div>` : ''}</td>
 <td></td><td></td><td class="num">${esc(c.rotulo)}</td><td class="num forte">${esc(reais(c.valor))}</td><td class="sit sit-${c.situacao}">${esc(SITUACAO[c.situacao])}</td></tr>`).join('');
-  return `<section class="os"><h2><span>${esc(titulo)}</span><small>concluída em ${esc(dataBR(o.concluida_em))} · ${esc(situacaoDoCliente(o))}</small></h2>
+  const quando = o.concluida_em ? `concluída em ${dataBR(o.concluida_em)}` : 'em andamento';
+  return `<section class="os"><h2><span>${esc(titulo)}</span><small>${esc(quando)} · ${esc(situacaoDoCliente(o))}</small></h2>
 <table><thead><tr><th>Código</th><th>Serviço</th><th>Quem executou</th><th class="num">Valor do serviço</th><th class="num">%</th><th class="num">Comissão</th><th>Situação</th></tr></thead>
 <tbody>${o.linhas.map((l) => linhaHtml(o, l, tetoPct, primeiroNome)).join('')}${inteira}</tbody></table></section>`;
 }
 
 /** A folha de conferência em HTML (A4 em pé), para o /api/pdf ou para o Imprimir do navegador. */
-export function montarFolhaConferenciaHtml(args: { folha: FolhaComissao; empresa: EmpresaDaFolha; geradoEm?: Date }): string {
+/** As linhas totalmente em branco do fim: para o serviço que nem está no sistema (OS, serviço e valor à mão). */
+function linhasEmBrancoHtml(n: number): string {
+  const qtd = Math.max(0, Math.min(MAX_LINHAS_EM_BRANCO, Math.floor(Number.isFinite(n) ? n : 0)));
+  if (!qtd) return '';
+  const linha = `<tr class="branco livre"><td><span class="anotar"></span></td><td><span class="anotar"></span></td><td><span class="anotar"></span></td>
+<td class="num"><span class="anotar"></span></td><td class="num"><span class="anotar curto"></span></td><td class="num"><span class="anotar"></span></td><td class="sit"><span class="anotar curto"></span></td></tr>`;
+  return `<section class="os incluidas"><h2><span>Serviços fora do sistema</span><small>anote à mão: a OS, o serviço e o valor</small></h2>
+<table><thead><tr><th>OS</th><th>Serviço</th><th>Quem executou</th><th class="num">Valor do serviço</th><th class="num">%</th><th class="num">Comissão</th><th>Situação</th></tr></thead>
+<tbody>${linha.repeat(qtd)}</tbody></table></section>`;
+}
+
+/** A folha de conferência em HTML (A4 em pé), para o /api/pdf ou para o Imprimir do navegador. As OS incluídas à mão
+ *  (a que já está no período não se repete) e as linhas em branco vêm depois, fora dos totais. */
+export function montarFolhaConferenciaHtml(args: {
+  folha: FolhaComissao; empresa: EmpresaDaFolha; geradoEm?: Date; incluidas?: OsIncluida[]; linhasEmBranco?: number;
+}): string {
   const { folha: f, empresa } = args;
+  const noPeriodo = new Set(f.os.map((o) => o.os_id));
+  const incluidas = (args.incluidas ?? []).filter((o) => !noPeriodo.has(o.os_id));
+  const primeiro = f.favorecido.nome.split(' ')[0] ?? '';
+  const extras = (incluidas.length
+    ? `<div class="secao"><h2 class="titulo-secao"><span>Incluídas à mão</span><small>escolhidas na tela · fora dos totais acima</small></h2></div>
+${incluidas.map((o) => osHtml(o, f.teto_pct, primeiro)).join('\n')}`
+    : '') + linhasEmBrancoHtml(args.linhasEmBranco ?? 0);
   const t = totaisDaFolha(f);
   const gerado = dataHoraBR(args.geradoEm ?? new Date());
   const logo = (empresa.logoUrl ?? '').trim();
@@ -262,6 +306,9 @@ thead{display:table-header-group}
 .sit{font-size:8pt;font-weight:600}
 .sit-paga{color:${MARCA.azul}}
 .inteira td{background:var(--fundo)}
+.secao{margin-top:5mm;border-top:.4mm solid var(--marinho);padding-top:1.6mm}
+.titulo-secao{font-size:11pt;text-transform:uppercase;letter-spacing:.04em}
+.livre td{height:8.5mm}
 .vazio{color:${MARCA.azul};font-style:italic}
 .fim{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:5mm;margin-top:5mm;break-inside:avoid}
 .fim h3{font-family:${FONTE_DOS_TITULOS};font-size:8pt;font-weight:700;letter-spacing:.07em;text-transform:uppercase;margin:0 0 1.2mm;color:${MARCA.marinho}}
@@ -279,6 +326,7 @@ footer em{flex:none;font-style:normal;font-size:6.5pt;font-weight:600;letter-spa
 <p class="regra">Comissão: o combinado ou no máximo ${esc(percentual(f.teto_pct))} do valor do serviço, somando quem fez. Linha em branco: marque se fez, anote o valor e lance depois pelo código, em Contas a Pagar › Comissões.</p>
 <div class="resumo">${resumo.map((x) => `<div><b>${esc(x.valor)}</b><span>${esc(x.rotulo)}</span></div>`).join('')}</div>
 ${corpo}
+${extras}
 <div class="fim"><div><h3>Observações</h3><div class="pauta"></div><div class="pauta"></div><div class="pauta"></div></div>
 <div><h3>Conferido</h3><div class="assina"></div><span>Gustavo · data ____/____/______</span></div>
 <div><h3>Comissionado</h3><div class="assina"></div><span>${esc(f.favorecido.nome)}</span></div></div>

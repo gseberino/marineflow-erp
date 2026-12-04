@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ClipboardList, Copy, Download, MessageCircle, Printer, Trash2 } from 'lucide-react';
+import { ClipboardList, Copy, Download, MessageCircle, Plus, Printer, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,9 +11,12 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useConfirmacao } from '@/components/Confirmacao';
 import { usePayees } from '@/hooks/use-payees';
 import {
-  lerResumo, useApagarComissaoDoServico, useDocumentosDaConferencia, useFolhaComissao, useLancarComissaoDoServico,
+  lerResumo, useApagarComissaoDoServico, useBuscaDeOsParaFolha, useDocumentosDaConferencia, useFolhaComissao, useLancarComissaoDoServico,
 } from '@/hooks/use-conferencia-comissao';
-import { codigoDaLinha, numeroDoCampo, percentual, reais, type LinhaDaFolha, type OsDaFolha, type ResumoComissao } from '@/lib/conferencia-comissao';
+import {
+  codigoDaLinha, MAX_LINHAS_EM_BRANCO, numeroDoCampo, percentual, reais,
+  type LinhaDaFolha, type OsDaFolha, type OsParaIncluir, type ResumoComissao,
+} from '@/lib/conferencia-comissao';
 import { intervaloDoMes, nomeDoMes, somarMes } from '@/lib/diarias';
 import { normalizePhoneE164 } from '@/lib/masks';
 import { hojeLocal } from '@/lib/dia';
@@ -46,6 +49,10 @@ export function ConferenciaDeComissao() {
   const [resumo, setResumo] = useState<ResumoComissao | null>(null);
   const { gerando, folhaEmPdf, resumoEmPdf } = useDocumentosDaConferencia();
   const escolhido = comissionados.find((f) => f.id === favorecidoId) ?? null;
+  // Mais na folha (04/12/2026, aprovado pelo dono): OS escolhidas à mão (outro mês, em andamento, serviço de outro
+  // técnico) e linhas totalmente em branco no fim — para anotar o que nem está no sistema. Fora dos totais do papel.
+  const [incluidas, setIncluidas] = useState<OsParaIncluir[]>([]);
+  const [linhasEmBranco, setLinhasEmBranco] = useState(0);
 
   async function abrirResumo() {
     if (!favorecidoId) return;
@@ -85,8 +92,9 @@ export function ConferenciaDeComissao() {
           </Select>
         </div>
       </div>
+      <MaisNaFolha incluidas={incluidas} setIncluidas={setIncluidas} linhasEmBranco={linhasEmBranco} setLinhasEmBranco={setLinhasEmBranco} />
       <div className="flex flex-wrap gap-2">
-        <Button className="gap-1.5" disabled={!favorecidoId || gerando !== null} onClick={() => favorecidoId && folhaEmPdf(favorecidoId, de, ate)}>
+        <Button className="gap-1.5" disabled={!favorecidoId || gerando !== null} onClick={() => favorecidoId && folhaEmPdf(favorecidoId, de, ate, { osIds: incluidas.map((o) => o.os_id), linhasEmBranco })}>
           <Printer className="h-4 w-4" aria-hidden /> {gerando === 'folha' ? 'Gerando…' : 'Imprimir folha'}
         </Button>
         <Button variant="outline" disabled={!favorecidoId} onClick={() => setLancando(true)}>Lançar comissões</Button>
@@ -102,6 +110,111 @@ export function ConferenciaDeComissao() {
           baixar={() => resumoEmPdf(resumo)} gerando={gerando === 'resumo'} />
       )}
     </section>
+  );
+}
+
+const STATUS_DA_OS: Record<string, string> = {
+  in_progress: 'em andamento', scheduled: 'agendada', approved: 'aprovada', waiting_parts: 'aguardando peças',
+  completed: 'concluída', invoiced: 'faturada',
+};
+
+/** "concluída em 10/11/2026" ou a situação de quem ainda não saiu ("em andamento"). */
+export function quandoDaOs(o: Pick<OsParaIncluir, 'status' | 'concluida_em'>): string {
+  if (o.concluida_em) return `concluída em ${o.concluida_em.slice(0, 10).split('-').reverse().join('/')}`;
+  return STATUS_DA_OS[o.status] ?? o.status;
+}
+
+const MAX_INCLUIDAS = 30;
+
+/** OS escolhidas à mão e linhas em branco no fim da folha. Fechado até pedir: a busca só vai ao banco aberta. */
+export function MaisNaFolha({ incluidas, setIncluidas, linhasEmBranco, setLinhasEmBranco }: {
+  incluidas: OsParaIncluir[]; setIncluidas: (v: OsParaIncluir[]) => void;
+  linhasEmBranco: number; setLinhasEmBranco: (n: number) => void;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [termo, setTermo] = useState('');
+  const { data: achadas, isLoading, error } = useBuscaDeOsParaFolha(termo, aberto);
+  const escolhidas = new Set(incluidas.map((o) => o.os_id));
+  const resumo = [
+    incluidas.length ? `${incluidas.length} OS incluída${incluidas.length > 1 ? 's' : ''}` : '',
+    linhasEmBranco ? `${linhasEmBranco} linha${linhasEmBranco > 1 ? 's' : ''} em branco` : '',
+  ].filter(Boolean).join(' · ');
+
+  if (!aberto) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" onClick={() => setAberto(true)}>
+          <Plus className="h-4 w-4" aria-hidden /> Incluir OS ou linhas em branco na folha
+        </Button>
+        {resumo && <span className="text-muted-foreground">{resumo}</span>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 rounded-md border border-dashed p-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          OS de outro mês, em andamento ou com serviço de outro técnico: saem no fim do papel, com todos os serviços e a
+          sugestão de 30%, fora dos totais.
+        </p>
+        <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2" onClick={() => setAberto(false)}>Fechar</Button>
+      </div>
+
+      {incluidas.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="OS incluídas">
+          {incluidas.map((o) => (
+            <li key={o.os_id} className="flex max-w-full items-center gap-1 rounded-full border bg-muted/40 py-0.5 pl-2.5 pr-1 text-xs">
+              <span className="truncate"><b>{o.numero}</b>{o.cliente ? ` · ${o.cliente}` : ''}</span>
+              <button type="button" className="rounded-full p-0.5 hover:bg-muted" aria-label={`Tirar ${o.numero}`}
+                onClick={() => setIncluidas(incluidas.filter((x) => x.os_id !== o.os_id))}>
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="space-y-1.5">
+        <Label htmlFor="conf-buscar-os">Incluir OS na folha</Label>
+        <Input id="conf-buscar-os" className="h-10" placeholder="Número, cliente ou barco — vazio mostra as últimas"
+          value={termo} onChange={(e) => setTermo(e.target.value)} />
+        {error ? <p className="text-sm text-destructive">{(error as Error).message || 'Não deu para buscar as OS.'}</p>
+          : isLoading ? <p className="text-sm text-muted-foreground">Buscando…</p>
+          : !achadas?.length ? <p className="text-sm text-muted-foreground">Nenhuma OS com esse termo (orçamento e OS cancelada não entram).</p>
+          : (
+            <ul className="divide-y rounded-md border" aria-label="OS para incluir">
+              {achadas.map((o) => {
+                const ja = escolhidas.has(o.os_id);
+                return (
+                  <li key={o.os_id}>
+                    <button type="button" disabled={ja || incluidas.length >= MAX_INCLUIDAS}
+                      className="flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50 disabled:opacity-60"
+                      onClick={() => setIncluidas([...incluidas, o])}>
+                      <span className="min-w-0">
+                        <b>{o.numero}</b>{[o.cliente, o.barco].filter(Boolean).length ? ` · ${[o.cliente, o.barco].filter(Boolean).join(' – ')}` : ''}
+                        <span className="block text-xs text-muted-foreground">{quandoDaOs(o)}</span>
+                      </span>
+                      <span className="shrink-0 text-xs font-medium">{ja ? 'incluída' : 'incluir'}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="conf-linhas-branco">Linhas em branco no fim</Label>
+        <Input id="conf-linhas-branco" className="h-10 w-28" type="number" inputMode="numeric" min={0} max={MAX_LINHAS_EM_BRANCO}
+          value={linhasEmBranco}
+          onChange={(e) => {
+            const n = Math.floor(Number(e.target.value));
+            setLinhasEmBranco(Number.isFinite(n) ? Math.max(0, Math.min(MAX_LINHAS_EM_BRANCO, n)) : 0);
+          }} />
+        <p className="text-xs text-muted-foreground">Para serviço que nem está no sistema: OS, serviço e valor anotados à mão.</p>
+      </div>
+    </div>
   );
 }
 

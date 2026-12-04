@@ -95,7 +95,8 @@ Deno.test("cartão do SIM do resumo: número inteiro e o texto que vai, sem dado
 });
 
 Deno.test("assunto: pedido corrigido só substitui o da mesma pessoa e do mesmo serviço", () => {
-  assertEquals(ASSUNTO_DAS_ACOES.lancar_comissao_servico, ["comissionado", "os", "servico"]);
+  // 04/12/2026: a OS também vem pelo cliente, e o lote é um assunto (comissao-servico-cliente_test.ts)
+  assertEquals(ASSUNTO_DAS_ACOES.lancar_comissao_servico, ["comissionado", "os", "cliente", "servico", "lancamentos"]);
   assertEquals(ASSUNTO_DAS_ACOES.enviar_folha_comissao, ["comissionado", "documento", "para", "mes"]);
 });
 

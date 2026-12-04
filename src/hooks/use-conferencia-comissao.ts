@@ -11,7 +11,7 @@ import { credencialDaSessao, renderizarNoServidor } from '@/lib/pdf-server';
 import { carregarFontesDaMarca } from '@/lib/marca-fontes-sob-demanda';
 import {
   montarFolhaConferenciaHtml, montarResumoComissaoHtml, nomeDoArquivoDaFolha,
-  type EmpresaDaFolha, type FolhaComissao, type ResumoComissao,
+  type EmpresaDaFolha, type FolhaComissao, type OsIncluida, type OsParaIncluir, type ResumoComissao,
 } from '@/lib/conferencia-comissao';
 
 // As três funções nasceram depois dos tipos gerados: a chamada passa sem o tipo do PostgREST e o retorno é conferido aqui.
@@ -24,6 +24,36 @@ export async function lerFolha(favorecidoId: string, de: string, ate: string): P
   const { data, error } = await rpc('folha_comissao', { p_favorecido_id: favorecidoId, p_de: de, p_ate: ate });
   if (error) throw new Error(error.message);
   return data as FolhaComissao;
+}
+
+/** As OS que a busca oferece para incluir à mão (até 15; número, cliente ou barco). Migration 20270305120000. */
+export async function buscarOsParaFolha(termo: string): Promise<OsParaIncluir[]> {
+  const { data, error } = await rpc('buscar_os_para_folha', { p_termo: termo.trim() || null });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as OsParaIncluir[];
+}
+
+/** As OS escolhidas, com todos os serviços, no formato da folha. */
+export async function lerIncluidas(favorecidoId: string, osIds: string[]): Promise<OsIncluida[]> {
+  if (!osIds.length) return [];
+  const { data, error } = await rpc('folha_comissao_incluidas', { p_favorecido_id: favorecidoId, p_os_ids: osIds });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as OsIncluida[];
+}
+
+export function useBuscaDeOsParaFolha(termo: string, ativa: boolean) {
+  return useQuery({
+    queryKey: ['folha-comissao', 'buscar-os', termo.trim()],
+    queryFn: () => buscarOsParaFolha(termo),
+    enabled: ativa,
+    staleTime: 30_000,
+  });
+}
+
+/** O que vai além do mês: OS escolhidas à mão e linhas em branco no fim. */
+export interface ExtrasDaFolha {
+  osIds: string[];
+  linhasEmBranco: number;
 }
 
 export async function lerResumo(favorecidoId: string, de: string, ate: string): Promise<ResumoComissao> {
@@ -71,12 +101,14 @@ export function useFolhaComissao(favorecidoId: string | null, de: string, ate: s
 export function useDocumentosDaConferencia() {
   const [gerando, setGerando] = useState<'folha' | 'resumo' | null>(null);
 
-  async function folhaEmPdf(favorecidoId: string, de: string, ate: string) {
+  async function folhaEmPdf(favorecidoId: string, de: string, ate: string, extras?: ExtrasDaFolha) {
     setGerando('folha');
     try {
       await carregarFontesDaMarca().catch(() => {});
-      const [folha, empresa] = await Promise.all([lerFolha(favorecidoId, de, ate), lerEmpresa()]);
-      const html = montarFolhaConferenciaHtml({ folha, empresa, geradoEm: new Date() });
+      const [folha, empresa, incluidas] = await Promise.all([
+        lerFolha(favorecidoId, de, ate), lerEmpresa(), lerIncluidas(favorecidoId, extras?.osIds ?? []),
+      ]);
+      const html = montarFolhaConferenciaHtml({ folha, empresa, geradoEm: new Date(), incluidas, linhasEmBranco: extras?.linhasEmBranco ?? 0 });
       await baixarOuImprimir(html, nomeDoArquivoDaFolha('folha-comissao', folha.favorecido.nome, de, ate), 'Folha');
     } catch (e) {
       toast.error((e as Error).message || 'Não deu para gerar a folha.');
