@@ -1382,7 +1382,7 @@ export function buildOrderHTML(data: PDFData, options: PDFOptions): string {
     <tr>
       <td style="font-weight:600;color:${COR_DO_CANCELADO};"><span style="${RISCO}">${esc(s.name)}</span>${SELO_CANCELADO}${s.description ? `<div style="font-weight:400;font-size:9px;margin-top:2px;${RISCO}">${esc(s.description)}</div>` : ''}</td>
       <td style="text-align:center;color:${COR_DO_CANCELADO};${RISCO}">${s.quantity} ${esc(billingUnitLabel(s.billing_unit, s.quantity))}</td>
-      ${colunasServico.unitario ? celulaDeValorCancelado(unitarioImpresso(s, mostraDesconto)) : ''}
+      ${colunasServico.unitario ? celulaDeValorCancelado(unitarioImpresso(s, colunasServico.desconto)) : ''}
       ${colunasServico.desconto ? celulaDeDescontoCancelado(s) : ''}
       ${colunasServico.total ? celulaDeValorCancelado(s.line_total, true) : ''}
     </tr>
@@ -1439,7 +1439,7 @@ export function buildOrderHTML(data: PDFData, options: PDFOptions): string {
     <tr>
       <td style="color:${COR_DO_CANCELADO};">${celulaDaPeca(p, true)}</td>
       <td style="text-align:center;color:${COR_DO_CANCELADO};${RISCO}">${p.quantity}</td>
-      ${colunasPeca.unitario ? celulaDeValorCancelado(unitarioImpresso(p, mostraDesconto)) : ''}
+      ${colunasPeca.unitario ? celulaDeValorCancelado(unitarioImpresso(p, colunasPeca.desconto)) : ''}
       ${colunasPeca.desconto ? celulaDeDescontoCancelado(p) : ''}
       ${colunasPeca.total ? celulaDeValorCancelado(p.line_total, true) : ''}
     </tr>

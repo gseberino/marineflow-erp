@@ -9,6 +9,7 @@ import {
   DEFAULT_PDF_OPTIONS,
   SELO_CANCELADO,
   opcoesPadraoDoDocumento,
+  type PDFData,
   type PDFOptions,
   ultimoDiaDaValidade,
   validadeDoOrcamento,
@@ -274,6 +275,34 @@ Deno.test("item cancelado: riscado NO LUGAR, com o selo fora do risco, e fora do
   assertStringIncludes(texto, "1 item cancelado a pedido do cliente em 25/09/2026 (R$ 4.950,00) não entra no total.");
   assertStringIncludes(texto, "1 item cancelado a pedido do cliente em 25/09/2026 (R$ 7.500,00) não entra no total.");
   assertStringIncludes(html, `<span style="text-decoration:line-through;">Guincho 1000 W</span>${SELO_CANCELADO}`);
+});
+
+Deno.test("item cancelado: com desconto e sem a coluna Desconto, o unitário sai líquido (2 × R$ 450 = R$ 900, nunca 2 × R$ 500)", () => {
+  // Revisão da F3: a coluna Desconto olha só os vivos. Sem ela, o unitário de tabela com o total líquido não fechava
+  // ("2 un. | R$ 500,00 | R$ 900,00") — o mesmo erro que os vivos tiveram em 14/11. Unitário = total ÷ qtd.
+  const dado: PDFData = {
+    ...ORCAMENTO,
+    servicosCancelados: [{
+      name: 'Polimento do casco', billing_unit: 'unit', quantity: 2, unit_price: 500, discount_amount: 100, line_total: 900,
+      cancelado_em: '2026-09-26T13:00:00.000Z', depoisDe: 1,
+    }],
+    pecasCanceladas: [{
+      name: 'Cera náutica', sku: 'CER-1', quantity: 2, unit_price: 500, discount_amount: 100, line_total: 900,
+      cancelado_em: '2026-09-26T13:00:00.000Z', depoisDe: 0,
+    }],
+  };
+  for (const showDiscount of [true, false]) {
+    const texto = gerar(dado, { ...OPCOES_DO_ORCAMENTO, showDiscount }).replace(/\u00a0/g, " ");
+    assert(!texto.includes(">Desconto</th>"), "os vivos não têm desconto: sem coluna");
+    for (const nome of ["Polimento do casco", "Cera náutica"]) {
+      const inicio = texto.indexOf(nome);
+      assert(inicio > 0, nome);
+      const linha = texto.slice(inicio, texto.indexOf("</tr>", inicio));
+      assertStringIncludes(linha, "R$ 450,00", `${nome} (showDiscount=${showDiscount})`);
+      assertStringIncludes(linha, "R$ 900,00");
+      assert(!linha.includes("R$ 500,00"), `${nome}: unitário de tabela sem a coluna que explica a diferença`);
+    }
+  }
 });
 
 Deno.test("item cancelado: seção inteira cancelada mostra a tabela riscada, sem linha de total", () => {
