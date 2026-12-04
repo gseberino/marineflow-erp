@@ -43,6 +43,7 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   "add_kit_to_order",
   "edit_service_order_item",
   "remove_service_order_item",
+  "cancelar_item_do_orcamento", // item cancelado, F5 (04/12/2026): a pedido do cliente, fica riscado (pede o sim)
   "apply_service_order_discount",
   "set_service_order_charges",
   "definir_condicao_pagamento", // 05/10/2026: condição de pagamento de orçamento existente
@@ -520,6 +521,9 @@ export const PERFIL_ADMIN: ReadonlySet<string> = new Set([
   "register_payment",
   "registrar_diaria",
   "remove_service_order_item",
+  // item cancelado, F5 (04/12/2026; D9-a do PLANO): à vista ao lado do remover, senão o modelo segue apagando o que o
+  // cliente recusou. Teto 113 → 114.
+  "cancelar_item_do_orcamento",
   "search_clients",
   "search_products",
   "search_products_batch",
