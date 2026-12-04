@@ -241,6 +241,68 @@ begin
       null);
   end if;
 
+  -- ── Revisão de 04/12/2026 (migration 20270305110000_comissao_por_servico_revisao) ──
+  -- T18. A descrição guarda o nome do serviço antes do "o que fez" (o extrato da conta corrente só mostra ela).
+  insert into _resultado values ('T18 descricao leva o nome do servico',
+    (select c.descricao from public.commissions c
+      where c.service_order_service_id = l1 and c.payee_id = v_p1 and c.status is distinct from 'cancelled')
+      = 'Instalação das baterias de lítio: Instalou e testou',
+    (select c.descricao from public.commissions c
+      where c.service_order_service_id = l1 and c.payee_id = v_p1 and c.status is distinct from 'cancelled'));
+
+  -- T19. A lista do prestador mostra o valor vivo (o serviço mudou de preço antes de o cliente pagar).
+  r := public.registrar_comissao_servico(lb2, v_p1, null, 20, null, v_dono);
+  update public.service_order_services set unit_price_snapshot = 2000, line_total = 2000 where id = lb2;
+  perform public.recalc_so_totals(v_b);
+  select (x ->> 'valor')::numeric into v_val from jsonb_array_elements(public.servicos_do_prestador(v_p1, v_dono)) x
+   where x ->> 'id' = r ->> 'id';
+  insert into _resultado values ('T19 lista do prestador com valor vivo',
+    v_val = public._valor_da_comissao((r ->> 'id')::uuid) and v_val <> (r ->> 'valor')::numeric,
+    format('lista=%s vivo=%s lancado=%s', v_val, public._valor_da_comissao((r ->> 'id')::uuid), r ->> 'valor'));
+
+  -- T20. O resumo leva o título curto (sem preço nem ruído) e a OS inteira sem a observação interna.
+  update public.service_order_services set name_snapshot = 'Instalação do painel solar (R$ 1.000,00) — CORTESIA' where id = lb2;
+  r := public.resumo_comissao_comissionado(v_p1, date '2026-11-01', date '2026-11-30', v_dono);
+  f := public.resumo_comissao_comissionado(v_p2, date '2026-11-01', date '2026-11-30', v_dono);
+  insert into _resultado values ('T20 resumo com titulo curto e sem observacao',
+    r ->> 'texto' like '%— Instalação do painel solar: R$%' and r ->> 'texto' not like '%1.000,00%'
+      and r ->> 'texto' not like '%CORTESIA%'
+      and exists (select 1 from jsonb_array_elements(f -> 'linhas') x where x ->> 'servico' = 'Serviços da OS')
+      and f ->> 'texto' not like '%OS inteira%',
+    (r ->> 'texto') || ' | ' || (f ->> 'texto'));
+
+  -- T21. Comissão paga (ou aprovada para Contas a Pagar) não muda nem se apaga por aqui.
+  update public.commissions set status = 'paid', paid_at = now()
+   where service_order_service_id = l1 and payee_id = v_p2 and status is distinct from 'cancelled';
+  begin
+    perform public.registrar_comissao_servico(l1, v_p2, 40, null, null, v_dono);
+    v_msg := 'mudou';
+  exception when others then v_msg := sqlerrm;
+  end;
+  begin
+    perform public.apagar_servico_prestador(c.id, v_dono) from public.commissions c
+      where c.service_order_service_id = l1 and c.payee_id = v_p2 and c.status = 'paid';
+    r := '{"x":"apagou"}';
+  exception when others then r := jsonb_build_object('x', sqlerrm);
+  end;
+  insert into _resultado values ('T21 paga nao muda nem se apaga',
+    v_msg like 'A comissão de Prestador Dois % no serviço 1 da OS-T% já foi paga: não muda mais por aqui.'
+      and r ->> 'x' like '%já foi paga: não se apaga por aqui.'
+      and (select c.amount from public.commissions c where c.service_order_service_id = l1 and c.payee_id = v_p2
+             and c.status = 'paid') = 50,
+    v_msg || ' | ' || (r ->> 'x'));
+  -- volta a pendente para o T16 apagar as duas
+  update public.commissions set status = 'pending', paid_at = null
+   where service_order_service_id = l1 and payee_id = v_p2 and status = 'paid';
+
+  -- T22. Valor que arredonda para R$ 0,00 recusa como o zero.
+  begin
+    perform public.registrar_comissao_servico(l2, v_p1, 0.004, null, null, v_dono);
+    v_msg := 'passou';
+  exception when others then v_msg := sqlerrm;
+  end;
+  insert into _resultado values ('T22 valor que arredonda para zero', v_msg = 'O valor da comissão tem de ser maior que zero.', v_msg);
+
   -- T16. Apagar a comissão libera o serviço.
   perform public.apagar_servico_prestador(c.id, v_dono) from public.commissions c
     where c.service_order_service_id = l1 and c.status is distinct from 'cancelled';

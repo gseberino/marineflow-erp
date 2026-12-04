@@ -33,6 +33,7 @@ vi.mock('@/hooks/use-conferencia-comissao', async () => {
 vi.mock('sonner', () => ({ toast: { success: () => {}, error: () => {} } }));
 
 import { ConferenciaDeComissao, LancarDialog } from './ConferenciaDeComissao';
+import { numeroDoCampo } from '@/lib/conferencia-comissao';
 
 const FOLHA: FolhaComissao = {
   favorecido: { id: 'p1', nome: 'Alex Gonçalves', tipo: 'prestador', conta_corrente_desde: '2026-10-23' },
@@ -86,5 +87,28 @@ describe('ConferenciaDeComissao', () => {
     ctrl.folha = { ...FOLHA, os: [] };
     render(<LancarDialog {...props} />);
     expect(screen.getByText(/Nenhuma OS concluída no mês/)).toBeTruthy();
+  });
+});
+
+describe('revisão 04/12', () => {
+  it('número do campo: ponto sem vírgula é decimal (antes "80.50" virava 8050)', () => {
+    expect(numeroDoCampo('80.50')).toBe(80.5);
+    expect(numeroDoCampo('2.5')).toBe(2.5);
+    expect(numeroDoCampo('1.234,56')).toBe(1234.56);
+    expect(numeroDoCampo('80,5')).toBe(80.5);
+    expect(numeroDoCampo('R$ 300')).toBe(300);
+    expect(numeroDoCampo('25%')).toBe(25);
+    expect(Number.isNaN(numeroDoCampo(''))).toBe(true);
+  });
+
+  it('comissão já paga não muda pela tela (sem Corrigir nem Apagar)', () => {
+    ctrl.carregando = false;
+    const paga = structuredClone(FOLHA);
+    paga.os[0].linhas[0].dele!.situacao = 'paga';
+    ctrl.folha = paga;
+    render(<LancarDialog {...props} />);
+    expect(screen.getByText(/Comissão já paga/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Corrigir' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Apagar/ })).toBeNull();
   });
 });

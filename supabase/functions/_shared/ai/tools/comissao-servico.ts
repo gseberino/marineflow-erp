@@ -48,16 +48,22 @@ async function chamar(ctx: ToolCtx, fn: string, params: Record<string, unknown>)
 // ═══ O que o dono disse ══════════════════════════════════════════════════════════════════════════
 
 /**
- * "OS-00129 · 2" (o código do papel) num campo só → a OS e o serviço. Com o serviço dito à parte, ele manda. Aceita
- * "OS-00129 · 2", "OS-00129-2", "129 · 2", "129/2" e "129 item 2"; o resto fica como veio.
+ * "OS-00129 · 2" (o código do papel) num campo só → a OS e o serviço. O sufixo SEMPRE sai do campo da OS (senão
+ * "OS-00129 · 2" viraria a OS-01292); se o serviço também veio e é outro número, é conflito e o assistente pergunta.
+ * Aceita "OS-00129 · 2", "OS-00129-2", "OS-00129 – 2", "129 / 2", "129, serviço 2", "OS 129 item 2", "129 nº 2".
  */
-export function separarCodigo(os: unknown, servico: unknown): { os: string; servico: string } {
+export function separarCodigo(os: unknown, servico: unknown): { os: string; servico: string; conflito?: string } {
   const o = String(os ?? "").trim();
   const s = String(servico ?? "").trim();
-  if (s) return { os: o, servico: s };
-  const m = o.match(/^(.*?\d)\s*(?:·|•|\/|-|\bitem\b|\bservi[cç]o\b|\blinha\b)\s*(\d{1,3})$/i);
-  if (m && /\d/.test(m[1])) return { os: m[1].trim(), servico: m[2] };
-  return { os: o, servico: s };
+  const m = o.match(/^(.*?\d)\s*(?:[·•/\-–—.,]\s*)?(?:\b(?:item|servi[cç]o|linha|n[uú]mero|n[º°o]\.?)\s*)?[·•/\-–—.]?\s*(\d{1,3})$/i);
+  // só é código se houver separador ou palavra entre a OS e o nº (senão "129" viraria OS "1" + serviço "29")
+  const temSeparador = m ? /[·•/\-–—.,]|item|servi|linha|n[uú]mero|n[º°o]/i.test(o.slice(m[1].length, o.length - m[2].length)) : false;
+  if (!m || !temSeparador || !/\d/.test(m[1])) return { os: o, servico: s };
+  const doCodigo = m[2];
+  if (s && /^\d+$/.test(s) && Number(s) !== Number(doCodigo)) {
+    return { os: m[1].trim(), servico: s, conflito: `O código diz serviço ${doCodigo} e o pedido diz ${s}: qual dos dois?` };
+  }
+  return { os: m[1].trim(), servico: s || doCodigo };
 }
 
 const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -73,7 +79,9 @@ export function mesDito(v: unknown, agora: Date = new Date()): { de: string; ate
   const hoje = new Date(agora.getTime() - 3 * 3600_000); // Brasília
   const anoHoje = hoje.getUTCFullYear();
   const mesHoje = hoje.getUTCMonth() + 1;
-  const bruto = semAcentoMin(String(v ?? "")).replace(/^(de|do|em)\s+/, "");
+  const bruto = semAcentoMin(String(v ?? "")).replace(/^(de|do|em)\s+/, "")
+    .replace(/^(\d{1,2})-(\d{4})$/, "$1/$2") // "11-2026"
+    .replace(/^([a-z]+)\s*\/\s*(\d{4})$/, "$1 $2"); // "nov/2026", "novembro/2026"
   let ano = anoHoje;
   let mes = mesHoje;
   if (!bruto || /^(este|esse)[ _]mes$/.test(bruto) || bruto === "este_mes" || bruto === "mes atual") {
@@ -145,7 +153,8 @@ type Alvo = { pessoa: Pessoa; os: { id: string; numero: string }; linha: { id: s
 async function resolverAlvo(ctx: ToolCtx, args: Record<string, unknown>): Promise<Alvo | { error: string }> {
   const pessoa = await acharComissionado(ctx, args.comissionado);
   if ("error" in pessoa) return pessoa;
-  const { os, servico } = separarCodigo(args.os, args.servico);
+  const { os, servico, conflito } = separarCodigo(args.os, args.servico);
+  if (conflito) return { error: conflito };
   if (!os) return { error: "Diga a OS (o número, como no papel: OS-00129)." };
   if (!servico) return { error: `Diga qual serviço da ${os}: o número da linha (o da folha, "OS-00129 · 2") ou parte do nome.` };
   const achado = await localizarOrdem(ctx.admin, os, "os");
@@ -168,12 +177,18 @@ async function resolverAlvo(ctx: ToolCtx, args: Record<string, unknown>): Promis
   return { pessoa, os: { id: achado.ordem.id, numero: achado.ordem.service_order_number }, linha: l.linha };
 }
 
-/** A comissão viva dele nesse serviço, se houver. */
-async function comissaoNaLinha(ctx: ToolCtx, alvo: Alvo): Promise<{ id: string; amount: number } | null> {
-  const { data } = await ctx.admin.from("commissions").select("id, amount")
+/** A comissão viva dele nesse serviço, se houver. Falha de leitura é erro (nunca "não há comissão"). */
+async function comissaoNaLinha(ctx: ToolCtx, alvo: Alvo): Promise<{ id: string; amount: number; paga: boolean } | null | { error: string }> {
+  const { data, error } = await ctx.admin.from("commissions").select("id, amount, status, paid_at")
     .eq("service_order_service_id", alvo.linha.id).eq("payee_id", alvo.pessoa.id).neq("status", "cancelled").maybeSingle();
-  return data ? { id: String(data.id), amount: Number(data.amount ?? 0) } : null;
+  if (error) return { error: `Não consegui ler a comissão desse serviço: ${error.message}` };
+  // a mesma regra do banco (revisão 04/12/2026): paga, ou aprovada para Contas a Pagar, não muda nem sai
+  const paga = data?.status === "paid" || data?.status === "approved" || data?.paid_at != null;
+  return data ? { id: String(data.id), amount: Number(data.amount ?? 0), paga } : null;
 }
+
+const MSG_JA_PAGA = (a: Alvo) =>
+  `A comissão de ${a.pessoa.nome} no serviço ${codigoDaLinha(a.os.numero, a.linha.n)} já foi PAGA (ou aprovada em Contas a Pagar): não muda nem sai por aqui.`;
 
 const titulo = (a: Alvo) => `Comissão de *${a.pessoa.nome}* no serviço ${codigoDaLinha(a.os.numero, a.linha.n)} (${a.linha.nome})`;
 
@@ -188,8 +203,10 @@ export async function resumirLancamentoDaComissao(ctx: ToolCtx, args: Record<str
   if ("error" in d) return null;
   const alvo = await resolverAlvo(ctx, args);
   if ("error" in alvo) return `Lançar comissão\n⚠️ ${alvo.error}`;
+  const atual = await comissaoNaLinha(ctx, alvo);
+  if (atual && "error" in atual) return `${titulo(alvo)}\n⚠️ ${atual.error}`;
+  if (atual?.paga) return `${titulo(alvo)}\n⚠️ ${MSG_JA_PAGA(alvo)} — o sistema vai recusar.`;
   if (d.apagar) {
-    const atual = await comissaoNaLinha(ctx, alvo);
     return atual
       ? `Apagar a ${titulo(alvo).charAt(0).toLowerCase()}${titulo(alvo).slice(1)}: ${reais(atual.amount)}. O serviço volta a sair em branco na folha.`
       : `${titulo(alvo)}\n⚠️ Não há comissão dele nesse serviço — nada a apagar.`;
@@ -209,6 +226,18 @@ export function destinoRecusado(documento: DocumentoDaComissao, para: Destino): 
   return documento === "folha" && para === "comissionado"
     ? "A Folha de comissão do técnico é interna (tem o preço do serviço, o percentual e o pagamento do cliente): ela não vai ao comissionado. A ele vai o resumo (documento=resumo)."
     : null;
+}
+
+/** Impressão curta de um texto (djb2): entra na chave do envio, para que o papel corrigido não pareça repetido. */
+export function impressaoDoTexto(t: string): string {
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/** O que muda na folha quando algo é lançado, corrigido ou apagado. */
+export function impressaoDaFolha(f: FolhaComissao): string {
+  return impressaoDoTexto(JSON.stringify(f.os.map((o) => [o.numero, o.linhas.map((l) => [l.n, l.dele?.valor ?? null, l.outros]), o.os_inteira.map((c) => c.valor)])));
 }
 
 const documentoDito = (v: unknown): DocumentoDaComissao => (String(v ?? "") === "resumo" ? "resumo" : "folha");
@@ -243,8 +272,14 @@ export async function resumirEnvioDaFolhaDeComissao(ctx: ToolCtx, args: Record<s
   const para = destinoDito(args.para);
   const recusa = destinoRecusado(documento, para);
   if (recusa) return `Mandar ao comissionado\n⚠️ ${recusa}`;
-  if (para !== "comissionado") return null;
   const pessoa = await acharComissionado(ctx, args.comissionado);
+  if (para !== "comissionado") {
+    // a si mesmo (no admin enxuto chega pela rede e vira cartão): diz que vai para quem pediu, não ao técnico
+    if ("error" in pessoa) return `Mandar a você a ${documento === "folha" ? "folha de comissão" : "o resumo"}\n⚠️ ${pessoa.error}`;
+    const m = mesDito(args.mes);
+    const quando = "error" in m ? "" : `, ${m.rotulo}`;
+    return `Mandar a VOCÊ (no seu WhatsApp) ${documento === "folha" ? "a Folha de comissão do técnico" : "o resumo dos serviços"} de *${pessoa.nome}*${quando}, em PDF. Nada vai a ele.`;
+  }
   if ("error" in pessoa) return `Mandar o resumo ao comissionado\n⚠️ ${pessoa.error}`;
   const mes = mesDito(args.mes);
   if ("error" in mes) return `Mandar o resumo a ${pessoa.nome}\n⚠️ ${mes.error}`;
@@ -295,8 +330,10 @@ export const comissaoServicoTools: ToolDef[] = [
       if ("error" in d) return d;
       const alvo = await resolverAlvo(ctx, args ?? {});
       if ("error" in alvo) return alvo;
+      const atual = await comissaoNaLinha(ctx, alvo);
+      if (atual && "error" in atual) return atual;
+      if (atual?.paga) return { error: MSG_JA_PAGA(alvo) };
       if (d.apagar) {
-        const atual = await comissaoNaLinha(ctx, alvo);
         if (!atual) return { error: `Não há comissão de ${alvo.pessoa.nome} no serviço ${codigoDaLinha(alvo.os.numero, alvo.linha.n)}.` };
         const r = await chamar(ctx, "apagar_servico_prestador", { p_servico_id: atual.id }) as Record<string, unknown>;
         if (r && "error" in r) return r;
@@ -354,7 +391,8 @@ export const comissaoServicoTools: ToolDef[] = [
           arquivo: limitarNomeDoArquivo(nomeDoArquivoDaFolha("folha-comissao", pessoa.nome, mes.de, mes.ate)),
           legenda: `Folha de comissão do técnico — ${pessoa.nome}, OS concluídas em ${mes.rotulo}` +
             (folha.os.length ? ` (${folha.os.length} OS, ${servicos} serviço(s)).` : ": nenhuma OS concluída no mês."),
-          chave: chaveDeEnvio("agente-folha-comissao", pessoa.id, mes.de, mes.ate),
+          // o que está na folha entra na chave: corrigiu e pediu de novo = papel novo, vai (o mesmo papel em 2 min não)
+          chave: chaveDeEnvio("agente-folha-comissao", pessoa.id, mes.de, mes.ate, impressaoDaFolha(folha)),
         };
       } else {
         const resumo = await lerResumo(ctx, pessoa, mes.de, mes.ate);
@@ -364,7 +402,7 @@ export const comissaoServicoTools: ToolDef[] = [
           html: montarResumoComissaoHtml({ resumo, empresa, geradoEm: new Date() }),
           arquivo: limitarNomeDoArquivo(nomeDoArquivoDaFolha("resumo-servicos", pessoa.nome, mes.de, mes.ate)),
           legenda: para === "comissionado" ? resumo.texto : `Resumo de ${pessoa.nome} (o que iria a ele):\n${resumo.texto}`,
-          chave: chaveDeEnvio("agente-resumo-comissao", pessoa.id, mes.de, mes.ate, para),
+          chave: chaveDeEnvio("agente-resumo-comissao", pessoa.id, mes.de, mes.ate, para, impressaoDoTexto(resumo.texto)),
         };
       }
       let telefone: string;

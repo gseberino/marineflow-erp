@@ -235,7 +235,7 @@ const TOOL_LABELS_PT: Record<string, string> = {
   registrar_servico_prestador: "Registrar serviço do prestador",
   // A Folha de comissão do técnico pelo assistente (04/12/2026)
   lancar_comissao_servico: "Lançar comissão de um serviço",
-  enviar_folha_comissao: "Mandar o resumo da comissão ao técnico",
+  enviar_folha_comissao: "Mandar folha ou resumo de comissão",
   // A via do técnico pelo WhatsApp (13/11/2026)
   enviar_via_do_tecnico: "Mandar a via do técnico à equipe",
   definir_responsavel_do_servico: "Marcar quem faz cada serviço da OS",

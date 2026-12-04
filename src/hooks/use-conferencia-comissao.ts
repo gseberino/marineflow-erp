@@ -121,10 +121,7 @@ export function useLancarComissaoDoServico() {
       if (error) throw new Error(error.message);
       return data as { message: string; valor: number };
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['folha-comissao'] });
-      qc.invalidateQueries({ queryKey: ['commissions'] });
-    },
+    onSuccess: () => invalidarDepoisDeGravar(qc),
   });
 }
 
@@ -137,9 +134,12 @@ export function useApagarComissaoDoServico() {
       if (error) throw new Error(error.message);
       return data as { message: string };
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['folha-comissao'] });
-      qc.invalidateQueries({ queryKey: ['commissions'] });
-    },
+    onSuccess: () => invalidarDepoisDeGravar(qc),
   });
+}
+
+/** O que muda com uma comissão gravada: a folha, o painel de comissões, a conta corrente (Diárias) e o favorecido
+ *  (o 1º lançamento grava conta_corrente_desde). */
+function invalidarDepoisDeGravar(qc: ReturnType<typeof useQueryClient>) {
+  for (const chave of ['folha-comissao', 'commissions', 'diarias', 'payees']) qc.invalidateQueries({ queryKey: [chave] });
 }

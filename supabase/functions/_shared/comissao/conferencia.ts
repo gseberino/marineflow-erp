@@ -146,6 +146,16 @@ export function totaisDaFolha(f: FolhaComissao): TotaisDaFolha {
   return { ...t, lancado: r(t.lancado), pago: r(t.pago), aPagar: r(t.aPagar), aguardando: r(t.aguardando), sugeridoEmBranco: r(t.sugeridoEmBranco) };
 }
 
+/** O "o que fez" da comissão, sem repetir o serviço: desde a revisão de 04/12/2026 o banco grava a descrição como
+ *  "<serviço>: <o que fez>" (o extrato da conta corrente só mostra ela); a folha já tem o serviço na coluna. */
+export function observacaoDaLinha(servico: string | null, descricao: string | null): string | null {
+  const d = (descricao ?? '').trim();
+  const s = (servico ?? '').trim();
+  if (!d || d === s) return null;
+  if (s && d.startsWith(`${s}:`)) return d.slice(s.length + 1).trim() || null;
+  return d;
+}
+
 function linhaHtml(o: OsDaFolha, l: LinhaDaFolha, tetoPct: number, primeiroNome: string): string {
   const codigo = `<td class="cod">${esc(codigoDaLinha(o.numero, l.n))}</td>`;
   const quem = l.divisao.length
@@ -153,7 +163,8 @@ function linhaHtml(o: OsDaFolha, l: LinhaDaFolha, tetoPct: number, primeiroNome:
     : esc(l.responsavel ?? '');
   if (l.dele) {
     const d = l.dele;
-    return `<tr>${codigo}<td>${esc(l.servico)}${d.descricao && d.descricao !== l.servico ? `<div class="sub">${esc(d.descricao)}</div>` : ''}</td>
+    const obs = observacaoDaLinha(l.servico, d.descricao);
+    return `<tr>${codigo}<td>${esc(l.servico)}${obs ? `<div class="sub">${esc(obs)}</div>` : ''}</td>
 <td>${quem || esc(primeiroNome)}</td><td class="num">${esc(reais(l.base))}</td>
 <td class="num">${d.modo === 'percentual' && d.percentual != null ? esc(percentual(d.percentual)) : 'combinado'}</td>
 <td class="num forte">${esc(reais(d.valor))}</td><td class="sit sit-${d.situacao}">${esc(SITUACAO[d.situacao])}</td></tr>`;

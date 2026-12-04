@@ -12,7 +12,7 @@ import { usePayees } from '@/hooks/use-payees';
 import {
   lerResumo, useApagarComissaoDoServico, useDocumentosDaConferencia, useFolhaComissao, useLancarComissaoDoServico,
 } from '@/hooks/use-conferencia-comissao';
-import { codigoDaLinha, percentual, reais, type LinhaDaFolha, type OsDaFolha, type ResumoComissao } from '@/lib/conferencia-comissao';
+import { codigoDaLinha, numeroDoCampo, percentual, reais, type LinhaDaFolha, type OsDaFolha, type ResumoComissao } from '@/lib/conferencia-comissao';
 import { intervaloDoMes, nomeDoMes, somarMes } from '@/lib/diarias';
 import { normalizePhoneE164 } from '@/lib/masks';
 import { hojeLocal } from '@/lib/dia';
@@ -139,7 +139,8 @@ function OsParaLancar({ os, favorecidoId, tetoPct, pedir }: {
           {os.cliente_pagou_em ? 'O cliente já pagou: a comissão entra na conta agora.' : 'O cliente ainda não pagou: a comissão fica aguardando.'}
         </p>
       </div>
-      {os.linhas.map((l) => <LinhaParaLancar key={l.linha_id} os={os} linha={l} favorecidoId={favorecidoId} tetoPct={tetoPct} pedir={pedir} />)}
+      {/* a chave muda quando a comissão gravada muda: o campo volta ao que está no banco (depois de apagar, vazio) */}
+      {os.linhas.map((l) => <LinhaParaLancar key={`${l.linha_id}:${l.dele?.id ?? '-'}:${l.dele?.valor ?? ''}:${l.dele?.percentual ?? ''}`} os={os} linha={l} favorecidoId={favorecidoId} tetoPct={tetoPct} pedir={pedir} />)}
       {os.os_inteira.map((c) => (
         <p key={c.id} className="rounded-md bg-muted px-3 py-2 text-sm">
           OS inteira · {c.rotulo} · <strong>{reais(c.valor)}</strong> · {SITUACAO[c.situacao]}
@@ -159,7 +160,8 @@ function LinhaParaLancar({ os, linha: l, favorecidoId, tetoPct, pedir }: {
   const [texto, setTexto] = useState(
     l.dele ? String(l.dele.modo === 'percentual' ? l.dele.percentual ?? '' : l.dele.valor).replace('.', ',') : '',
   );
-  const numero = Number(texto.replace(/\./g, '').replace(',', '.'));
+  const numero = numeroDoCampo(texto);
+  const paga = l.dele?.situacao === 'paga';
   const valido = texto.trim() !== '' && Number.isFinite(numero) && numero > 0;
   const id = `lancar-${l.linha_id}`;
 
@@ -189,6 +191,9 @@ function LinhaParaLancar({ os, linha: l, favorecidoId, tetoPct, pedir }: {
           {l.dele.modo === 'percentual' && l.dele.percentual != null ? ` (${percentual(l.dele.percentual)})` : ' (combinado)'} · {SITUACAO[l.dele.situacao]}
         </p>
       )}
+      {paga ? (
+        <p className="mt-2 text-xs text-muted-foreground">Comissão já paga: não muda por aqui.</p>
+      ) : (
       <div className="mt-2 flex flex-wrap items-end gap-2">
         <div className="space-y-1">
           <Label htmlFor={id} className="text-xs">{modo === 'percentual' ? 'Percentual do serviço' : 'Valor combinado (R$)'}</Label>
@@ -215,6 +220,7 @@ function LinhaParaLancar({ os, linha: l, favorecidoId, tetoPct, pedir }: {
           </Button>
         )}
       </div>
+      )}
     </div>
   );
 }

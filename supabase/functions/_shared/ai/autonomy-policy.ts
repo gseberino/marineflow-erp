@@ -72,6 +72,10 @@ export const NEVER_AUTONOMOUS = new Set<string>([
   "enviar_lembrete_de_promessa",
   // lembrete do sinal (01/12/2026): mensagem a CLIENTE, com valor e chave Pix — sempre com o "sim" dele.
   "enviar_lembrete_do_sinal",
+  // Folha de comissão do técnico (04/12/2026, revisão): lançar comissão é dinheiro do técnico, e o resumo vai a ele com
+  // valor — sempre com o "sim" do dono, mesmo que alguém grave autonomia para elas. (O envio a si mesmo é low e roda direto.)
+  "lancar_comissao_servico",
+  "enviar_folha_comissao",
   // régua de cobrança (02/12/2026, dono: "libera a exceção; quero começar a trabalhar com cobrança automática"): os 3
   // passos saem sem "sim" a cada envio — a EXCEÇÃO é essa, e só porque o "sim" em ligar a régua vale por eles. Ligar,
   // então, nunca é autônomo.

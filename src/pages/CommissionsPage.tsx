@@ -208,8 +208,10 @@ export default function CommissionsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      {c.status === 'pending' && (
-                        <Button 
+                      {/* comissão da conta corrente (modo preenchido) é paga pela conta: Aprovar criaria uma conta a pagar
+                          e pagaria duas vezes (revisão 04/12/2026; a V2 já escondia) */}
+                      {c.status === 'pending' && !(c as { modo?: string | null }).modo && (
+                        <Button
                           size="sm" 
                           onClick={() => approveMutation.mutate(c)}
                           disabled={approveMutation.isPending}

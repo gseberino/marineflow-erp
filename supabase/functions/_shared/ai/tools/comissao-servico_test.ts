@@ -1,7 +1,7 @@
 // A Folha de comissão do técnico pelo assistente (04/12/2026): o que o dono diz → OS, serviço, mês e valor; e as duas
 // travas — a folha (interna) nunca vai ao comissionado, e o cartão do SIM mostra o texto inteiro que vai a ele.
 import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { comissaoServicoTools, destinoRecusado, lancamentoDito, mesDito, separarCodigo, textoDoCartaoDoResumo } from "./comissao-servico.ts";
+import { comissaoServicoTools, destinoRecusado, impressaoDoTexto, lancamentoDito, mesDito, separarCodigo, textoDoCartaoDoResumo } from "./comissao-servico.ts";
 import { ASSUNTO_DAS_ACOES } from "../assunto.ts";
 
 const AGORA = new Date("2026-12-04T13:00:00-03:00");
@@ -15,6 +15,22 @@ Deno.test("código do papel: 'OS-00129 · 2' num campo só vira a OS e o serviç
   assertEquals(separarCodigo("OS-00129", "baterias"), { os: "OS-00129", servico: "baterias" });
   assertEquals(separarCodigo("OS-00129", ""), { os: "OS-00129", servico: "" });
   assertEquals(separarCodigo("129", ""), { os: "129", servico: "" });
+  assertEquals(separarCodigo("OS-00129", ""), { os: "OS-00129", servico: "" });
+});
+
+Deno.test("código do papel (revisão): o sufixo sempre sai da OS; serviço diferente = pergunta", () => {
+  // código inteiro E serviço preenchido: antes buscava a OS-01292
+  assertEquals(separarCodigo("OS-00129 · 2", "2"), { os: "OS-00129", servico: "2" });
+  assertEquals(separarCodigo("OS-00129 · 2", "3").conflito !== undefined, true);
+  // o nome do serviço dito à parte vence o número do código só se não for número
+  assertEquals(separarCodigo("OS-00129 · 2", "baterias"), { os: "OS-00129", servico: "baterias" });
+  // como chega transcrito do áudio
+  assertEquals(separarCodigo("OS 129 serviço 2", ""), { os: "OS 129", servico: "2" });
+  assertEquals(separarCodigo("129, serviço 2", ""), { os: "129", servico: "2" });
+  assertEquals(separarCodigo("OS-00129 – 2", ""), { os: "OS-00129", servico: "2" });
+  assertEquals(separarCodigo("OS 129 número 2", ""), { os: "OS 129", servico: "2" });
+  assertEquals(separarCodigo("OS-00129 . 2", ""), { os: "OS-00129", servico: "2" });
+  assertEquals(separarCodigo("129 nº 3", ""), { os: "129", servico: "3" });
 });
 
 Deno.test("mês: nome, número, ano e atalhos; sem mês = o corrente", () => {
@@ -29,6 +45,9 @@ Deno.test("mês: nome, número, ano e atalhos; sem mês = o corrente", () => {
   const janeiro = new Date("2027-01-10T12:00:00-03:00");
   assertEquals(mesDito("dezembro", janeiro), { de: "2026-12-01", ate: "2026-12-31", rotulo: "dezembro de 2026" });
   assertEquals(mesDito("mes passado", janeiro), { de: "2026-12-01", ate: "2026-12-31", rotulo: "dezembro de 2026" });
+  assertEquals(mesDito("nov/2026", AGORA), { de: "2026-11-01", ate: "2026-11-30", rotulo: "novembro de 2026" });
+  assertEquals(mesDito("novembro/2026", AGORA), { de: "2026-11-01", ate: "2026-11-30", rotulo: "novembro de 2026" });
+  assertEquals(mesDito("11-2026", AGORA), { de: "2026-11-01", ate: "2026-11-30", rotulo: "novembro de 2026" });
   assertEquals("error" in mesDito("quinzena", AGORA), true);
   assertEquals("error" in mesDito("13/2026", AGORA), true);
 });
@@ -78,4 +97,15 @@ Deno.test("cartão do SIM do resumo: número inteiro e o texto que vai, sem dado
 Deno.test("assunto: pedido corrigido só substitui o da mesma pessoa e do mesmo serviço", () => {
   assertEquals(ASSUNTO_DAS_ACOES.lancar_comissao_servico, ["comissionado", "os", "servico"]);
   assertEquals(ASSUNTO_DAS_ACOES.enviar_folha_comissao, ["comissionado", "documento", "para", "mes"]);
+});
+
+Deno.test("reenvio: o papel corrigido muda a chave do envio (o mesmo papel em 2 min não sai de novo)", () => {
+  assertEquals(impressaoDoTexto("Total: R$ 300,00"), impressaoDoTexto("Total: R$ 300,00"));
+  assertEquals(impressaoDoTexto("Total: R$ 300,00") === impressaoDoTexto("Total: R$ 250,00"), false);
+});
+
+Deno.test("nunca sem o SIM: as duas estão na lista do sempre-com-confirmação", async () => {
+  const { NEVER_AUTONOMOUS } = await import("../autonomy-policy.ts");
+  assertEquals(NEVER_AUTONOMOUS.has("lancar_comissao_servico"), true);
+  assertEquals(NEVER_AUTONOMOUS.has("enviar_folha_comissao"), true);
 });

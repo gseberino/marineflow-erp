@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  codigoDaLinha, montarFolhaConferenciaHtml, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
+  codigoDaLinha, montarFolhaConferenciaHtml, observacaoDaLinha, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
   type FolhaComissao, type ResumoComissao,
 } from './conferencia-comissao';
 import { FAIXAS_DA_OPEN_SANS_DO_SERVIDOR } from '../../supabase/functions/_shared/pdf/open-sans-faixas';
@@ -49,6 +49,19 @@ const RESUMO: ResumoComissao = {
 const AGORA = new Date('2026-12-04T13:00:00-03:00');
 
 describe('conferência da comissão por serviço', () => {
+  it('observação: a descrição "serviço: o que fez" (revisão 04/12) não repete o serviço no papel', () => {
+    expect(observacaoDaLinha('Revisão do quadro', 'Revisão do quadro: trocou os disjuntores')).toBe('trocou os disjuntores');
+    expect(observacaoDaLinha('Revisão do quadro', 'Revisão do quadro')).toBeNull();
+    expect(observacaoDaLinha('Revisão do quadro', 'Instalou e testou')).toBe('Instalou e testou');
+    expect(observacaoDaLinha('Revisão do quadro', null)).toBeNull();
+    expect(observacaoDaLinha('Revisão do quadro', 'Revisão do quadro:')).toBeNull();
+    const folha: FolhaComissao = { ...FOLHA, os: [{ ...FOLHA.os[0], linhas: [{ ...FOLHA.os[0].linhas[0],
+      dele: { ...FOLHA.os[0].linhas[0].dele!, descricao: 'Instalação das baterias de lítio: Instalou e testou' } }] }] };
+    const html = montarFolhaConferenciaHtml({ folha, empresa: { nome: 'HBR' }, geradoEm: AGORA });
+    expect(html).toContain('<div class="sub">Instalou e testou</div>');
+    expect(html).not.toContain('lítio: Instalou');
+  });
+
   it('código da linha e percentual', () => {
     expect(codigoDaLinha('OS-00129', 3)).toBe('OS-00129 · 3');
     expect(codigoDaLinha('OS-00129', null)).toBe('OS-00129');
