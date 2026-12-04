@@ -19,7 +19,9 @@ import {
 import { estadoDoPedido } from '@/lib/instrucoes-sugeridas';
 import { motivoDaFalha } from '@/lib/orcamento-tecnico-ia';
 import { intercalarCancelados, numerarComCancelados } from '../../../supabase/functions/_shared/linhas-da-os';
-import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
+import {
+  useItensCancelados, servicosCancelados, veValoresDoCancelado, AVISO_FALHA_DOS_CANCELADOS,
+} from '@/hooks/use-itens-cancelados';
 import { LinhaCancelada, resumoDosCancelados } from './linha-cancelada';
 
 interface ServicesSectionProps {
@@ -84,15 +86,17 @@ export function ServicesSection(props: ServicesSectionProps) {
   // cobrança conta no número (regra 4A). É o mesmo número do cartão da via e do "serviço N" no WhatsApp.
   // Item cancelado (F3): o serviço cancelado a pedido do cliente fica na lista, riscado e sem botão, e conta no número
   // dos outros (IC-05) — cancelar o 2 não faz o 3 virar 2. Sem cancelado, a conta é a de sempre (numerarLinhas).
-  const { data: itensCancelados } = useItensCancelados(isNew ? undefined : orderId);
+  // Revisão da F3: vitrine que não pôde ser lida não numera — sem ela o 3 sairia "2", em silêncio. O número some e o
+  // aviso aparece; leitura que deu certo e voltou [] numera como sempre.
+  const { data: itensCancelados, isError: falhaDosCancelados } = useItensCancelados(isNew ? undefined : orderId);
   const cancelados = useMemo(() => servicosCancelados(itensCancelados), [itensCancelados]);
   const numeracao = useMemo(
     () => numerarComCancelados((soServices || []) as Array<{ id: string; created_at?: string | null }>, cancelados),
     [soServices, cancelados],
   );
   const numeroPorLinha = useMemo(
-    () => new Map(numeracao.vivos.map((l) => [l.id, l.numero])),
-    [numeracao],
+    () => new Map(falhaDosCancelados ? [] : numeracao.vivos.map((l) => [l.id, l.numero] as const)),
+    [numeracao, falhaDosCancelados],
   );
   const numeroDoCancelado = useMemo(
     () => new Map(numeracao.cancelados.map((c) => [c.id, c.numero])),
@@ -100,7 +104,10 @@ export function ServicesSection(props: ServicesSectionProps) {
   );
 
   // Instrução sugerida pelo assistente (via v2, F2, canal A). Só o admin pede e aprova; OS nova não tem linha gravada.
-  const admin = useOptionalAuth()?.user?.role === 'admin';
+  const cargo = useOptionalAuth()?.user?.role;
+  const admin = cargo === 'admin';
+  // Técnico não vê R$ nem motivo do cancelado (as linhas vivas dele já vêm das views sem valor).
+  const semValoresDoCancelado = !veValoresDoCancelado(cargo);
   const osDasSugestoes = !isNew && orderId && admin ? orderId : undefined;
   const { data: sugeridas } = useInstrucoesSugeridas(osDasSugestoes);
   const pedirInstrucoes = usePedirInstrucoes(osDasSugestoes);
@@ -304,6 +311,11 @@ export function ServicesSection(props: ServicesSectionProps) {
 
           return (
             <div>
+              {falhaDosCancelados && (
+                <p role="alert" className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                  {AVISO_FALHA_DOS_CANCELADOS}
+                </p>
+              )}
               {persisted.length === 0 && drafts.length === 0 && openNewSvcCards.length === 0 && cancelados.length === 0 && (
                 <p className="text-sm text-muted-foreground p-5">
                   {t.services.noServicesLinked}
@@ -332,6 +344,7 @@ export function ServicesSection(props: ServicesSectionProps) {
                       numero={numeroDoCancelado.get(x.linha.id)}
                       formatCurrency={formatCurrency}
                       unidade={BILLING_UNIT_LABELS[x.linha.unidade || ''] || x.linha.unidade || ''}
+                      semValores={semValoresDoCancelado}
                     />
                   );
                 }
@@ -496,7 +509,7 @@ export function ServicesSection(props: ServicesSectionProps) {
         {/* Services subtotal bar */}
         {(servicesItemCount > 0 || cancelados.length > 0) && !isNew && (
           <div className="px-5 py-3 border-t bg-muted/30 flex items-center justify-between text-sm flex-wrap gap-2">
-            <span className="text-muted-foreground">{servicesItemCount} {servicesItemCount === 1 ? 'serviço' : 'serviços'}{billableHours > 0 ? ` · ${billableHours.toFixed(1)}h faturáveis` : ''}{cancelados.length > 0 ? ` · ${resumoDosCancelados(cancelados, formatCurrency)}` : ''}</span>
+            <span className="text-muted-foreground">{servicesItemCount} {servicesItemCount === 1 ? 'serviço' : 'serviços'}{billableHours > 0 ? ` · ${billableHours.toFixed(1)}h faturáveis` : ''}{cancelados.length > 0 ? ` · ${resumoDosCancelados(cancelados, formatCurrency, { semValores: semValoresDoCancelado })}` : ''}</span>
             <span className="font-semibold">{formatCurrency(laborCost)}</span>
           </div>
         )}
