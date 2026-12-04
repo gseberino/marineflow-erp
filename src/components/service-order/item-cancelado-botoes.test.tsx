@@ -355,7 +355,9 @@ describe('a linha cancelada', () => {
     await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(2));
     expect(h.rpc.mock.calls[0]).toEqual(['os_item_reativar', expect.objectContaining({ p_itens: ['c2'], p_simular: true })]);
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(h.toast.success).toHaveBeenCalledWith('Serviço reativado: voltou ao total.');
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    expect(h.toast.success.mock.calls[0][0]).toBe('Serviço reativado: voltou ao total.');
+    expect(h.toast.success.mock.calls[0][1]?.action).toBeUndefined();   // o Desfazer é só do cancelar
   });
 
   it('Excluir de vez pede confirmação e só então chama a porta', async () => {
@@ -402,5 +404,245 @@ describe('o Excluir num documento que o cliente já viu', () => {
     await user.click(screen.getByRole('menuitem', { name: /Excluir este serviço/ }));
     const alerta = await screen.findByRole('alertdialog');
     expect(alerta.textContent).not.toContain(FRASE_EXCLUIR_JA_VISTO);
+  });
+});
+
+// ── Revisão independente da F4 (04/12/2026): um teste por achado ─────────────────────────────────────────────────────
+async function cancelarPeloMenu(user: ReturnType<typeof userEvent.setup>) {
+  await itensDoMenu(user, 'Instalação do inversor');
+  await user.click(screen.getByRole('menuitem', { name: /Cancelar este serviço/ }));
+}
+
+/** Um pedido à porta que só responde quando o teste mandar. */
+function adiado<T>() {
+  let resolver!: (v: T) => void;
+  let rejeitar!: (e: unknown) => void;
+  const promessa = new Promise<T>((ok, ko) => { resolver = ok; rejeitar = ko; });
+  return { promessa, resolver, rejeitar };
+}
+
+describe('revisão: [ALTA] os avisos da porta não somem no caminho de um clique', () => {
+  it('cobrança aberta com valor velho, documento a reenviar e OS quitada aparecem no aviso, que fica mais tempo', async () => {
+    const avisos = [
+      { tipo: 'contas', perda_real: false, texto: 'a cobrança aberta de "Parcela 1" ainda mostra R$ 1.000,00; o saldo da conta agora é R$ 800,00' },
+      { tipo: 'documento_enviado', perda_real: false, texto: 'o cliente já recebeu o documento: mande o novo (o link já mostra a mudança)' },
+      { tipo: 'contas', perda_real: false, texto: 'a conta "Saldo" ficou quitada com o que o cliente já pagou' },
+    ];
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta({ avisos }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true, avisos }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).toBeNull();   // continua sendo um clique
+    const [titulo, opcoes] = h.toast.success.mock.calls[0];
+    expect(titulo).toBe('Serviço cancelado: saiu do total.');
+    expect(opcoes.duration).toBeGreaterThanOrEqual(15_000);
+    const { container } = render(<>{opcoes.description}</>);
+    expect(container.textContent).toContain('A cobrança aberta de "Parcela 1" ainda mostra R$ 1.000,00');
+    expect(container.textContent).toContain('O cliente já recebeu o documento: mande o novo');
+    expect(container.textContent).toContain('ficou quitada');
+  });
+
+  it('o reativar também avisa (ex.: compra que pode aparecer duas vezes no material)', async () => {
+    h.vitrine = { data: [SERVICO_CANCELADO], isError: false, isLoading: false };
+    const avisos = [{ tipo: 'material', perda_real: false, texto: 'a compra de "Guincho" pode aparecer duas vezes no material da agenda: dispense a linha repetida' }];
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta({ acao: 'reativar', avisos, hash: 'h-r' }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ acao: 'reativar', simulacao: false, gravado: true, avisos }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    const linhaCancelada = document.querySelector('[data-item-cancelado="c2"]') as HTMLElement;
+    await user.click(within(linhaCancelada).getByRole('button', { name: /Reativar/ }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    const { container } = render(<>{h.toast.success.mock.calls[0][1].description}</>);
+    expect(container.textContent).toContain('dispense a linha repetida');
+  });
+
+  it('sem aviso, o aviso é o curto de sempre (sem lista e sem duração longa)', async () => {
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta(), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    const opcoes = h.toast.success.mock.calls[0][1];
+    expect(opcoes.description).toBeUndefined();
+    expect(opcoes.duration).toBeUndefined();
+  });
+});
+
+describe('revisão: [MÉDIA] o Desfazer reativa tudo o que a porta cancelou', () => {
+  it('serviço com as peças do kit: o Desfazer manda o serviço E as peças (os ids da resposta)', async () => {
+    const itens = [
+      { tipo: 'servico', id: 'l1', nome: 'Instalação do inversor', quantidade: 1, valor: 100, numero: 1 },
+      { tipo: 'peca', id: 'p7', nome: 'Inversor 3000 W', quantidade: 1, valor: 900 },
+      { tipo: 'peca', id: 'p8', nome: 'Cabo 35 mm²', quantidade: 4, valor: 120 },
+    ];
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta(), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true, itens }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ acao: 'reativar', hash: 'h-r' }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ acao: 'reativar', simulacao: false, gravado: true }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('3 itens cancelados: saíram do total.', expect.anything()));
+    h.toast.success.mock.calls[0][1].action.onClick();
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(4));
+    expect(h.rpc.mock.calls[2]).toEqual(['os_item_reativar', expect.objectContaining({ p_itens: ['l1', 'p7', 'p8'], p_simular: true })]);
+    expect(h.rpc.mock.calls[3]).toEqual(['os_item_reativar', expect.objectContaining({ p_itens: ['l1', 'p7', 'p8'], p_conferir: 'h-r' })]);
+  });
+});
+
+describe('revisão: [MÉDIA] a frase "use Cancelar" só com o Cancelar na tela', () => {
+  it.each([
+    ['interruptor desligado', () => { h.ajustes = { item_cancelado: 'off' }; }, {}],
+    ['técnico', () => { h.cargo = 'technician'; }, {}],
+    ['nota emitida', noop, { invoicingStatus: 'invoiced' }],
+  ])('%s: o Excluir não manda usar um botão que não existe', async (_n, preparar, extra) => {
+    preparar();
+    const user = userEvent.setup();
+    renderServicos({ clienteViuODocumento: true, ...(extra as Record<string, unknown>) });
+    expect(await itensDoMenu(user, 'Instalação do inversor')).toEqual(['Excluir este serviço']);
+    await user.click(screen.getByRole('menuitem', { name: /Excluir este serviço/ }));
+    const alerta = await screen.findByRole('alertdialog');
+    expect(alerta.textContent).not.toContain(FRASE_EXCLUIR_JA_VISTO);
+  });
+
+  it('peças: mesma regra (desligado, sem a frase)', async () => {
+    h.ajustes = {};
+    const user = userEvent.setup();
+    renderPecas({ clienteViuODocumento: true });
+    await itensDoMenu(user, 'Bomba de porão');
+    await user.click(screen.getByRole('menuitem', { name: /Excluir este item/ }));
+    expect((await screen.findByRole('alertdialog')).textContent).not.toContain(FRASE_EXCLUIR_JA_VISTO);
+  });
+});
+
+describe('revisão: [BAIXA] nota emitida esconde o Cancelar (a porta recusa como faturada)', () => {
+  it('OS em andamento com invoicing_status = invoiced: só o Excluir; a linha cancelada fica só leitura', async () => {
+    h.vitrine = { data: [SERVICO_CANCELADO], isError: false, isLoading: false };
+    const user = userEvent.setup();
+    renderServicos({ statusDaOS: 'in_progress', invoicingStatus: 'invoiced' });
+    expect(await itensDoMenu(user, 'Instalação do inversor')).toEqual(['Excluir este serviço']);
+    await user.keyboard('{Escape}');
+    const linhaCancelada = document.querySelector('[data-item-cancelado="c2"]') as HTMLElement;
+    expect(within(linhaCancelada).queryByRole('button', { name: /Reativar/ })).toBeNull();
+  });
+});
+
+const PERGUNTA_DESCONTO = {
+  chave: 'desconto', pergunta: 'O documento tem desconto fixo de R$ 200,00. Como fica?',
+  opcoes: [
+    { valor: 'manter_valor', valor_em_reais: 200, texto: 'Manter R$ 200,00' },
+    { valor: 'manter_percentual', valor_em_reais: 95.38, texto: 'Manter o mesmo % (R$ 95,38)' },
+  ],
+};
+
+describe('revisão: [BAIXA] o diálogo nunca trava nem engole a recusa', () => {
+  it('a nova simulação falhou depois da resposta: "Tentar de novo" simula outra vez e libera o botão', async () => {
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta({ perda_real: true, precisa_responder: [PERGUNTA_DESCONTO], hash: 'h0' }), error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: 'TypeError: Failed to fetch' } })
+      .mockResolvedValueOnce({ data: resposta({ perda_real: false, precisa_responder: [], hash: 'h1' }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    const dialogo = await screen.findByRole('dialog');
+    await user.click(within(dialogo).getByLabelText('Manter o mesmo % (R$ 95,38)'));
+    const erro = await within(dialogo).findByRole('alert');
+    expect(erro.textContent).toContain('Não deu para concluir. Nada foi alterado.');   // nunca o "TypeError" cru
+    const botao = within(dialogo).getByRole('button', { name: 'Cancelar o item' });
+    expect(botao).toBeDisabled();
+    await user.click(within(dialogo).getByRole('button', { name: 'Tentar de novo' }));
+    await waitFor(() => expect(botao).toBeEnabled());
+    expect(h.rpc.mock.calls[2]).toEqual(['os_item_cancelar', expect.objectContaining({ p_simular: true, p_respostas: { desconto: 'manter_percentual' } })]);
+    await user.click(botao);
+    await waitFor(() => expect(h.rpc.mock.calls[3]).toEqual(['os_item_cancelar', expect.objectContaining({ p_simular: false, p_conferir: 'h1' })]));
+  });
+
+  it('enquanto grava, Voltar fica desligado e Esc não fecha; a recusa do banco aparece no diálogo', async () => {
+    const gravacao = adiado<{ data: unknown; error: unknown }>();
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta({ perda_real: true, avisos: [{ tipo: 'servico_comecado', perda_real: true, texto: 'o serviço já começou' }] }), error: null })
+      .mockReturnValueOnce(gravacao.promessa)
+      .mockResolvedValueOnce({ data: resposta({ perda_real: true, hash: 'h-nova' }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    const dialogo = await screen.findByRole('dialog');
+    await user.click(within(dialogo).getByRole('button', { name: 'Cancelar o item' }));
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(2));
+    expect(within(dialogo).getByRole('button', { name: 'Voltar' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    gravacao.resolver({ data: null, error: { message: 'ORÇ-00140 mudou depois do pedido. Consulte de novo.' } });
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('mudou depois do pedido');
+    // depois da recusa o diálogo volta a fechar normalmente
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Voltar' })).toBeEnabled());
+  });
+
+  it('a dica do banco aparece junto da pergunta (o imposto perto do piso do já pago)', async () => {
+    const pergunta = {
+      chave: 'imposto', pergunta: 'O imposto está em R$. Como fica?',
+      dica: 'Com "proporcional" o total (R$ 900,00) fica abaixo do que o cliente já pagou (R$ 950,00): só "manter" deixa cancelar.',
+      opcoes: [{ valor: 'proporcional', texto: 'Proporcional' }, { valor: 'manter', texto: 'Manter o valor' }],
+    };
+    h.rpc.mockResolvedValueOnce({ data: resposta({ perda_real: true, precisa_responder: [pergunta] }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    const dialogo = await screen.findByRole('dialog');
+    expect(within(dialogo).getByText(/só "manter" deixa cancelar/)).toBeInTheDocument();
+  });
+
+  it('parcelas: "cancelada" sem inventar o porquê (os avisos dizem); "quitada" com o valor; nome inteiro, sem truncar', async () => {
+    h.rpc.mockResolvedValueOnce({ data: resposta({
+      perda_real: true,
+      recebiveis: [
+        { id: 'r1', descricao: 'Parcela 2 de 3 — entrega do barco', de: 12345.67, para: 0, status: 'cancelled' },
+        { id: 'r2', descricao: 'Saldo', de: 800, para: 500, status: 'paid' },
+      ],
+    }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    const dialogo = await screen.findByRole('dialog');
+    const r1 = dialogo.querySelector('[data-parcela="r1"]') as HTMLElement;
+    const r2 = dialogo.querySelector('[data-parcela="r2"]') as HTMLElement;
+    expect(r1.textContent).toMatch(/cancelada$/);
+    expect(r1.textContent).not.toContain('o já pago cobre');
+    expect(r2.textContent).toMatch(/quitada/);
+    const nome = within(r1).getByText('Parcela 2 de 3 — entrega do barco');
+    expect(nome.className.split(/\s+/)).not.toContain('truncate');
+    expect(r1.className).toContain('flex-wrap');
+  });
+});
+
+describe('revisão: [BAIXA] um fluxo por vez (o Desfazer não corre junto de outro)', () => {
+  it('Desfazer clicado com o Reativar de outra linha em andamento: ignorado', async () => {
+    h.vitrine = { data: [SERVICO_CANCELADO], isError: false, isLoading: false };
+    const simulacaoDoReativar = adiado<{ data: unknown; error: unknown }>();
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta(), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true }), error: null })
+      .mockReturnValueOnce(simulacaoDoReativar.promessa);
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    const desfazer = h.toast.success.mock.calls[0][1].action.onClick;
+    const linhaCancelada = document.querySelector('[data-item-cancelado="c2"]') as HTMLElement;
+    await user.click(within(linhaCancelada).getByRole('button', { name: /Reativar/ }));
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(3));
+    desfazer();   // o onClick guardado no toast, com o render antigo
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.rpc).toHaveBeenCalledTimes(3);
+    simulacaoDoReativar.resolver({ data: resposta({ acao: 'reativar', perda_real: true }), error: null });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });
