@@ -105,6 +105,13 @@ begin
       v_fonte := replace(v_fonte,
         E'  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a esta agrupada',
         E'  -- Item cancelado (F1): o cancelado na agrupada ficaria para trás, e desagrupar ressuscitaria o item vivo na original.\n  -- A recusa fica aqui, no desagrupar de verdade, e não em _os_impedimento_para_desagrupar: o gatilho\n  -- _os_agrupada_guarda_destino usa o impedimento para deixar cancelar a agrupada direto, e esta recusa se desfaz (reativar).\n  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_bloqueio\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;\n  if v_bloqueio is not null then\n    raise exception ''% tem item cancelado depois de agrupar (%): reative o item antes de desagrupar.'',\n      v_ag.service_order_number, v_bloqueio using errcode = ''22023'';\n  end if;\n\n  -- Trava as origens (mesma ordem do agrupar) e confere que seguem presas a esta agrupada');
+      -- Item cancelado, F2 (20270304130000; na bancada pelo calço): a troca DECLARADA — o mesmo select passa a morar no helper
+      -- único private._agrupado_cancelado_depois. Só quando o corpo chama o helper; qualquer outra diferença continua reprovando.
+      if position('private._agrupado_cancelado_depois(' in v_novo) > 0 then
+        v_fonte := replace(v_fonte,
+          E'  select string_agg(c.nome, '', '' order by c.ordem_em, c.id) into v_bloqueio\n    from public.service_order_itens_cancelados c\n   where c.service_order_id = p_agrupado and c.cancelado_em > v_grupo.criado_em;\n',
+          E'  v_bloqueio := private._agrupado_cancelado_depois(p_agrupado, v_grupo.criado_em);   -- F2: o helper único\n');
+      end if;
     end if;
     perform pg_temp.ok(format('C1 %s: sem os blocos "-- PÓS-MERGE: (C)", é o corpo da fonte (com pelo menos um bloco)', v_nome),
       v_fonte is not null and position('-- PÓS-MERGE: (C)' in v_novo) > 0 and pg_temp.sem_blocos(v_novo) = v_fonte,
