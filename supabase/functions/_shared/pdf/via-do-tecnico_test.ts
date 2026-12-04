@@ -702,3 +702,66 @@ Deno.test("glifos: todo caractere que vai ao papel existe na Open Sans do servid
     assertEquals(fora, [], `fora da Open Sans: ${fora.map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`).join(", ")}`);
   }
 });
+
+// ═══ Item cancelado (F3, 04/12/2026): o número fixo e o "não fazer" (IC-05) ═══════════════════════════════════════════
+
+function dadosComCancelado(cancelados: DadosDaVia["cancelados"]): DadosDaVia {
+  return dados({
+    linhas: [
+      { id: "k1", created_at: "2026-12-01T09:00:00Z", name_snapshot: "Instalação do inversor" },
+      { id: "k3", created_at: "2026-12-01T11:00:00Z", name_snapshot: "Teste final" },
+    ],
+    materiais: [],
+    passos: [],
+    cancelados,
+  });
+}
+
+Deno.test("item cancelado: sem cancelado (ausente ou vazio), a via, o retrato e a impressão são os de sempre", () => {
+  const sem = dadosComCancelado(undefined);
+  const vazio = dadosComCancelado([]);
+  assertEquals(htmlDaVia(montarViaDoTecnico(vazio)), htmlDaVia(montarViaDoTecnico(sem)));
+  assertEquals(retratoDoDado(vazio), retratoDoDado(sem));
+  assert(!("cancelados" in retratoDoDado(sem)), "a chave só existe quando há cancelado");
+  assertEquals(impressaoDaVia(vazio), impressaoDaVia(sem));
+  assert(!("cancelados" in montarViaDoTecnico(sem).extras));
+});
+
+Deno.test("item cancelado: o 2 cancelado sai riscado no lugar e o 3 continua 3 (IC-05)", () => {
+  const d = dadosComCancelado([{ id: "k2", ordem_em: "2026-12-01T10:00:00Z", nome: "Troca das baterias" }]);
+  const m = montarViaDoTecnico(d, { modo: "via" });
+  assertEquals(m.extras.services?.map((s) => s.numero), [1, 3]);
+  assertEquals(m.extras.cancelados, [{ numero: 2, name: "Troca das baterias" }]);
+  assertEquals(m.servicos, 2);
+  const html = htmlDaVia(m);
+  assertStringIncludes(html, '<div class="svctitle"><s>2 · Troca das baterias</s> <span class="selo">CANCELADO</span></div>');
+  assertStringIncludes(html, "Cancelado pelo cliente: não fazer.");
+  const i1 = html.indexOf("1 · Instalação do inversor");
+  const i2 = html.indexOf("2 · Troca das baterias");
+  const i3 = html.indexOf("3 · Teste final");
+  assert(i1 > 0 && i1 < i2 && i2 < i3, "na ordem do número");
+  // O retrato ganha a chave (a via já entregue volta com "A OS mudou") e numera os vivos com o número fixo.
+  const r = retratoDoDado(d);
+  assertEquals((r as { cancelados?: unknown }).cancelados, [[2, "Troca das baterias"]]);
+  assertEquals(r.linhas.map((l) => l[0]), [1, 3]);
+  assertNotEquals(partes(impressaoDaVia(d)).dado, partes(impressaoDaVia(dadosComCancelado([]))).dado);
+  // Vale também na via de uma pessoa.
+  assertStringIncludes(htmlDaVia(montarViaDoTecnico(d, { pessoa: ALEX })), "Cancelado pelo cliente: não fazer.");
+});
+
+Deno.test("item cancelado: todos os serviços cancelados ainda mostram a seção; cobrança cancelada não vai ao papel", () => {
+  const d = dados({
+    linhas: [],
+    materiais: [],
+    passos: [],
+    cancelados: [
+      { id: "x1", ordem_em: "2026-12-01T09:00:00Z", nome: "Instalação do inversor" },
+      { id: "x2", ordem_em: "2026-12-01T10:00:00Z", nome: "Frete do equipamento" },
+    ],
+  });
+  const m = montarViaDoTecnico(d);
+  assertEquals(m.extras.cancelados, [{ numero: 1, name: "Instalação do inversor" }]);
+  const html = htmlDaVia(m);
+  assertStringIncludes(html, "Serviços desta OS");
+  assert(!html.includes("Frete do equipamento"));
+});

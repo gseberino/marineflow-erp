@@ -20,6 +20,7 @@ import { StatusChip } from '@/v2/components/StatusChip';
 import { serviceOrderStatusTone } from '@/v2/status-map';
 import { useI18n } from '@/i18n';
 import { useServiceOrder } from '@/hooks/use-service-orders';
+import { useItensCancelados, pecasCanceladas, servicosCancelados } from '@/hooks/use-itens-cancelados';
 import { campoDaUnidade } from '@/lib/unidade';
 
 /** Só o que a janela lê da OS (vem do mesmo select da tela da OS). */
@@ -76,6 +77,16 @@ export function JanelaDaOS({ osId, onFechar }: { osId: string; onFechar: () => v
     .map((x) => x.app_users?.full_name).filter(Boolean).join(', ');
   const servicos = os?.service_order_services ?? [];
   const pecas = os?.service_order_parts ?? [];
+  // Item cancelado (F3): o que o cliente pediu para tirar aparece riscado no fim da lista — sem valor e sem motivo.
+  const { data: itensCancelados } = useItensCancelados(osId);
+  const servicosRiscados = servicosCancelados(itensCancelados);
+  const pecasRiscadas = pecasCanceladas(itensCancelados);
+  const riscado = (c: { id: string; nome: string; quantidade: number }) => (
+    <li key={`cancelado-${c.id}`} className="break-words text-muted-foreground">
+      <span className="line-through">{Number(c.quantidade) !== 1 ? `${Number(c.quantidade)}× ` : ''}{c.nome}</span>
+      <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide">cancelado</span>
+    </li>
+  );
   const temValor = os?.grand_total !== undefined && os?.grand_total !== null;
 
   const linhas: Array<[string, string]> = os ? [
@@ -130,9 +141,9 @@ export function JanelaDaOS({ osId, onFechar }: { osId: string; onFechar: () => v
               </section>
             )}
 
-            {servicos.length > 0 && (
+            {servicos.length + servicosRiscados.length > 0 && (
               <section>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Serviços ({servicos.length})</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Serviços ({servicos.length}){servicosRiscados.length > 0 ? ` · ${servicosRiscados.length} cancelado${servicosRiscados.length === 1 ? '' : 's'}` : ''}</h4>
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">
                   {servicos.map((s) => (
                     <li key={s.id} className="break-words">
@@ -140,13 +151,14 @@ export function JanelaDaOS({ osId, onFechar }: { osId: string; onFechar: () => v
                       {s.services?.name ?? s.name_snapshot ?? 'Serviço'}
                     </li>
                   ))}
+                  {servicosRiscados.map(riscado)}
                 </ul>
               </section>
             )}
 
-            {pecas.length > 0 && (
+            {pecas.length + pecasRiscadas.length > 0 && (
               <section>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Peças ({pecas.length})</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Peças ({pecas.length}){pecasRiscadas.length > 0 ? ` · ${pecasRiscadas.length} cancelada${pecasRiscadas.length === 1 ? '' : 's'}` : ''}</h4>
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">
                   {pecas.map((p) => (
                     <li key={p.id} className="break-words">
@@ -154,6 +166,7 @@ export function JanelaDaOS({ osId, onFechar }: { osId: string; onFechar: () => v
                       {p.products?.name ?? p.notes ?? 'Peça'}
                     </li>
                   ))}
+                  {pecasRiscadas.map(riscado)}
                 </ul>
               </section>
             )}

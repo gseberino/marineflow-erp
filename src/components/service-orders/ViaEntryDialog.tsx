@@ -11,7 +11,8 @@ import { useLancarVia } from '@/hooks/use-lancar-via';
 import { isoParaInputLocal } from '@/lib/datetime-local';
 import { temAlgoParaLancar, type LancamentoDaVia, type SituacaoDaVolta } from '@/lib/lancar-via';
 import { ehLinhaDeCobranca } from '@/lib/route-sheet';
-import { numerarLinhas } from '../../../supabase/functions/_shared/linhas-da-os';
+import { numerarComCancelados } from '../../../supabase/functions/_shared/linhas-da-os';
+import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
 
 const OPCOES: Array<{ valor: SituacaoDaVolta; rotulo: string }> = [
   { valor: 'feito', rotulo: 'Feito' },
@@ -23,6 +24,8 @@ const DA_VOLTA = new Set(['feito', 'parcial', 'nao_feito']);
 
 export interface ViaEntryService {
   id: string;
+  /** Para a ordem com os cancelados (o número fixo, IC-05). */
+  created_at?: string | null;
   name_snapshot?: string | null;
   services?: { name?: string | null } | null;
   field_status?: string | null;
@@ -58,8 +61,25 @@ export function ViaEntryDialog({
 }) {
   const lancar = useLancarVia();
 
-  // Os serviços como estão no papel: número da OS inteira, cobrança fora (numera ANTES de tirar).
-  const doPapel = useMemo(() => numerarLinhas(services).filter((s) => !ehLinhaDeCobranca(s)), [services]);
+  // Os serviços como estão no papel: número da OS inteira, cobrança fora (numera ANTES de tirar). O cancelado a pedido
+  // do cliente conta no número (F3, IC-05): sai na lista, riscado e sem botão — "não fazer" não se lança.
+  const { data: itensCancelados } = useItensCancelados(orderId);
+  const numeradas = useMemo(
+    () => numerarComCancelados(services, servicosCancelados(itensCancelados)),
+    [services, itensCancelados],
+  );
+  const doPapel = useMemo(() => numeradas.vivos.filter((s) => !ehLinhaDeCobranca(s)), [numeradas]);
+  const canceladosDoPapel = useMemo(
+    () => numeradas.cancelados.filter((c) => !ehLinhaDeCobranca({ name_snapshot: c.nome })),
+    [numeradas],
+  );
+  const cartoes = useMemo(
+    () => [
+      ...doPapel.map((s) => ({ numero: s.numero, vivo: s, cancelado: null })),
+      ...canceladosDoPapel.map((c) => ({ numero: c.numero, vivo: null, cancelado: c })),
+    ].sort((a, b) => a.numero - b.numero),
+    [doPapel, canceladosDoPapel],
+  );
 
   // Só as linhas do papel: a de cobrança escondida, com situação já gravada, acendia o Lançar sem nada marcado na tela
   // e era regravada no clique (revisão da F1, consumidores-1).
@@ -116,10 +136,18 @@ export function ViaEntryDialog({
           </div>
         </div>
 
-        {doPapel.length > 0 && (
+        {cartoes.length > 0 && (
           <div className="space-y-2">
             <Label>Serviços</Label>
-            {doPapel.map((s) => {
+            {cartoes.map(({ vivo: s, cancelado: c }) => {
+              if (!s) {
+                return (
+                  <div key={c!.id} className="rounded-md border border-dashed p-2.5 text-sm text-muted-foreground">
+                    <span className="line-through">{c!.numero} · {c!.nome}</span>
+                    {' — '}Cancelado pelo cliente: não fazer
+                  </div>
+                );
+              }
               const atual = l.servicos[s.id]?.situacao || '';
               return (
                 <div key={s.id} className="space-y-2 rounded-md border p-2.5">

@@ -76,7 +76,7 @@ function falhou(rotulo: string, e: { message?: string } | null | undefined): nev
 /** Lê tudo o que a via da OS precisa, numa ida só (as leituras correm juntas). */
 export async function carregarDadosDaVia(admin: Admin, serviceOrderId: string, settings: Record<string, string>): Promise<LeituraDaVia> {
   try {
-    const [os, linhas, passos, materiais, levantamento] = await Promise.all([
+    const [os, linhas, passos, materiais, levantamento, cancelados] = await Promise.all([
       admin.from("service_orders").select(SELECT_DA_OS_DA_VIA).eq("id", serviceOrderId).maybeSingle(),
       admin.from("service_order_services").select("*, services(name, service_system)").eq("service_order_id", serviceOrderId)
         .order("created_at", { ascending: true }).order("id", { ascending: true }),
@@ -87,6 +87,10 @@ export async function carregarDadosDaVia(admin: Admin, serviceOrderId: string, s
       admin.from("service_surveys")
         .select("id, service_survey_answers(seq, question_snapshot, answer_value, skipped_reason, photo_path)")
         .eq("service_order_id", serviceOrderId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      // Os SERVIÇOS cancelados a pedido do cliente (F3 do item cancelado): contam no número e saem riscados. Sem o
+      // motivo (IC-07): a via não o mostra.
+      admin.from("service_order_itens_cancelados").select("id, ordem_em, nome").eq("service_order_id", serviceOrderId)
+        .eq("tipo", "servico").order("ordem_em", { ascending: true }).order("id", { ascending: true }),
     ]);
     if (os.error) falhou("a OS", os.error);
     if (!os.data) return { ok: false, motivo: "a OS não foi encontrada" };
@@ -94,6 +98,7 @@ export async function carregarDadosDaVia(admin: Admin, serviceOrderId: string, s
     if (passos.error) falhou("o roteiro", passos.error);
     if (materiais.error) falhou("o material", materiais.error);
     if (levantamento.error) falhou("o levantamento", levantamento.error);
+    if (cancelados.error) falhou("os itens cancelados", cancelados.error);
 
     const linhasDaVia = (linhas.data ?? []) as LinhaDaVia[];
     const ids = [...new Set(linhasDaVia.map((l) => l.responsavel_payee_id).filter((id): id is string => !!id))];
@@ -121,6 +126,8 @@ export async function carregarDadosDaVia(admin: Admin, serviceOrderId: string, s
       levantamento: ((levantamento.data?.service_survey_answers ?? []) as DadosDaVia["levantamento"])
         .slice().sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0)),
       nomesDosResponsaveis,
+      // Só com cancelado: sem a chave, o retrato e a impressão digital ficam os de sempre.
+      ...((cancelados.data ?? []).length ? { cancelados: cancelados.data as NonNullable<DadosDaVia["cancelados"]> } : {}),
     };
     return {
       ok: true,

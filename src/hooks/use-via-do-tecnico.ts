@@ -25,6 +25,7 @@ import { useServiceOrderSteps, useRouteMaterials } from '@/hooks/use-service-ste
 import { useServiceOrderServices } from '@/hooks/use-service-orders';
 import { useServiceOrderSurvey } from '@/hooks/use-service-survey';
 import { useLinksDasFotos } from '@/lib/fotos-da-os';
+import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
 import { useAppSettings } from '@/hooks/use-app-settings';
 import {
   printRouteSheet, faltasDaVia, montarViaDoTecnico, ehLinhaDeCobranca,
@@ -38,6 +39,8 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
   const { data: materials = [], isLoading: carregandoMateriais } = useRouteMaterials(serviceOrderId);
   const { data: services, isLoading: carregandoServicos } = useServiceOrderServices(serviceOrderId);
   const { data: survey } = useServiceOrderSurvey(serviceOrderId);
+  // Item cancelado (F3): o serviço cancelado conta no número dos outros e sai riscado, "não fazer" (IC-05).
+  const { data: itensCancelados, isLoading: carregandoCancelados } = useItensCancelados(serviceOrderId);
   const { data: settings } = useAppSettings();
   // Fotos do levantamento em bucket privado (04/10/2026): os links temporários vêm ANTES do
   // clique em imprimir — a folha abre numa janela nova e um await no meio a faria ser
@@ -81,11 +84,12 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
         materiais: materials,
         levantamento: ((survey as any)?.service_survey_answers ?? []) as any[],
         nomesDosResponsaveis,
+        ...(servicosCancelados(itensCancelados).length ? { cancelados: servicosCancelados(itensCancelados) } : {}),
       },
       { modo, linksDasFotos },
     );
     return printRouteSheet(montada.header, montada.passos, montada.materiais, montada.extras);
-  }, [header, settings, services, survey, steps, materials, linksDasFotos, serviceOrderId, nomesDosResponsaveis]);
+  }, [header, settings, services, survey, steps, materials, linksDasFotos, serviceOrderId, nomesDosResponsaveis, itensCancelados]);
 
   // O que vai faltar no papel, para o aviso antes de imprimir. Serviços = os que vão ao papel (sem a cobrança, 4A);
   // o cabeçalho é o completo (os telefones saem no fechamento, mas contam aqui).
@@ -100,7 +104,7 @@ export function useViaDoTecnico(serviceOrderId: string | undefined, header: ViaD
   // A via só se imprime com o que vai ao papel já carregado: serviços, material e o cabeçalho da OS (e o roteiro, do
   // painel). O menu fica desabilitado com "carregando…" enquanto isso.
   const carregando = !!serviceOrderId
-    && (carregandoPassos || carregandoMateriais || carregandoServicos || !header?.orderNumber);
+    && (carregandoPassos || carregandoMateriais || carregandoServicos || carregandoCancelados || !header?.orderNumber);
 
   return { imprimir, carregando, faltas };
 }

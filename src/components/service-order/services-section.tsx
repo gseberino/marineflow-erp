@@ -18,7 +18,9 @@ import {
 } from '@/hooks/use-instrucoes-sugeridas';
 import { estadoDoPedido } from '@/lib/instrucoes-sugeridas';
 import { motivoDaFalha } from '@/lib/orcamento-tecnico-ia';
-import { numerarLinhas } from '../../../supabase/functions/_shared/linhas-da-os';
+import { intercalarCancelados, numerarComCancelados } from '../../../supabase/functions/_shared/linhas-da-os';
+import { useItensCancelados, servicosCancelados } from '@/hooks/use-itens-cancelados';
+import { LinhaCancelada, resumoDosCancelados } from './linha-cancelada';
 
 interface ServicesSectionProps {
   isNew: boolean;
@@ -80,9 +82,21 @@ export function ServicesSection(props: ServicesSectionProps) {
 
   // O número do serviço no papel (Q1 do dono, 17/11: mostrar). A lista já vem na ordem canônica (created_at, id), e a
   // cobrança conta no número (regra 4A). É o mesmo número do cartão da via e do "serviço N" no WhatsApp.
+  // Item cancelado (F3): o serviço cancelado a pedido do cliente fica na lista, riscado e sem botão, e conta no número
+  // dos outros (IC-05) — cancelar o 2 não faz o 3 virar 2. Sem cancelado, a conta é a de sempre (numerarLinhas).
+  const { data: itensCancelados } = useItensCancelados(isNew ? undefined : orderId);
+  const cancelados = useMemo(() => servicosCancelados(itensCancelados), [itensCancelados]);
+  const numeracao = useMemo(
+    () => numerarComCancelados((soServices || []) as Array<{ id: string; created_at?: string | null }>, cancelados),
+    [soServices, cancelados],
+  );
   const numeroPorLinha = useMemo(
-    () => new Map(numerarLinhas((soServices || []) as Array<{ id: string }>).map((l) => [l.id, l.numero])),
-    [soServices],
+    () => new Map(numeracao.vivos.map((l) => [l.id, l.numero])),
+    [numeracao],
+  );
+  const numeroDoCancelado = useMemo(
+    () => new Map(numeracao.cancelados.map((c) => [c.id, c.numero])),
+    [numeracao],
   );
 
   // Instrução sugerida pelo assistente (via v2, F2, canal A). Só o admin pede e aprova; OS nova não tem linha gravada.
@@ -290,14 +304,14 @@ export function ServicesSection(props: ServicesSectionProps) {
 
           return (
             <div>
-              {persisted.length === 0 && drafts.length === 0 && openNewSvcCards.length === 0 && (
+              {persisted.length === 0 && drafts.length === 0 && openNewSvcCards.length === 0 && cancelados.length === 0 && (
                 <p className="text-sm text-muted-foreground p-5">
                   {t.services.noServicesLinked}
                 </p>
               )}
 
               {/* Header row labels */}
-              {(persisted.length > 0 || drafts.length > 0) && (
+              {(persisted.length > 0 || drafts.length > 0 || cancelados.length > 0) && (
                 <div className="hidden sm:flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground bg-muted/40 border-b">
                   <div className="flex-1">{t.services.serviceName}</div>
                   <div className="w-20 text-center">{t.services.billingUnit}</div>
@@ -309,7 +323,19 @@ export function ServicesSection(props: ServicesSectionProps) {
               )}
 
               {/* Persisted rows */}
-              {persisted.map((s: any) => {
+              {intercalarCancelados(persisted, cancelados).map((x) => {
+                if (x.cancelado) {
+                  return (
+                    <LinhaCancelada
+                      key={`cancelado-${x.linha.id}`}
+                      item={x.linha}
+                      numero={numeroDoCancelado.get(x.linha.id)}
+                      formatCurrency={formatCurrency}
+                      unidade={BILLING_UNIT_LABELS[x.linha.unidade || ''] || x.linha.unidade || ''}
+                    />
+                  );
+                }
+                const s: any = x.linha;
                 const isEditing = !!editingSvc[s.id];
                 if (isEditing) {
                   return (
@@ -468,9 +494,9 @@ export function ServicesSection(props: ServicesSectionProps) {
         })()}
 
         {/* Services subtotal bar */}
-        {servicesItemCount > 0 && !isNew && (
+        {(servicesItemCount > 0 || cancelados.length > 0) && !isNew && (
           <div className="px-5 py-3 border-t bg-muted/30 flex items-center justify-between text-sm flex-wrap gap-2">
-            <span className="text-muted-foreground">{servicesItemCount} {servicesItemCount === 1 ? 'serviço' : 'serviços'}{billableHours > 0 ? ` · ${billableHours.toFixed(1)}h faturáveis` : ''}</span>
+            <span className="text-muted-foreground">{servicesItemCount} {servicesItemCount === 1 ? 'serviço' : 'serviços'}{billableHours > 0 ? ` · ${billableHours.toFixed(1)}h faturáveis` : ''}{cancelados.length > 0 ? ` · ${resumoDosCancelados(cancelados, formatCurrency)}` : ''}</span>
             <span className="font-semibold">{formatCurrency(laborCost)}</span>
           </div>
         )}

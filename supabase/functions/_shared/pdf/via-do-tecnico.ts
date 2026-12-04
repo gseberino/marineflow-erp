@@ -13,7 +13,7 @@
 
 import { camposDoTipo, campoDaUnidade, ehFeminino, rotuloDaUnidade } from '../unidade.ts';
 import { hashCurto } from '../whatsapp/idempotencia.ts';
-import { numerarLinhas, ordenarLinhas } from '../linhas-da-os.ts';
+import { numerarComCancelados, ordenarCancelados, ordenarLinhas } from '../linhas-da-os.ts';
 import { isQuoteStatus } from './document-type.ts';
 import { ehCobranca, notaDoMaterial, semValores } from './via-texto.ts';
 import { type LinhaDeAtencao, linhasDeAtencao } from './via-atencao.ts';
@@ -188,6 +188,11 @@ export interface RouteSheetExtras {
   pessoa?: { nome: string } | null;
   /** Os serviços desta OS que estão com outra pessoa — só o nome, para ela saber onde termina a parte dela. */
   outrosServicos?: Array<{ name: string; responsavel: string | null }>;
+  /**
+   * Serviços cancelados a pedido do cliente (F3 do item cancelado, 04/12/2026): saem no lugar, com o número FIXO
+   * (IC-05) — "N · Nome", riscado, e "Cancelado pelo cliente: não fazer". Ausente ou vazio: a via sai como antes.
+   */
+  cancelados?: Array<{ numero: number; name: string }>;
   survey?: Array<{
     question: string;
     answer?: string | null;
@@ -634,10 +639,8 @@ export function buildRouteSheetHtml(
 
   // ── Serviços: um cartão por serviço, com material e o que devolver ───────────
   const servicos = extras.services ?? [];
-  const servicosHtml = servicos.length ? `
-    <div class="secao">
-      <div class="sectitle">Serviços desta OS</div>
-      ${servicos.map((s, i) => {
+  const canceladosDaVia = extras.cancelados ?? [];
+  const cartaoDoServico = (s: (typeof servicos)[number], i: number) => {
         const doServico = s.id ? materials.filter((m) => m.service_order_service_id === s.id) : [];
         const qtd = s.quantity && Number(s.quantity) !== 1
           ? ` <span class="sku">× ${escapeHtml(String(s.quantity))}${s.unit ? ` ${escapeHtml(s.unit)}` : ''}</span>` : '';
@@ -666,7 +669,23 @@ export function buildRouteSheetHtml(
             <span class="check sm"></span> não feito &nbsp;·&nbsp; motivo: <span class="rule inline"></span>
           </div>`}
         </div>`;
-      }).join('')}
+      };
+  // O cancelado no lugar do número dele: riscado, com o selo, e a frase que o técnico não pode deixar de ler.
+  const cartaoDoCancelado = (c: (typeof canceladosDaVia)[number]) => `
+        <div class="svc">
+          <div class="svctitle"><s>${c.numero} · ${escapeHtml(c.name)}</s> <span class="selo">CANCELADO</span></div>
+          <div class="situacao">Cancelado pelo cliente: não fazer.</div>
+        </div>`;
+  const cartoes = canceladosDaVia.length
+    ? [
+        ...servicos.map((s, i) => ({ n: Number(s.numero ?? i + 1), html: () => cartaoDoServico(s, i) })),
+        ...canceladosDaVia.map((c) => ({ n: Number(c.numero), html: () => cartaoDoCancelado(c) })),
+      ].sort((a, b) => a.n - b.n).map((x) => x.html()).join('')
+    : servicos.map(cartaoDoServico).join('');
+  const servicosHtml = servicos.length || canceladosDaVia.length ? `
+    <div class="secao">
+      <div class="sectitle">Serviços desta OS</div>
+      ${cartoes}
     </div>` : '';
 
   // ── Na via de uma pessoa: o que está com outra (só o nome — onde termina a parte dela) ───
@@ -1157,6 +1176,19 @@ export interface DadosDaVia {
   seguranca?: LinhaDeSeguranca[];
   /** Nome de cada responsável citado nas linhas (payees.id → nome). */
   nomesDosResponsaveis: Record<string, string>;
+  /**
+   * Os SERVIÇOS cancelados a pedido do cliente (vitrine service_order_itens_cancelados, tipo 'servico', na ordem
+   * `ordem_em, id`) — F3 do item cancelado. Contam no número dos outros e saem riscados. Ausente/vazio: nada muda.
+   */
+  cancelados?: CanceladoDaVia[];
+}
+
+/** Uma linha da vitrine como a via a lê. O motivo e quem cancelou não vêm: a via não os mostra (IC-07). */
+export interface CanceladoDaVia {
+  id: string;
+  /** O `created_at` que a linha tinha viva: o lugar dela na ordem. */
+  ordem_em?: string | null;
+  nome?: string | null;
 }
 
 export interface OpcoesDaVia {
@@ -1243,9 +1275,14 @@ export function montarViaDoTecnico(d: DadosDaVia, o: OpcoesDaVia = {}): ViaMonta
   // O número de cada serviço é a posição dele na OS INTEIRA, na ordem em que as linhas chegam (quem lê do banco já
   // ordenou por created_at, id): o mesmo da tela "Lançar a via" e do "serviço N" do assistente — também na via de uma
   // pessoa (os cartões dela podem sair 2, 5, 7).
-  const numeradas = numerarLinhas(d.linhas);
+  // Item cancelado (F3): o cancelado conta no número (cancelar o 2 não faz o 3 virar 2). Sem cancelado, é numerarLinhas.
+  const { vivos: numeradas, cancelados: canceladosNumerados } = numerarComCancelados(d.linhas, d.cancelados);
   const { minhas, outras } = pessoa ? recorteDaPessoa(numeradas, pessoa.id) : { minhas: numeradas, outras: [] as typeof numeradas };
   const idsMeus = new Set(minhas.map((l) => l.id));
+  // A cobrança cancelada (frete, deslocamento) não vai ao papel, como a viva (4A).
+  const canceladosNoPapel = canceladosNumerados
+    .map((c) => ({ numero: c.numero, name: c.nome || 'Serviço' }))
+    .filter((c) => !ehCobranca(c.name));
   // Na via de uma pessoa, material e passo de serviço de outra pessoa ficam de fora; o que é da OS
   // inteira (sem serviço) vai para todo mundo.
   const daParte = (id: string | null | undefined) => !pessoa || !id || idsMeus.has(id);
@@ -1286,6 +1323,8 @@ export function montarViaDoTecnico(d: DadosDaVia, o: OpcoesDaVia = {}): ViaMonta
       : {}),
     // O quadro Atenção (só na via): as energias das linhas da parte, a de cobrança inclusive (via-atencao.ts).
     ...(modo === 'via' ? { atencao: linhasDeAtencao(d, pessoa) } : {}),
+    // Cancelado vai para toda via, a de uma pessoa também: "não fazer" vale para quem estiver no barco.
+    ...(canceladosNoPapel.length ? { cancelados: canceladosNoPapel } : {}),
   };
   // Na via (base "limpa" aprovada em 14/11), nenhum passo: nem a segurança por sistema gerada sem roteiro, nem o
   // roteiro gravado — no lugar, o quadro Atenção. O painel Roteiro (modo `roteiro`) continua com o roteiro completo.
@@ -1349,7 +1388,9 @@ function levantamentoNaOrdem(respostas: RespostaDaVia[]): RespostaDaVia[] {
  */
 export function retratoDoDado(d: DadosDaVia, o: OpcoesDaVia = {}) {
   const pessoa = o.pessoa ?? null;
-  const numeradas = numerarLinhas(ordenarLinhas(d.linhas));
+  // Item cancelado (F3): o número conta os cancelados; a chave `cancelados` só existe quando há — sem ela, o retrato
+  // (e a impressão digital) de toda via sem cancelado fica igual, e VERSAO_DO_DADO não sobe.
+  const { vivos: numeradas, cancelados } = numerarComCancelados(ordenarLinhas(d.linhas), ordenarCancelados(d.cancelados ?? []));
   const { minhas, outras } = pessoa ? recorteDaPessoa(numeradas, pessoa.id) : { minhas: numeradas, outras: [] as typeof numeradas };
   const numeroDe = new Map(numeradas.map((l) => [l.id, l.numero]));
   const idsMeus = new Set(minhas.map((l) => l.id));
@@ -1390,6 +1431,7 @@ export function retratoDoDado(d: DadosDaVia, o: OpcoesDaVia = {}) {
       p.is_killer, p.requires_photo, p.requires_measure ?? null, p.measure_unit ?? null, p.measure_value ?? null,
       p.status, p.na_reason ?? null, p.blocked_note ?? null, isAiDraft(p), linhaDe(p.service_order_service_id),
     ]),
+    ...(cancelados.length ? { cancelados: cancelados.map((c) => [c.numero, c.nome ?? null]) } : {}),
   };
 }
 
@@ -1412,6 +1454,7 @@ export function impressaoDaVia(d: DadosDaVia, o: OpcoesDaVia = {}): string {
       header: { ...d.header, scheduledAt: null, scheduledEndAt: null },
       empresa: {},
       linhas: ordenarLinhas(d.linhas),
+      ...(d.cancelados?.length ? { cancelados: ordenarCancelados(d.cancelados) } : {}),
       materiais: ordenarLinhas(d.materiais),
       levantamento,
     },

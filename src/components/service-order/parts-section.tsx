@@ -7,6 +7,9 @@ import { useI18n } from '@/i18n';
 import { PartCardFormComponent, QuickDiscountPopover } from './form-parts';
 import { AcoesDaLinha } from '@/components/AcoesDaLinha';
 import { useConfirmacao } from '@/components/Confirmacao';
+import { useItensCancelados, pecasCanceladas } from '@/hooks/use-itens-cancelados';
+import { intercalarCancelados } from '../../../supabase/functions/_shared/linhas-da-os';
+import { LinhaCancelada, resumoDosCancelados } from './linha-cancelada';
 
 interface PartsSectionProps {
   isNew: boolean;
@@ -49,6 +52,9 @@ export function PartsSection(props: PartsSectionProps) {
   const { t, formatCurrency } = useI18n();
   // Excluir peça ia num clique, sem confirmar (inventário de 03/10/2026): agora no menu, confirmado.
   const { pedir, dialogo } = useConfirmacao();
+  // Item cancelado (F3): a peça cancelada a pedido do cliente fica na lista, riscada, no lugar e sem botão.
+  const { data: itensCancelados } = useItensCancelados(isNew ? undefined : orderId);
+  const canceladas = pecasCanceladas(itensCancelados);
 
   return (
     <>
@@ -174,14 +180,14 @@ export function PartsSection(props: PartsSectionProps) {
 
           return (
             <div>
-              {persisted.length === 0 && drafts.length === 0 && openNewPartCards.length === 0 && (
+              {persisted.length === 0 && drafts.length === 0 && openNewPartCards.length === 0 && canceladas.length === 0 && (
                 <p className="text-sm text-muted-foreground p-5">
                   {t.serviceOrders.noPartsYet}
                 </p>
               )}
 
               {/* Header row labels */}
-              {(persisted.length > 0 || drafts.length > 0) && (
+              {(persisted.length > 0 || drafts.length > 0 || canceladas.length > 0) && (
                 <div className="hidden sm:flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground bg-muted/40 border-b">
                   <div className="flex-1">{t.serviceOrders.product}</div>
                   <div className="w-16 text-center">Un</div>
@@ -193,7 +199,19 @@ export function PartsSection(props: PartsSectionProps) {
               )}
 
               {/* Persisted rows */}
-              {persisted.map((p: any) => {
+              {intercalarCancelados(persisted, canceladas).map((x) => {
+                if (x.cancelado) {
+                  return (
+                    <LinhaCancelada
+                      key={`cancelado-${x.linha.id}`}
+                      item={x.linha}
+                      formatCurrency={formatCurrency}
+                      unidade={x.linha.unidade || ''}
+                      larguraDaUnidade="w-16"
+                    />
+                  );
+                }
+                const p: any = x.linha;
                 const isEditing = !!editingPart[p.id];
                 if (isEditing) {
                   return (
@@ -317,10 +335,10 @@ export function PartsSection(props: PartsSectionProps) {
         })()}
 
         {/* Parts subtotal + profit bar (edit-mode only) */}
-        {partsItemCount > 0 && !isNew && (
+        {(partsItemCount > 0 || canceladas.length > 0) && !isNew && (
           <div className="px-5 py-3 border-t bg-muted/30 flex items-center justify-between text-sm flex-wrap gap-2">
             <div className="flex items-center gap-4 flex-wrap">
-              <span className="text-muted-foreground">{partsItemCount} {partsItemCount === 1 ? 'peça' : 'peças'}</span>
+              <span className="text-muted-foreground">{partsItemCount} {partsItemCount === 1 ? 'peça' : 'peças'}{canceladas.length > 0 ? ` · ${resumoDosCancelados(canceladas, formatCurrency)}` : ''}</span>
               {partsProfit !== 0 && (
                 <span className={partsProfit >= 0 ? 'text-emerald-600 text-xs' : 'text-red-600 text-xs'}>
                   Lucro peças: {partsProfit >= 0 ? '+' : ''}{formatCurrency(partsProfit)}

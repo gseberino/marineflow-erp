@@ -81,6 +81,11 @@ function comoOrdenavel(c: LinhaCanceladaOrdenavel): LinhaOrdenavel {
   return { id: c.id, created_at: c.ordem_em };
 }
 
+/** As linhas da vitrine na ordem canônica (`ordem_em, id`). Devolve uma cópia. */
+export function ordenarCancelados<C extends LinhaCanceladaOrdenavel>(cancelados: readonly C[]): C[] {
+  return [...cancelados].sort((a, b) => compararLinhas(comoOrdenavel(a), comoOrdenavel(b)));
+}
+
 export type LinhaIntercalada<V, C> = { cancelado: false; linha: V } | { cancelado: true; linha: C };
 
 /**
@@ -116,8 +121,8 @@ export function numerarComCancelados<V extends LinhaOrdenavel, C extends LinhaCa
   const v: Array<V & { numero: number }> = [];
   const c: Array<C & { numero: number }> = [];
   intercalarCancelados(vivos, cancelados).forEach((x, k) => {
-    if (x.cancelado) c.push({ ...x.linha, numero: k + 1 });
-    else v.push({ ...x.linha, numero: k + 1 });
+    if (x.cancelado) c.push({ ...(x.linha as C), numero: k + 1 });
+    else v.push({ ...(x.linha as V), numero: k + 1 });
   });
   return { vivos: v, cancelados: c };
 }
