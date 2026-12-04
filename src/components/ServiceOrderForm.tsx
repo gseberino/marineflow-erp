@@ -1961,7 +1961,10 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
   const leituraDoDestinoOs = !comoAgrupadoOs && comoOrigem?.tipo === 'os' ? (desagrupavelNoBanco.data ?? null) : null;
   const osAgrupadaDesfazivel = !!comoAgrupadoOs
     && (leituraDaAgrupadaOs ? leituraDaAgrupadaOs.podeDesagrupar : osAgrupadaDesagrupavel(orderData));
-  const podeDesagruparOs = cargoAgrupa && osAgrupadaDesfazivel;
+  // Item cancelado depois de agrupar (F2): a agrupada segue desfazível (o Cancelar fica escondido, a guarda do banco
+  // recusa cancelá-la), mas o Desagrupar não abre até o item ser reativado — a faixa mostra a frase do banco.
+  const desagruparPendente = leituraDaAgrupadaOs?.pendente ?? null;
+  const podeDesagruparOs = cargoAgrupa && osAgrupadaDesfazivel && !desagruparPendente;
   // Agrupado que ainda dá para desfazer: o banco recusa cancelá-lo (os originais ficariam presos). Em vez
   // de deixar digitar o motivo e só então recusar, a tela tira o "Cancelar" e a faixa explica.
   const cancelarPedeDesagrupar = (orcamentoAbertoSalvo && !!comoAgrupadoOrc) || osAgrupadaDesfazivel;
@@ -2141,6 +2144,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
           podeDesagrupar={podeDesagruparOs}
           cancelarPedeDesagrupar={cancelarPedeDesagrupar}
           motivoSemDesagrupar={leituraDaAgrupadaOs?.motivo ?? null}
+          desagruparPendente={desagruparPendente}
           onDesagrupar={() => setDesagruparAberto(true)}
         />
       )}

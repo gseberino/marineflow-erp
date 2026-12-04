@@ -49,6 +49,7 @@ export function FaixaOsQueReune({
   podeDesagrupar,
   cancelarPedeDesagrupar,
   motivoSemDesagrupar = null,
+  desagruparPendente = null,
   onDesagrupar,
 }: {
   origens: Array<{ id: string; numero: string; assinada?: boolean }>;
@@ -57,6 +58,8 @@ export function FaixaOsQueReune({
   cancelarPedeDesagrupar: boolean;
   /** Por que o banco não deixa mais desagrupar (a frase dele): a faixa mostra, e o Cancelar volta ao menu. */
   motivoSemDesagrupar?: string | null;
+  /** O que falta antes de desagrupar (item cancelado depois de agrupar: "reative o item…"): a faixa mostra; o botão some. */
+  desagruparPendente?: string | null;
   onDesagrupar: () => void;
 }) {
   const assinadas = origens.filter((o) => o.assinada).map((o) => o.numero);
@@ -80,6 +83,9 @@ export function FaixaOsQueReune({
           )}
           {!podeDesagrupar && !cancelarPedeDesagrupar && motivoSemDesagrupar && (
             <p className="mt-0.5 break-words text-xs text-sky-700">{motivoSemDesagrupar}</p>
+          )}
+          {desagruparPendente && (
+            <p className="mt-0.5 break-words text-xs font-medium text-sky-800">{desagruparPendente}</p>
           )}
         </div>
       </div>

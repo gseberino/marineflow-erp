@@ -79,6 +79,21 @@ describe('FaixaOsQueReune', () => {
     expect(screen.queryByText(/desagrupe primeiro/)).not.toBeInTheDocument();
   });
 
+  it('item cancelado depois de agrupar (F2): sem Desagrupar e sem Cancelar; a faixa diz "reative o item" e "desagrupe primeiro"', () => {
+    comRota(
+      <FaixaOsQueReune
+        origens={[{ id: 'a', numero: 'OS-00100' }, { id: 'b', numero: 'OS-00128' }]}
+        podeDesagrupar={false}
+        cancelarPedeDesagrupar
+        desagruparPendente="OS-00131 tem item cancelado depois de agrupar (Pintura): reative o item antes de desagrupar."
+        onDesagrupar={() => {}}
+      />,
+    );
+    expect(screen.getByText('OS-00131 tem item cancelado depois de agrupar (Pintura): reative o item antes de desagrupar.')).toBeInTheDocument();
+    expect(screen.getByText(/Para cancelá-la, desagrupe primeiro/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Desagrupar' })).not.toBeInTheDocument();
+  });
+
   it('várias assinadas: no plural', () => {
     comRota(
       <FaixaOsQueReune

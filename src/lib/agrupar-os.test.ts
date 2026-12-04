@@ -104,11 +104,18 @@ describe('desagrupavelPeloBanco (os_para_agrupar → agrupados_ativos)', () => {
     agrupados_ativos: [
       { id: 'g1', numero: 'OS-00131', pode_desagrupar: false, motivo: 'OS-00131 já começou a ser executada (hora apontada): não dá mais para desagrupar. As originais ficam como histórico.' },
       { id: 'g2', numero: 'OS-00132', pode_desagrupar: true, motivo: null },
+      { id: 'g3', numero: 'OS-00133', pode_desagrupar: true, motivo: null,
+        desagrupar_pendente: 'OS-00133 tem item cancelado depois de agrupar (Pintura): reative o item antes de desagrupar.' },
     ],
   };
   it('a régua é a do banco: agrupada aberta com hora apontada não desagrupa, e diz por quê', () => {
-    expect(desagrupavelPeloBanco(leitura, 'g1')).toEqual({ podeDesagrupar: false, motivo: expect.stringMatching(/hora apontada/) });
-    expect(desagrupavelPeloBanco(leitura, 'g2')).toEqual({ podeDesagrupar: true, motivo: null });
+    expect(desagrupavelPeloBanco(leitura, 'g1')).toEqual({ podeDesagrupar: false, motivo: expect.stringMatching(/hora apontada/), pendente: null });
+    expect(desagrupavelPeloBanco(leitura, 'g2')).toEqual({ podeDesagrupar: true, motivo: null, pendente: null });
+  });
+  it('item cancelado depois de agrupar (F2): continua desfazível (o Cancelar segue escondido) e traz a frase do que falta', () => {
+    expect(desagrupavelPeloBanco(leitura, 'g3')).toEqual({
+      podeDesagrupar: true, motivo: null, pendente: 'OS-00133 tem item cancelado depois de agrupar (Pintura): reative o item antes de desagrupar.',
+    });
   });
   it('sem a agrupada na lista ou com forma errada: null (a tela usa o palpite pela situação)', () => {
     expect(desagrupavelPeloBanco(leitura, 'outra')).toBeNull();

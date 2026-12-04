@@ -103,8 +103,13 @@ export function osAgrupadaDesagrupavel(os: { status: string | null | undefined; 
   return !!os && agrupavel(os.status) && !os.signed_at;
 }
 
-/** O que o banco diz de UMA OS agrupada (os_para_agrupar → agrupados_ativos): dá para desagrupar e, se não, por quê. */
-export type DesagrupavelPeloBanco = { podeDesagrupar: boolean; motivo: string | null };
+/**
+ * O que o banco diz de UMA OS agrupada (os_para_agrupar → agrupados_ativos): dá para desagrupar e, se não, por quê.
+ * pendente: o que falta fazer ANTES de desagrupar sem mudar a régua (item cancelado depois de agrupar: "reative o item
+ * antes de desagrupar"). Com ele, a agrupada continua desfazível — a guarda do Cancelar segue recusando — mas o
+ * Desagrupar não abre: a tela mostra a frase.
+ */
+export type DesagrupavelPeloBanco = { podeDesagrupar: boolean; motivo: string | null; pendente: string | null };
 
 /**
  * Lê `agrupados_ativos[id = agrupadoId]` de os_para_agrupar (Json) sem confiar na forma. É a MESMA régua do
@@ -116,11 +121,13 @@ export function desagrupavelPeloBanco(json: unknown, agrupadoId: string): Desagr
   const lista = (json as { agrupados_ativos?: unknown } | null)?.agrupados_ativos;
   if (!Array.isArray(lista)) return null;
   for (const item of lista) {
-    const a = item as { id?: unknown; pode_desagrupar?: unknown; motivo?: unknown };
+    const a = item as { id?: unknown; pode_desagrupar?: unknown; motivo?: unknown; desagrupar_pendente?: unknown };
     if (a?.id !== agrupadoId || typeof a.pode_desagrupar !== 'boolean') continue;
     return {
       podeDesagrupar: a.pode_desagrupar,
       motivo: !a.pode_desagrupar && typeof a.motivo === 'string' && a.motivo.trim() ? a.motivo : null,
+      pendente: a.pode_desagrupar && typeof a.desagrupar_pendente === 'string' && a.desagrupar_pendente.trim()
+        ? a.desagrupar_pendente : null,
     };
   }
   return null;
