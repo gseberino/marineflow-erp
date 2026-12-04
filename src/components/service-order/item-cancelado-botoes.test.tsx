@@ -646,3 +646,38 @@ describe('revisão: [BAIXA] um fluxo por vez (o Desfazer não corre junto de out
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });
+
+// F2 rodada 2 (24aef2da): as recusas novas chegam ao dono como a frase do banco, no clique e no diálogo.
+describe('recusas novas da porta (F2 rodada 2)', () => {
+  const DESAGRUPE = 'A OS-00140 junta outras OS: para cancelar um item, desagrupe antes.';
+  const MEXENDO = 'Alguém está mexendo nos itens de OS-00140 agora. Tente de novo em instantes (nada foi alterado).';
+
+  it.each([[DESAGRUPE], [MEXENDO]])('no clique (simulação recusada): aviso com "%s"', async (frase) => {
+    h.rpc.mockResolvedValueOnce({ data: null, error: { message: frase, code: 'P0001' } });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith(frase));
+    expect(h.rpc).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('na gravação pelo diálogo (outra pessoa mexendo): a frase aparece no diálogo e dá para tentar de novo', async () => {
+    h.rpc
+      .mockResolvedValueOnce({ data: resposta({ perda_real: true, hash: 'h0' }), error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: MEXENDO, code: 'P0001' } })
+      .mockResolvedValueOnce({ data: resposta({ perda_real: true, hash: 'h1' }), error: null })
+      .mockResolvedValueOnce({ data: resposta({ simulacao: false, gravado: true }), error: null });
+    const user = userEvent.setup();
+    renderServicos();
+    await cancelarPeloMenu(user);
+    const dialogo = await screen.findByRole('dialog');
+    await user.click(within(dialogo).getByRole('button', { name: 'Cancelar o item' }));
+    expect(await within(dialogo).findByRole('alert')).toHaveTextContent(MEXENDO);
+    const botao = within(dialogo).getByRole('button', { name: 'Cancelar o item' });
+    await waitFor(() => expect(botao).toBeEnabled());
+    await user.click(botao);
+    await waitFor(() => expect(h.rpc.mock.calls[3]).toEqual(['os_item_cancelar', expect.objectContaining({ p_simular: false, p_conferir: 'h1' })]));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+  });
+});
