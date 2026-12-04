@@ -262,7 +262,7 @@ export const FORA_DA_BANCADA = new Set([
   // em service_order_services (serviço com comissão viva não sai), que nenhum teste da agenda exercita (nenhum lança comissão por
   // serviço nem apaga serviço com comissão). Não recria função da agenda (procurado em 04/12).
   '20270305100000_comissao_por_servico.sql',
-  // (Item cancelado, F1, 20270304120000, e F2, 20270305110000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
+  // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
 
@@ -299,7 +299,7 @@ export const CALCOS_DA_BANCADA = {
       pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n;', '_desagrupar_os_desfazer'),
     ].join('\n');
   },
-  '20270305110000_item_cancelado_f2_porta.sql': (sql) => {
+  '20270306190000_item_cancelado_f2_porta.sql': (sql) => {
     const pedaco = pedacoDe(sql, 'da F2 do item cancelado');
     return [
       'create schema if not exists private;',

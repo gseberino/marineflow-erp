@@ -1,4 +1,4 @@
--- Prova: item cancelado, F2 "a porta, desligada" (migration 20270305110000_item_cancelado_f2_porta).
+-- Prova: item cancelado, F2 "a porta, desligada" (migration 20270306190000_item_cancelado_f2_porta).
 --
 -- As 4 portas (os_item_cancelar, os_item_reativar, os_item_motivo, os_item_apagar_cancelado) chamadas como o financeiro
 -- logado (auth.uid() pelo request.jwt.claim.sub) e como o service_role com p_autor. Cada bloco monta a sua OS.
@@ -82,6 +82,9 @@
 --       movida, a F1: cancela, o desagrupar recusa até reativar. Q44 é o caso sem impedimento.
 --   Q53 (C) a base do reativar é o mais novo cancelar que levou o subtotal de > 0 a 0 (não o de uma linha de R$ 0
 --       cancelada depois): só X, X com a Garantia juntas, Garantia excluída de vez (990/100/90/77) e o z2 (850/200/50/85)
+--   Rodada 5 da revisão (04/12):
+--   Q54 o cancelar que zerou excluído de vez segue sendo a base do reativar de OUTRO item (pergunta desconto, imposto e
+--       comissão, igual a sem excluir) — antes voltava sem base e sem perguntar
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --   npx supabase@2.111.0 db query --linked -f supabase/tests/item_cancelado_porta.sql --output json
@@ -2025,6 +2028,48 @@ begin
                    v_b, r5 ->> 'frase', r6 ->> 'frase', v_c, r7 -> 'precisa_responder', r7 ->> 'frase', v_z), 1500));
 exception when others then
   insert into _resultado values ('Q53', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q54 rodada 5: o cancelar que zerou, excluído de vez, segue sendo a base do reativar de outro item ═══
+-- Garantia R$ 0, A 600, B 400; desconto 100, imposto R$ 50, comissão digitada 77. Cancela B (1000 -> 600, proporcional),
+-- depois A (600 -> 0). (p_apagar) A é excluída de vez. Reativa B simulando, sem resposta: tem de perguntar as 3.
+create function pg_temp._q54(p_apagar boolean) returns text language plpgsql as $$
+declare
+  v_os uuid := pg_temp._os('approved'); v_a uuid; v_b uuid;
+  r1 jsonb; r2 jsonb; r3 jsonb; r4 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Garantia', 1, 0);
+  v_a := pg_temp._servico(v_os, 'A', 1, 600);
+  v_b := pg_temp._servico(v_os, 'B', 1, 400);
+  update public.service_orders set discount_amount = 100, tax_pct = null, tax_amount = 50 where id = v_os;
+  perform public.recalc_so_totals(v_os);
+  update public.service_orders set commission_rate = null, commission_amount = 77 where id = v_os;
+  r1 := pg_temp._canc(array[v_b], '{"desconto": "manter_percentual", "imposto": "proporcional", "comissao": "proporcional"}');
+  update private.itens_cancelados_retrato set cancelado_em = cancelado_em - interval '2 minute' where item_id = v_b;
+  r2 := pg_temp._canc(array[v_a], '{"desconto": "manter_percentual", "imposto": "proporcional", "comissao": "proporcional"}');
+  update private.itens_cancelados_retrato set cancelado_em = cancelado_em - interval '1 minute' where item_id = v_a;
+  if not (pg_temp._gravou(r1) and pg_temp._gravou(r2)) then return 'cancelar falhou: ' || r1::text || ' ' || r2::text; end if;
+  if p_apagar then
+    r3 := pg_temp._p(format('select public.os_item_apagar_cancelado(%L, false)', v_a));
+    if not pg_temp._gravou(r3) then return 'apagar falhou: ' || coalesce(r3::text, ''); end if;
+  end if;
+  r4 := pg_temp._reat(array[v_b], '{}', true);
+  return coalesce((select string_agg((p ->> 'chave') || ':' || (p -> 'opcoes' -> 0 ->> 'valor_em_reais') || '/'
+                                     || (p -> 'opcoes' -> 1 ->> 'valor_em_reais'), ' ' order by p ->> 'chave')
+                     from jsonb_array_elements(coalesce(r4 -> 'precisa_responder', '[]')) p), 'sem perguntas: ' || r4::text);
+end $$;
+
+do $$
+declare
+  v_sem text; v_com text;
+begin
+  v_sem := pg_temp._q54(false);
+  v_com := pg_temp._q54(true);
+  insert into _resultado values ('Q54 rodada 5 cancelar que zerou excluído de vez: reativar de outro item pergunta igual (desconto 60/40, imposto 20/30, comissão 30,80/46,20)',
+    v_sem = 'comissao:30.80/46.20 desconto:60.00/40.00 imposto:20.00/30.00' and v_com = v_sem,
+    'sem excluir: ' || v_sem || ' | excluído: ' || v_com);
+exception when others then
+  insert into _resultado values ('Q54', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 select teste, ok is true as ok, detalhe from _resultado order by teste;

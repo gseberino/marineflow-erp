@@ -6,7 +6,7 @@
 -- teste fica vermelho e obriga a ensinar a porta (e a trava viva G4 da F2) antes.
 --
 -- Lista conferida em produção em 02/12/2026: 11 FKs para as duas tabelas vivas — 3 CASCADE e 8 SET NULL; em 04/12/2026 a
--- comissão por serviço (20270305100000) trouxe a 12ª (commissions, SET NULL), que a porta da F2 (20270305110000) aprendeu a
+-- comissão por serviço (20270305100000) trouxe a 12ª (commissions, SET NULL), que a porta da F2 (20270306190000) aprendeu a
 -- guardar e religar — 3 CASCADE e 9 SET NULL:
 --   service_order_parts    ← comprovantes.so_part_id                                  SET NULL
 --                          ← os_material.service_order_part_id                        CASCADE

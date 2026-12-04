@@ -1,4 +1,4 @@
--- Prova: item cancelado, F2 — contas a receber em SQL (PLANO §3.5; migration 20270305110000_item_cancelado_f2_porta).
+-- Prova: item cancelado, F2 — contas a receber em SQL (PLANO §3.5; migration 20270306190000_item_cancelado_f2_porta).
 --
 -- A porta chama private.os_recebiveis_redistribuir (a mesma do os_item_alterar) com marineflow.recebivel_zerado =
 -- 'cancelar' só em volta dela: a conta pendente sem pagamento que ficaria em R$ 0 vai a 'cancelled' (com a cobrança

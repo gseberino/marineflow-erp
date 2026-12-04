@@ -1469,13 +1469,14 @@ begin
   select coalesce(sum(coalesce(r.paid_amount, 0)), 0) into v_pago
     from public.receivables r where r.service_order_id = v_os and r.status is distinct from 'cancelled';
   -- Rodadas 3 e 4: a base é o retrato do cancelar que LEVOU o subtotal a zero — o mais novo da OS (não só dos itens
-  -- que voltam) ENTRE os que foram de fato de "> 0" para "0" e ainda valem (não reativados nem excluídos de vez); um
+  -- que voltam) ENTRE os que foram de fato de "> 0" para "0" e não foram reativados (rodada 5: o excluído de vez CONTA —
+  -- o retrato dele segue sendo o registro de quando o subtotal zerou; filtrá-lo devolvia a OS sem base, calada); um
   -- cancelar de linha de R$ 0 feito depois, com o subtotal já em zero, não conta. Cada valor (desconto fixo, imposto em
   -- R$, comissão) só volta se hoje ainda é o que aquele cancelar deixou (os_depois); o que alguém gravou depois fica.
   if v_s0 < 0.005 then
     select x.dependentes into v_ref
       from private.itens_cancelados_retrato x
-     where x.service_order_id = v_os and x.reativado_em is null and x.apagado_em is null
+     where x.service_order_id = v_os and x.reativado_em is null
        and coalesce((x.dependentes #>> '{os_antes,subtotal}')::numeric, 0) > 0
        and coalesce((x.dependentes #>> '{os_depois,subtotal}')::numeric, 1) < 0.005
      order by x.cancelado_em desc, x.id
@@ -3284,7 +3285,7 @@ end $function$
 ;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20270305110000', 'item_cancelado_f2_porta')
+values ('20270306190000', 'item_cancelado_f2_porta')
 on conflict do nothing;
 
 reset lock_timeout;
