@@ -83,9 +83,11 @@ Fase 2 (01/10/2026), campos que só existem para a via:
   EMBAIXO das notas do técnico, com data; a tela da OS recebe as notas novas para o
   salvamento automático não desfazê-las.
 
-### Folha de comissionamento (versão de teste)
+### Checklist de entrega técnica (versão de teste)
 
-`src/lib/folha-comissionamento.ts`, menu Ações → "Folha de comissionamento". Um bloco por
+`src/lib/folha-comissionamento.ts`, menu Ações → "Checklist de entrega técnica" (até 04/12/2026 "Folha de
+comissionamento"; decisão do dono: não confundir com a "Folha de comissão do técnico", que é o dinheiro do
+comissionado, em Comissões). Um bloco por
 equipamento reconhecido pelo nome das peças da OS (`tipoDeEquipamento`: DC-DC, carregador,
 inversor, MPPT, lítio, nessa ordem), identificação preenchida, coluna "Esperado (manual,
 pág.)" em toda linha — NUNCA valor de torque/tensão/corrente fixo (regra do dono). Serve a

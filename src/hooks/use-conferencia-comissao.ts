@@ -77,7 +77,7 @@ export function useDocumentosDaConferencia() {
       await carregarFontesDaMarca().catch(() => {});
       const [folha, empresa] = await Promise.all([lerFolha(favorecidoId, de, ate), lerEmpresa()]);
       const html = montarFolhaConferenciaHtml({ folha, empresa, geradoEm: new Date() });
-      await baixarOuImprimir(html, nomeDoArquivoDaFolha('conferencia-comissao', folha.favorecido.nome, de, ate), 'Folha');
+      await baixarOuImprimir(html, nomeDoArquivoDaFolha('folha-comissao', folha.favorecido.nome, de, ate), 'Folha');
     } catch (e) {
       toast.error((e as Error).message || 'Não deu para gerar a folha.');
     } finally {

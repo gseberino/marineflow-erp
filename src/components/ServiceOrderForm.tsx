@@ -184,7 +184,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
     if (viaDoTecnico.erro) { toast.error(viaDoTecnico.erro); return; }
     if (!viaDoTecnico.imprimir()) toast.error('O navegador bloqueou a janela de impressão. Libere o pop-up e tente de novo.');
   };
-  // Folha de comissionamento (versão de teste): um bloco por equipamento reconhecido nas
+  // Checklist de entrega técnica (versão de teste; antes "Folha de comissionamento"): um bloco por equipamento reconhecido nas
   // peças da OS, identificação já preenchida, valores sempre do manual do modelo.
   const imprimirComissionamento = () => {
     const via = viaHeaderFromOrder(orderData);
@@ -2492,7 +2492,7 @@ export function ServiceOrderForm({ orderId, orderData, isLoading }: Props) {
                   )}
                   {orderId && (
                     <DropdownMenuItem onClick={imprimirComissionamento} className="gap-2">
-                      <ClipboardCheck className="h-4 w-4" /> Folha de comissionamento
+                      <ClipboardCheck className="h-4 w-4" /> Checklist de entrega técnica
                     </DropdownMenuItem>
                   )}
                   {orderId && <AcoesDropboxDaOrdem orderId={orderId} vesselId={orderData?.vessel_id} />}

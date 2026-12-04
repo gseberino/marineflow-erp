@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { tipoDeEquipamento, blocosDaFolha, buildCommissioningSheetHtml } from './folha-comissionamento';
 
-describe('folha de comissionamento — reconhece o equipamento pelo nome da peça', () => {
+describe('checklist de entrega técnica — reconhece o equipamento pelo nome da peça', () => {
   // Nomes reais do catálogo da HBR (01/10/2026).
   it.each([
     ['Carregador DC/DC - Para Baterias de Lítio Victron', 'dcdc'],
@@ -24,7 +24,7 @@ describe('folha de comissionamento — reconhece o equipamento pelo nome da peç
   });
 });
 
-describe('folha de comissionamento — montada a partir da OS', () => {
+describe('checklist de entrega técnica — montada a partir da OS', () => {
   // As peças da OS-00034 (camper, instalação de lítio).
   const os34 = [
     { name: 'Ar Condicionado 12V - Stonni Night Power', quantity: 1 },

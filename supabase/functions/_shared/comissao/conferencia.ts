@@ -203,7 +203,7 @@ export function montarFolhaConferenciaHtml(args: { folha: FolhaComissao; empresa
         : { valor: reais(0), rotulo: 'conta corrente zerada' });
   }
 
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Conferência de comissão · ${esc(f.favorecido.nome)}</title>
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Folha de comissão do técnico · ${esc(f.favorecido.nome)}</title>
 <style>
 ${cssDasFontesDaMarca()}
 ${cssDasCoresDaMarca()}
@@ -262,7 +262,7 @@ footer{margin-top:4mm;padding-top:1.4mm;border-top:.3mm solid var(--cinza);displ
 footer em{flex:none;font-style:normal;font-size:6.5pt;font-weight:600;letter-spacing:.14em;color:${MARCA.marinho}}
 </style></head><body>
 <header>${logo ? `<img class="logo" src="${esc(logo)}" alt="">` : ''}<div class="nome"><div class="empresa">${esc(empresa.nome)}</div>
-<h1>Conferência de comissão</h1><div class="quem">${esc(f.favorecido.nome)}</div><div class="periodo">${esc(periodo)}</div></div>
+<h1>Folha de comissão do técnico</h1><div class="quem">${esc(f.favorecido.nome)}</div><div class="periodo">${esc(periodo)}</div></div>
 <div class="interno">Uso interno</div></header>
 <div class="fio"></div>
 <p class="regra">Comissão: o combinado ou no máximo ${esc(percentual(f.teto_pct))} do valor do serviço, somando quem fez. Linha em branco: marque se fez, anote o valor e lance depois pelo código, em Contas a Pagar › Comissões.</p>
@@ -316,7 +316,7 @@ footer{margin-top:5mm;padding-top:1.4mm;border-top:.3mm solid var(--cinza);displ
 }
 
 /** "conferencia-comissao-alex-2026-11-01-a-2026-11-30.pdf" — só letras, números e hífen. */
-export function nomeDoArquivoDaFolha(tipo: 'conferencia-comissao' | 'resumo-servicos', nome: string, de: string, ate: string): string {
+export function nomeDoArquivoDaFolha(tipo: 'folha-comissao' | 'resumo-servicos', nome: string, de: string, ate: string): string {
   const base = [tipo, nome.split(' ')[0] ?? '', de, 'a', ate].join('-').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90);
   return `${base}.pdf`;

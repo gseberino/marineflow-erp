@@ -1,4 +1,4 @@
-// Conferência por serviço (04/12/2026): a tela precisa ficar de pé na passagem carregando → carregado (é onde mora o
+// Folha de comissão do técnico (04/12/2026): a tela precisa ficar de pé na passagem carregando → carregado (é onde mora o
 // erro de hook depois de return, que tsc e build não pegam) e o lançamento manda a linha certa ao banco.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -60,7 +60,7 @@ beforeEach(() => {
 describe('ConferenciaDeComissao', () => {
   it('abre com os botões travados até escolher o comissionado', () => {
     render(<ConferenciaDeComissao />);
-    expect(screen.getByText('Conferência por serviço')).toBeTruthy();
+    expect(screen.getByText('Folha de comissão do técnico')).toBeTruthy();
     expect((screen.getByRole('button', { name: /Imprimir folha/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(true);
   });

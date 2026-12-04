@@ -54,7 +54,7 @@ export function ConferenciaDeComissao() {
   return (
     <section className="space-y-3 rounded-lg border p-4">
       <div>
-        <h2 className="flex items-center gap-2 text-base font-semibold"><ClipboardList className="h-4 w-4" aria-hidden /> Conferência por serviço</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold"><ClipboardList className="h-4 w-4" aria-hidden /> Folha de comissão do técnico</h2>
         <p className="text-sm text-muted-foreground">
           Cada serviço das OS concluídas no mês: o que já foi lançado sai preenchido; o resto sai em branco para anotar.
           Comissão: o combinado ou no máximo 30% do valor do serviço.

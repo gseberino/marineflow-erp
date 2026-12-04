@@ -64,7 +64,8 @@ describe('conferência da comissão por serviço', () => {
 
   it('a folha traz o lançado preenchido, o em branco com a sugestão de 30% e a divisão', () => {
     const html = montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA });
-    expect(html).toContain('Conferência de comissão');
+    expect(html).toContain('Folha de comissão do técnico');
+    expect(html).not.toContain('comissionamento');
     expect(html).toContain('Alex Gonçalves');
     expect(html).toContain('01/11/2026 a 30/11/2026');
     expect(html).toContain('OS-00129 · 1');
@@ -108,7 +109,7 @@ describe('conferência da comissão por serviço', () => {
   });
 
   it('nome do arquivo só com letras, números e hífen', () => {
-    expect(nomeDoArquivoDaFolha('conferencia-comissao', 'Alex Gonçalves', '2026-11-01', '2026-11-30'))
-      .toBe('conferencia-comissao-alex-2026-11-01-a-2026-11-30.pdf');
+    expect(nomeDoArquivoDaFolha('folha-comissao', 'Alex Gonçalves', '2026-11-01', '2026-11-30'))
+      .toBe('folha-comissao-alex-2026-11-01-a-2026-11-30.pdf');
   });
 });

@@ -1,5 +1,7 @@
 /**
- * Folha de comissionamento — o registro de como ficou uma instalação de energia.
+ * Checklist de entrega técnica — o registro de como ficou uma instalação de energia.
+ * (Até 04/12/2026 se chamava "Folha de comissionamento"; o nome do arquivo e das funções ficou. Não confundir com a
+ * Folha de comissão do técnico, src/lib/conferencia-comissao.ts, que é dinheiro.)
  *
  * A via do técnico diz o que fazer; esta folha prova como ficou: números de série, o valor
  * do manual ao lado do valor medido ou configurado, testes e fotos. Serve à conferência,
@@ -232,10 +234,10 @@ export function buildCommissioningSheetHtml(header: ComissionamentoHeader, pecas
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Comissionamento ${numero}</title>
+<title>Checklist de entrega técnica ${numero}</title>
 <style>
   @page { size: A4; margin: 10mm 10mm 13mm;
-    @bottom-left { content: "Folha de comissionamento · versão de teste · anote na margem o que não serviu"; font: 7.5pt Arial, sans-serif; color: #444; }
+    @bottom-left { content: "Checklist de entrega técnica · versão de teste · anote na margem o que não serviu"; font: 7.5pt Arial, sans-serif; color: #444; }
     @bottom-right { content: "${numero} · pág. " counter(page) " de " counter(pages); font: 7.5pt Arial, sans-serif; color: #444; }
   }
   * { box-sizing: border-box; }
@@ -276,7 +278,7 @@ export function buildCommissioningSheetHtml(header: ComissionamentoHeader, pecas
 </head>
 <body>
 <div class="top">
-  <div><div class="k">${esc(header.companyName) || 'HBR'} · versão de teste</div><h1>Folha de comissionamento</h1></div>
+  <div><div class="k">${esc(header.companyName) || 'HBR'} · versão de teste</div><h1>Checklist de entrega técnica</h1></div>
   <div class="k">Sistema de energia · embarcação ou veículo</div>
 </div>
 
