@@ -743,7 +743,8 @@ const COLUNAS_DA_REGUA = "id, client_id, status, nome, telefone, descricao, venc
 /**
  * A rodada: para cada régua viva, confere se para; se segue, manda o passo que está na hora (um por régua por rodada).
  * Ritmo padrão: no máximo 1 mensagem nossa por dia ao cliente. "3 por dia": 3 horas de intervalo de qualquer mensagem nossa.
- * `soComHorario` (as rodadas das 9h, 13h e 17h): só as réguas "3 por dia". `dry` não grava nem manda (devolve o que
+ * `soComHorario` (as rodadas das 9h, 13h e 17h): só as réguas "3 por dia". Sem ele (a rodada diária), as "3 por dia" só
+ * conferem se param: o passo delas nunca sai fora dos horários. `dry` não grava nem manda (devolve o que
  * sairia). Um erro numa régua não derruba as outras (vai em `erros`). Leitura geral que falha LANÇA.
  */
 export async function rodarReguas(admin: Db, p: {
@@ -778,6 +779,9 @@ export async function rodarReguas(admin: Db, p: {
         continue;
       }
       if (l.status !== "ativa") continue;
+      // "3 por dia" só manda nas rodadas das 9h, 13h e 17h. A rodada diária (10h40/15h40) só confere se para: em 03/12 ela
+      // mandou a 2/9 do Jorge às 15h40 (a das 13h tinha sido adiada pelo intervalo de 3 horas) e empurrou a das 17h.
+      if (l.ritmo === "3_por_dia" && !p.soComHorario) continue;
       const passo = (l.passos ?? []).find((x) => x.estado === "pendente");
       if (!passo || !passoNaHora(passo, p.hoje, minuto)) continue;
       if (passo.hora) {
