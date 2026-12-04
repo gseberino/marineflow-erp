@@ -233,6 +233,8 @@ const TOOL_LABELS_PT: Record<string, string> = {
   cadastrar_freelancer: "Cadastrar freelancer",
   saida_da_equipe: "Saída da equipe (freelancer)",
   registrar_servico_prestador: "Registrar serviço do prestador",
+  // Conexão remota dos equipamentos (04/12/2026)
+  pedir_acao_ao_equipamento: "Mandar ação ao equipamento (Pi)",
   // A Folha de comissão do técnico pelo assistente (04/12/2026)
   lancar_comissao_servico: "Lançar comissão de um serviço",
   enviar_folha_comissao: "Mandar folha ou resumo de comissão",

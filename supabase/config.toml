@@ -188,3 +188,7 @@ verify_jwt = false
 # 401 a todo o resto antes de ler o corpo.
 [functions.pedido-de-ajuda]
 verify_jwt = false
+
+# Agente remoto do Pi (04/12/2026): a chave do equipamento (sha256 em equipamentos_de_ajuda), não JWT.
+[functions.equipamento-remoto]
+verify_jwt = false
