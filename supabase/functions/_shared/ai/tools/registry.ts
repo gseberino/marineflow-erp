@@ -125,6 +125,16 @@ export interface ToolDef {
    */
   antesDaPendencia?: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<Record<string, unknown> | null>;
   /**
+   * Item cancelado, F5 (revisão, 04/12/2026): o título da pendência quando ele depende dos argumentos ("Cancelar item…" e
+   * "Reativar item…" são o mesmo verbo). Sem o gancho (ou se ele falhar), o título é o de TOOL_LABELS_PT, como sempre.
+   */
+  tituloDaPendencia?: (args: Record<string, unknown>) => string;
+  /**
+   * Item cancelado, F5 (revisão, 04/12/2026): a ferramenta só aparece ao modelo quando o interruptor dela (app_settings)
+   * está ligado. Sem o gancho, sempre aparece. Exceção ao ler = escondida (ferramentaLigada).
+   */
+  ligadaPor?: (settings: Record<string, string>) => boolean;
+  /**
    * true = a pendência leva QUEM PEDIU: o runAgentLoop grava `{ user_id, nome, cargo }` no
    * payload, na chave CHAVE_DO_SOLICITANTE, e uma linha "Pedido por" no resumo.
    *
@@ -151,6 +161,16 @@ export interface ToolDef {
    */
   lerPendencia?: (payload: Record<string, unknown>) => Record<string, unknown>;
   execute: (args: any, ctx: ToolCtx) => Promise<unknown>;
+}
+
+/** A ferramenta aparece ao modelo com estas settings? (ToolDef.ligadaPor; sem o gancho, sim; exceção = não.) */
+export function ferramentaLigada(t: Pick<ToolDef, "ligadaPor">, settings: Record<string, string> | null | undefined): boolean {
+  if (!t.ligadaPor) return true;
+  try {
+    return t.ligadaPor(settings ?? {}) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Chave do payload da pendência onde o runAgentLoop grava quem pediu (ToolDef.gravarSolicitante). */

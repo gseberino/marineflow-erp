@@ -54,7 +54,7 @@ import {
   type ClaudeUsage,
 } from "./anthropic.ts";
 import { allTools, type ToolCtx, type ToolDef } from "./tools/index.ts";
-import { CHAVE_DO_RETRATO, CHAVE_DO_SOLICITANTE, type Solicitante } from "./tools/registry.ts";
+import { CHAVE_DO_RETRATO, CHAVE_DO_SOLICITANTE, ferramentaLigada, type Solicitante } from "./tools/registry.ts";
 import { trocarNumeroDaOsPeloId } from "./tools/os-referencia.ts";
 import { nomeSemCpf } from "../banking/contraparte.ts";
 import { fluxoQueFalou } from "./tools/comprovantes.ts";
@@ -338,6 +338,18 @@ function humanizeToolNamePt(name: string): string {
 
 /** O título do cartão de confirmação de uma ação (o mesmo da pendência gravada). */
 export const tituloDaAcao = humanizeToolNamePt;
+
+/**
+ * O título gravado na pendência: o da ferramenta (ToolDef.tituloDaPendencia) quando depende dos argumentos — "Cancelar
+ * item…" e "Reativar item…" (item cancelado, F5) —, senão o de TOOL_LABELS_PT. Gancho que falha ou volta vazio = o de sempre.
+ */
+export function tituloDaPendencia(toolDef: Pick<ToolDef, "tituloDaPendencia"> | undefined, nome: string, args: Record<string, unknown>): string {
+  try {
+    const t = toolDef?.tituloDaPendencia?.(args);
+    if (typeof t === "string" && t.trim()) return t.trim();
+  } catch { /* o título de sempre */ }
+  return humanizeToolNamePt(nome);
+}
 
 // Nomes técnicos de parâmetro -> rótulo pt-BR. Cobre os campos usados pelas tools gated
 // (financial.ts, purchasing.ts, service-orders.ts, whatsapp.ts).
@@ -1302,12 +1314,15 @@ export interface FerramentasDoTurno {
 }
 
 export async function prepararFerramentasDoTurno(params: RunAgentLoopParams): Promise<FerramentasDoTurno> {
-  const { tools: doPerfil, adminEnxuto } = await aplicarPerfilDeTools(params.tools ?? allTools, params);
+  // Item cancelado, F5 (revisão, 04/12/2026): ferramenta com interruptor desligado (ToolDef.ligadaPor) não existe para o
+  // modelo — nem à vista, nem pela rede. O job do Max herda (os nomes saem daqui).
+  const ligada = (t: ToolDef) => ferramentaLigada(t, params.toolCtx?.settings);
+  const { tools: doPerfil, adminEnxuto } = await aplicarPerfilDeTools((params.tools ?? allTools).filter(ligada), params);
   const visiveis = new Set(doPerfil.map((t) => t.name));
   // Rede de segurança do perfil: o que cargo e canal já liberaram (params.tools) e não está à
   // vista. Para os cargos em geral, SÓ SO_PELA_REDE (ver o comentário acima: roles frouxos). Para
   // o admin no perfil enxuto (05/10/2026), tudo — o cargo dele libera tudo de qualquer jeito.
-  const rede = (params.tools ?? []).filter((t) => !visiveis.has(t.name) && (adminEnxuto || SO_PELA_REDE.has(t.name)));
+  const rede = (params.tools ?? []).filter((t) => ligada(t) && !visiveis.has(t.name) && (adminEnxuto || SO_PELA_REDE.has(t.name)));
   const tools = adminEnxuto && rede.length > 0
     ? [...doPerfil, construirFerramentaExtra(rede.map((t) => t.name))]
     : doPerfil;
@@ -1547,7 +1562,7 @@ export async function executarChamadaDeTool(
             // Pacote 1, S1: o motivo que o servidor deu para o risco, para medir depois. Sem motivo, a coluna fica como
             // sempre ficou (nula): a linha gravada das outras ferramentas não muda.
             ...(motivoDoRisco ? { risk_reason: motivoDoRisco } : {}),
-            title: humanizeToolNamePt(tc.name),
+            title: tituloDaPendencia(toolDef, tc.name, entrada),
             summary: resumo,
             payload: payloadDaPendencia,
             status: "pending",

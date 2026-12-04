@@ -103,7 +103,11 @@ function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?:
     admin: () => db,
     adminDoTurno: () => db,
     agora: () => relogio.agora,
-    todas: [ferramenta("ler_coisa", "low"), ferramenta("mudar_coisa", "medium"), ferramenta("apagar_coisa", "high"), ferramenta("get_whatsapp_conversation", "low")] as never,
+    todas: [
+      ferramenta("ler_coisa", "low"), ferramenta("mudar_coisa", "medium"), ferramenta("apagar_coisa", "high"), ferramenta("get_whatsapp_conversation", "low"),
+      // com interruptor (ToolDef.ligadaPor, item cancelado F5): só aparece com teste_interruptor = on
+      { ...ferramenta("so_com_interruptor", "medium"), ligadaPor: (s: Record<string, string>) => s.teste_interruptor === "on" },
+    ] as never,
     pin: {
       dono: () => Promise.resolve(opcoes.donoDoWhatsApp === undefined ? { id: DONO, phone: "5547900000000" } : opcoes.donoDoWhatsApp),
       sessao: () => Promise.resolve("sess-wa-dono"),
@@ -154,6 +158,23 @@ Deno.test("conector: o Claude recebe as instruções da frase, as ferramentas do
   const confirmar = lista.corpo.result.tools.find((t: Linha) => t.name === "confirmar_pendencia");
   assertEquals(confirmar.annotations.destructiveHint, true);
   assertEquals(confirmar.inputSchema.required, ["pendencia", "frase"]);
+});
+
+// Item cancelado, F5 (revisão, 04/12/2026): ferramenta com o interruptor desligado não existe para o Claude — nem na
+// lista, nem chamada pelo nome.
+Deno.test("conector: ferramenta com interruptor (ligadaPor) só aparece e só roda ligada", async () => {
+  const desligado = montar();
+  const nomes = (await desligado.chamar("tools/list")).corpo.result.tools.map((t: Linha) => t.name);
+  assert(!nomes.includes("so_com_interruptor"), "desligada, não aparece");
+  assert(nomes.includes("mudar_coisa"));
+  const chamada = await desligado.ferramentaChamada("so_com_interruptor", { valor: "x" });
+  assertEquals(desligado.execucoes, []);
+  assertEquals(desligado.tabelas.ai_operator_pending_actions, []);
+  assert(JSON.stringify(chamada.corpo).length > 0);
+
+  const ligado = montar({ settings: [{ key: "ai_max_assinantes", value: DONO }, { key: "teste_interruptor", value: "on" }] });
+  const nomesLigado = (await ligado.chamar("tools/list")).corpo.result.tools.map((t: Linha) => t.name);
+  assert(nomesLigado.includes("so_com_interruptor"), "ligada, aparece");
 });
 
 Deno.test("conector: leitura roda direto; escrita vira cartão (mesmo com autonomia auto) e só roda com a frase escrita, uma vez", async () => {
