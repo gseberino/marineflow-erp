@@ -72,6 +72,7 @@ import { juntarAliquotaDoImposto } from "../_shared/ai/aliquota-do-imposto.ts";
 import { callClaude, ClaudeApiError, type ClaudeContentBlock, type ClaudeMessage } from "../_shared/ai/anthropic.ts";
 import { MAX_ITERATIONS_WHATSAPP, MODEL_AGENT, MODEL_LITE } from "../_shared/ai/models.ts";
 import { allTools, toolsByName, type Role } from "../_shared/ai/tools/index.ts";
+import { approveAndExecutePendingAction } from "../_shared/ai/pendencias/aprovar.ts";
 import { casoAmarradoDaSessao } from "../_shared/ai/tools/registry.ts";
 import {
   checkWhatsAppRateLimit,
@@ -370,46 +371,6 @@ async function quantasPendenciasAbertas(
     .gte("created_at", de)
     .lte("created_at", ate);
   return Number(count) || 0;
-}
-
-async function approveAndExecutePendingAction(
-  admin: any,
-  toolCtx: { sb: any; admin: any; userId: string; userRole: Role; jwt: string; appOrigin: string; settings: Record<string, string>; canal?: "panel" | "whatsapp" },
-  pending: { id: string; action_name: string; payload: unknown },
-  actorUserId: string,
-): Promise<{ locked: boolean; execError?: string; execResult: unknown }> {
-  const nowIso = new Date().toISOString();
-  // Passo 1 (trava): pending -> approved, só se ainda estiver pending.
-  const { data: locked } = await admin
-    .from("ai_operator_pending_actions")
-    .update({ status: "approved", approved_by_user_id: actorUserId, approved_at: nowIso })
-    .eq("id", pending.id)
-    .eq("status", "pending")
-    .select("id")
-    .maybeSingle();
-  if (!locked) return { locked: false, execResult: null };
-
-  // Passo 2: executa a tool com o payload gravado — lido como a tool manda ler pendência de
-  // versão anterior (ToolDef.lerPendencia), quando ela diz como.
-  const toolDef = toolsByName[pending.action_name];
-  let execResult: unknown;
-  try {
-    const payload = toolDef?.lerPendencia && pending.payload && typeof pending.payload === "object"
-      ? toolDef.lerPendencia(pending.payload as Record<string, unknown>)
-      : pending.payload;
-    execResult = toolDef ? await toolDef.execute(payload, toolCtx) : { error: `Tool desconhecida: ${pending.action_name}` };
-  } catch (e: any) {
-    execResult = { error: e?.message || "Falha na execução da tool" };
-  }
-  const execError = (execResult as any)?.error as string | undefined;
-
-  // Passo 3: approved -> executed | failed.
-  await admin
-    .from("ai_operator_pending_actions")
-    .update({ status: execError ? "failed" : "executed", executed_at: new Date().toISOString(), result: execResult })
-    .eq("id", pending.id);
-
-  return { locked: true, execError, execResult };
 }
 
 // ---------------- Canal WhatsApp interno (Fase 4) ----------------

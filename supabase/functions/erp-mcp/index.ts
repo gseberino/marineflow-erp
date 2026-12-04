@@ -9,6 +9,9 @@
 // O banco guarda só o sha256 do token (ai_jobs.metadata.mcp_token_sha256); vale só enquanto o job
 // está 'processing' e por no máximo 20 min. O contexto (usuário, cargo, sessão, ferramentas) vem
 // do JOB — nunca do corpo da requisição.
+//
+// Modo CONECTOR (04/12/2026): com o cabeçalho x-erp-conector, a requisição é do conector da HBR no Claude do dono
+// e vai para conector.ts (credencial própria, confirmação por frase escrita). Ver lá.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { clienteServicoComAtor } from "../_shared/historico-ator.ts";
 import { executarChamadaDeTool, interrupcaoDaTool } from "../_shared/ai/agent.ts";
@@ -21,6 +24,7 @@ import { responderMcp, type ServidorDoTurno } from "../_shared/ai/max/mcp.ts";
 import { assinanteDoMax, sha256Hex, TIPOS_DO_AGENTE } from "../_shared/ai/max/claude-max.ts";
 import { timingSafeEqual } from "../_shared/cron-auth.ts";
 import { servirComCors } from "../_shared/cors.ts";
+import { handlerDoConector } from "./conector.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const VALIDADE_MS = 20 * 60_000;
@@ -33,6 +37,8 @@ const naoAutorizado = () => json({ jsonrpc: "2.0", id: null, error: { code: -320
 
 export async function handler(req: Request): Promise<Response> {
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  // Conector da HBR no Claude (04/12/2026): outra porta, outra credencial (conector.ts). Sem o cabeçalho, nada muda.
+  if (req.headers.has("x-erp-conector")) return await handlerDoConector(req);
 
   const jobId = req.headers.get("x-erp-job") ?? "";
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();

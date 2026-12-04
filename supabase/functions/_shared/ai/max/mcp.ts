@@ -9,6 +9,8 @@ export interface DefinicaoDeFerramenta {
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
+  /** Dicas do MCP (readOnlyHint, destructiveHint...): o cliente decide por elas quando pedir licença ao usuário. */
+  annotations?: Record<string, unknown>;
 }
 
 export interface ChamadaRespondida {
@@ -20,6 +22,9 @@ export interface ChamadaRespondida {
 export interface ServidorDoTurno {
   listar(): DefinicaoDeFerramenta[];
   chamar(nome: string, argumentos: unknown): Promise<ChamadaRespondida>;
+  /** Conector da HBR no Claude (04/12/2026): as instruções que o cliente mostra ao modelo, e o nome do servidor. */
+  instrucoes?: string;
+  nome?: string;
 }
 
 type Resposta = Record<string, unknown>;
@@ -47,13 +52,16 @@ export async function responderMcp(msg: unknown, srv: ServidorDoTurno): Promise<
       return ok(m.id, {
         protocolVersion: typeof m.params?.protocolVersion === "string" ? m.params.protocolVersion : VERSAO_DO_PROTOCOLO,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "marineflow-erp", version: "1.0.0" },
+        serverInfo: { name: srv.nome ?? "marineflow-erp", version: "1.0.0" },
+        ...(srv.instrucoes ? { instructions: srv.instrucoes } : {}),
       });
     case "ping":
       return ok(m.id, {});
     case "tools/list":
       return ok(m.id, {
-        tools: srv.listar().map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema })),
+        tools: srv.listar().map((t) => ({
+          name: t.name, description: t.description, inputSchema: t.input_schema, ...(t.annotations ? { annotations: t.annotations } : {}),
+        })),
       });
     case "tools/call": {
       const nome = m.params?.name;
