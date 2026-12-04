@@ -119,6 +119,10 @@ CANAL_PADRAO="nenhum"; [ -n "$WEBHOOK_URL_PADRAO" ] && CANAL_PADRAO="webhook"
 if [ -f "$HBR/ajuda.conf" ]; then
   ok "ajuda.conf ja existe - mantido como esta"
   [ -n "$WEBHOOK_URL_PADRAO" ] && aviso "Endereco do webhook ignorado: o ajuda.conf existente foi mantido."
+  if ! grep -q '^AJUSTE_TELA=' "$HBR/ajuda.conf"; then
+    printf '\n# Encaixe da tela Victron: preencher (estica ate as bordas, sem faixas) | proporcao (faixas pretas) | livre\nAJUSTE_TELA="preencher"\nPROPORCAO_VICTRON="1024x600"   # tamanho nativo da tela Victron (ex.: 1024x600 ou 800x480)\n' >> "$HBR/ajuda.conf"
+    ok "ajuda.conf: ajuste da tela Victron acrescentado (preencher)"
+  fi
 else
   cat > "$HBR/ajuda.conf" <<EOF
 # HBR Systems - configuracao do botao de ajuda
@@ -126,6 +130,10 @@ else
 CLIENTE="$CLIENTE"
 CERBO_URL="$CERBO_URL"
 BOTAO_POSICAO="$BOTAO_POSICAO"   # top-left, top-right, bottom-left, bottom-right, middle-left, middle-right
+
+# Encaixe da tela Victron: preencher (estica ate as bordas, sem faixas) | proporcao (faixas pretas) | livre
+AJUSTE_TELA="preencher"
+PROPORCAO_VICTRON="1024x600"   # tamanho nativo da tela Victron (ex.: 1024x600 ou 800x480)
 
 # Codigo (so numeros, 4 a 8) para abrir a area tecnica pela tela.
 # Vazio = area tecnica escondida (voce entra pelo Pi Connect).
@@ -546,12 +554,20 @@ class H(BaseHTTPRequestHandler):
         if caminho in ("/", "/index.html"):
             with open(os.path.join(BASE, "painel.html"), "rb") as f:
                 return self.envia(f.read(), "text/html; charset=utf-8")
+        if caminho == "/logo.png":
+            try:
+                with open(os.path.join(BASE, "logo.png"), "rb") as f:
+                    return self.envia(f.read(), "image/png")
+            except OSError:
+                return self.envia({"erro": "sem logo"}, codigo=404)
         if caminho == "/api/config":
             c = le_conf()
             return self.envia({"cerbo_url": c.get("CERBO_URL", "http://10.10.10.1/"),
                                "posicao": c.get("BOTAO_POSICAO", "top-right"),
                                "cliente": c.get("CLIENTE", ""),
-                               "tecnico": bool(c.get("CODIGO_TECNICO"))})
+                               "tecnico": bool(c.get("CODIGO_TECNICO")),
+                               "ajuste": c.get("AJUSTE_TELA", "preencher"),
+                               "proporcao": c.get("PROPORCAO_VICTRON", "1024x600")})
         if caminho == "/api/cerbo":
             return self.envia({"cerbo": cerbo_ok()})
         if caminho == "/api/ajuda/estado":
@@ -627,7 +643,8 @@ cat > "$HBR/painel.html" <<'HBR_FIM_ARQUIVO'
  #bt:active{background:rgba(0,120,215,.8)}
  #menu{position:fixed;inset:0;z-index:30;background:rgba(10,14,20,.97);color:#eee;display:none;
    flex-direction:column;padding:14px 18px;box-sizing:border-box}
- #menu h1{font-size:22px;margin:0 0 6px}
+ #menu h1{font-size:22px;margin:0 0 6px;display:flex;align-items:center;gap:12px}
+ #logo{max-height:44px;max-width:160px;object-fit:contain}
  #situacao{font-size:15px;color:#bbb;margin-bottom:10px;line-height:1.5}
  .ok{color:#4cd07d}.nao{color:#ff7a6b}.talvez{color:#ffc04d}
  #tela{flex:1;overflow-y:auto}
@@ -652,7 +669,7 @@ cat > "$HBR/painel.html" <<'HBR_FIM_ARQUIVO'
 <iframe id="vic" allow="fullscreen"></iframe>
 <div id="espera">Aguardando o sistema Victron...<small>Se demorar, confira se o Cerbo esta ligado.<br>Toque no botao ? para pedir ajuda.</small></div>
 <div id="bt" role="button" aria-label="Ajuda">?</div>
-<div id="menu"><h1>Ajuda - HBR Systems</h1><div id="situacao">Verificando...</div><div id="tela"></div></div>
+<div id="menu"><h1><img id="logo" src="/logo.png" alt="" onerror="this.remove()">Ajuda - HBR Systems</h1><div id="situacao">Verificando...</div><div id="tela"></div></div>
 <script>
 var cfg = {cerbo_url: "http://10.10.10.1/", posicao: "top-right", tecnico: false};
 var vic = document.getElementById('vic'), espera = document.getElementById('espera');
@@ -683,6 +700,28 @@ function confereCerbo() {
     cerboAntes = s.cerbo;
   }).catch(function () {});
 }
+
+// Encaixe da tela Victron: ela tem proporcao fixa (ex.: 1024x600) e, numa tela de outra
+// proporcao, sobram faixas. "preencher" estica ate as bordas; "proporcao" mantem o desenho
+// com faixas pretas; "livre" deixa como a Victron fizer.
+function ajustaTela() {
+  var W = window.innerWidth, H = window.innerHeight, st = vic.style;
+  st.position = ''; st.left = ''; st.top = ''; st.width = ''; st.height = '';
+  st.transform = ''; st.transformOrigin = '';
+  var modo = cfg.ajuste, m = /^(\d{3,4})x(\d{3,4})$/.exec(cfg.proporcao || '');
+  if (modo !== 'preencher' && modo !== 'proporcao') return;
+  var pw = m ? +m[1] : 1024, ph = m ? +m[2] : 600;
+  var w = W, h = Math.round(W * ph / pw);
+  if (h > H) { h = H; w = Math.round(H * pw / ph); }
+  st.position = 'absolute'; st.width = w + 'px'; st.height = h + 'px';
+  if (modo === 'preencher') {
+    st.left = '0'; st.top = '0'; st.transformOrigin = '0 0';
+    st.transform = 'scale(' + (W / w) + ',' + (H / h) + ')';
+  } else {
+    st.left = Math.round((W - w) / 2) + 'px'; st.top = Math.round((H - h) / 2) + 'px';
+  }
+}
+window.addEventListener('resize', ajustaTela);
 
 // ---------- botao ----------
 function posiciona(p) {
@@ -871,7 +910,7 @@ function teclado(titulo, pronto, oculto, numerico) {
 
 // ---------- inicio ----------
 api('/api/config').then(function (c) { cfg = c; }).catch(function () {}).then(function () {
-  posiciona(cfg.posicao); confereCerbo(); setInterval(confereCerbo, 10000);
+  posiciona(cfg.posicao); ajustaTela(); confereCerbo(); setInterval(confereCerbo, 10000);
 });
 </script>
 </body></html>
@@ -1200,6 +1239,15 @@ chmod +x "$HBR/"*.sh
 ln -sf "$HBR/painel.sh" /usr/local/bin/hbr-painel
 ln -sf "$HBR/manutencao.sh" /usr/local/bin/hbr-manutencao
 ok "Arquivos do painel e do botao gravados em $HBR"
+# Logo da HBR para a janela de ajuda (o mesmo dos documentos do MarineFlow). Sem internet, fica sem logo.
+LOGO_URL="https://okurngvcodmljjicopdp.supabase.co/storage/v1/object/public/company-assets/company/logo.png"
+if curl -fsS --max-time 20 -o "$HBR/logo.png.novo" "$LOGO_URL" 2>/dev/null \
+   && [ "$(head -c 8 "$HBR/logo.png.novo" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] \
+   && [ "$(stat -c %s "$HBR/logo.png.novo")" -le 2000000 ]; then
+  mv -f "$HBR/logo.png.novo" "$HBR/logo.png"; ok "Logo da HBR baixado"
+else
+  rm -f "$HBR/logo.png.novo"; aviso "Logo da HBR nao baixado (sem internet?) - a janela de ajuda abre sem logo"
+fi
 
 # --- 7. Quiosque: abre a pagina local na hora --------------------------
 NAV=$(command -v chromium || command -v chromium-browser || true)
