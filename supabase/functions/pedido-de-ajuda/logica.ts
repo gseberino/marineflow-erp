@@ -72,6 +72,7 @@ export type Validacao =
 export function limpo(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
   // deno-lint-ignore no-control-regex
+  // eslint-disable-next-line no-control-regex
   return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "").trim().slice(0, max);
 }
 
@@ -276,7 +277,7 @@ export function erroParaGravar(e: unknown): string {
   const s = e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e ?? "erro desconhecido");
   return String(s ?? "")
     .replace(/Bearer\s+\S+/gi, "Bearer <oculto>")
-    .replace(/\b[A-Za-z0-9_\-]{40,}\b/g, (m) => `<${m.length}c>`)
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, (m) => `<${m.length}c>`)
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 500) || "erro desconhecido";
