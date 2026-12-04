@@ -167,7 +167,10 @@ function pedido(campos: Record<string, string | Blob> = {}, token: string | null
     texto: "Motivo: sem energia\nBateria SOC 12%",
     ...campos,
   };
-  for (const [k, v] of Object.entries(tudo)) typeof v === "string" ? f.append(k, v) : f.append(k, v, "tela.png");
+  for (const [k, v] of Object.entries(tudo)) {
+    if (typeof v === "string") f.append(k, v);
+    else f.append(k, v, "tela.png");
+  }
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   return new Request("https://x.invalid/functions/v1/pedido-de-ajuda", { method: metodo, headers, body: metodo === "POST" ? f : undefined });
 }

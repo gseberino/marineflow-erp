@@ -25,6 +25,7 @@ const COLUNAS = "id, status, recebido_em, foto_path, tentativas, ultima_tentativ
 
 // O tipo de createClient sem o esquema gerado não casa com o cliente criado aqui (TS2345).
 // deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
 function falha(onde: string, error: { message?: string; code?: string } | null): never {
