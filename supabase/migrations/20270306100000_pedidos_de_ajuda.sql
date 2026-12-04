@@ -1,6 +1,6 @@
 -- Pedido de ajuda do equipamento (Raspberry Pi com painel Victron no motorhome do cliente) — 04/12/2026.
 --
--- NÃO APLICADA. Este arquivo existe para revisão: aplicar é do dono, com OK nomeado.
+-- APLICADA em 04/12/2026 em okurngvcodmljjicopdp (OK do dono: "Pode criar"), com este mesmo conteúdo.
 --
 -- POR QUE: o Pi que a HBR instala no motorhome ganhou um botão "?" com "Pedir ajuda". O Pi manda o relatório (texto e,
 -- se houver, a tela em PNG) para a edge `pedido-de-ajuda`, que entrega ao WhatsApp do dono. O dono aprovou criar a função
