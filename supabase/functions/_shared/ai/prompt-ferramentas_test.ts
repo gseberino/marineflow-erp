@@ -41,6 +41,8 @@ import { lerComandoDaAgenda } from "../agenda/comandos.ts";
 const NAO_SAO_TOOLS = new Set<string>([
   // argumentos de converter_sem_sinal: o serviço que já foi feito nasce concluído (18/11/2026, OS-00129)
   "ja_concluida", "concluida_em",
+  // argumento do remove_service_order_item depois da pergunta "cancelar ou apagar de vez?" (item cancelado, F5, 04/12/2026)
+  "apagar_de_vez",
   // ferramenta montada por turno (perfil enxuto do admin, 05/10/2026): não está em allTools
   "ferramenta_extra",
   // argumento de schedule_whatsapp_message para contato novo (05/10/2026)
@@ -480,7 +482,7 @@ Deno.test("agenda de produção (Fase 2): autonomia, pedidos viram releitura, de
 Deno.test("agenda de produção (Fase 3): concluir e entregar pelo andamento e pelas palavras; update_service_order_status não conclui", () => {
   const estavel = buildSystemBlocks(CONVERSA_LIGADA, { userName: "Teste", userRole: "admin", channel: "whatsapp" })[0].text;
   // 1. a regra geral (fora da seção da agenda): o caminho de concluir e de entregar, e o que não conclui
-  assertStringIncludes(estavel, "Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar é cancel_service_order.");
+  assertStringIncludes(estavel, "Concluir e entregar: os_registrar_andamento (concluiu/entregou) com o trecho; o dono confirma com *grava*. update_service_order_status não conclui; cancelar a OS INTEIRA é cancel_service_order (um item que o cliente recusou é cancelar_item_do_orcamento).");
   assertEquals(estavel.includes("Concluir é pela tela"), false, "sobrou a regra antiga");
   assertEquals(estavel.includes("concluir continua pela tela"), false, "sobrou a regra antiga");
   // 2. os eventos citados existem no enum da ferramenta
