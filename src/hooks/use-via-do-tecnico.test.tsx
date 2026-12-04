@@ -21,6 +21,11 @@ vi.mock('@/hooks/use-service-orders', () => ({ useServiceOrderServices: () => h.
 vi.mock('@/hooks/use-service-survey', () => ({ useServiceOrderSurvey: () => ({ data: null }) }));
 vi.mock('@/hooks/use-app-settings', () => ({ useAppSettings: () => ({ data: {} }) }));
 vi.mock('@/lib/fotos-da-os', () => ({ useLinksDasFotos: () => ({ data: {} }) }));
+// Item cancelado (F3): a via lê a vitrine pelo hook; aqui, OS sem cancelado (já carregada).
+vi.mock('@/hooks/use-itens-cancelados', () => ({
+  useItensCancelados: () => ({ data: [], isLoading: false }),
+  servicosCancelados: () => [],
+}));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: { rpc: h.rpc, from: () => ({ select: () => ({ in: async () => ({ data: [], error: null }) }) }) },
 }));

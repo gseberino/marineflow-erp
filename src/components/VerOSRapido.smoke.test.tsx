@@ -32,6 +32,11 @@ vi.mock('@/hooks/use-service-orders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/use-service-orders')>()),
   useServiceOrder: (id: string | undefined) => ({ data: id ? osPorId[id] ?? null : null, isLoading: false, error: null }),
 }));
+// Item cancelado (F3): a janela lista o cancelado riscado; nestas OSs não há nenhum.
+vi.mock('@/hooks/use-itens-cancelados', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/use-itens-cancelados')>()),
+  useItensCancelados: () => ({ data: [], isLoading: false }),
+}));
 
 function renderBotao(osId: string | null) {
   return render(
