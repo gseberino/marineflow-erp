@@ -215,6 +215,36 @@ _estado = {"ultima_ajuda": 0.0, "erros_codigo": 0, "bloqueio_ate": 0.0,
            "proximo_envio": 0.0, "falhas": 0, "ultimo_ok": 0.0, "espera_ate": 0.0}
 
 
+BOTAO = os.path.join(BASE, "botao.json")
+
+
+def le_botao():
+    """Posicao do botao arrastado pelo cliente (fracoes 0..1 da tela), ou None."""
+    try:
+        with open(BOTAO, encoding="utf-8") as f:
+            d = json.load(f)
+        x, y = float(d["x"]), float(d["y"])
+        if 0 <= x <= 1 and 0 <= y <= 1:
+            return {"x": x, "y": y}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def grava_botao(dados):
+    try:
+        x, y = float(dados.get("x")), float(dados.get("y"))
+    except (TypeError, ValueError):
+        return False
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        return False
+    tmp = BOTAO + ".novo"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"x": round(x, 3), "y": round(y, 3)}, f)
+    os.replace(tmp, BOTAO)
+    return True
+
+
 def le_conf():
     c = {}
     padrao = re.compile(r"""^\s*([A-Z_][A-Z0-9_]*)=("([^"]*)"|'([^']*)'|([^\s#]*))""")
@@ -567,7 +597,8 @@ class H(BaseHTTPRequestHandler):
                                "cliente": c.get("CLIENTE", ""),
                                "tecnico": bool(c.get("CODIGO_TECNICO")),
                                "ajuste": c.get("AJUSTE_TELA", "preencher"),
-                               "proporcao": c.get("PROPORCAO_VICTRON", "1024x600")})
+                               "proporcao": c.get("PROPORCAO_VICTRON", "1024x600"),
+                               "botao": le_botao()})
         if caminho == "/api/cerbo":
             return self.envia({"cerbo": cerbo_ok()})
         if caminho == "/api/ajuda/estado":
@@ -609,6 +640,11 @@ class H(BaseHTTPRequestHandler):
         if caminho == "/api/pi/reiniciar":
             self.envia({"ok": True})
             return threading.Thread(target=reinicia_pi, daemon=True).start()
+        if caminho == "/api/botao":
+            try:
+                return self.envia({"ok": grava_botao(dados)})
+            except OSError:
+                return self.envia({"ok": False})
         if caminho == "/api/tecnico":
             ok, msg = area_tecnica(str(dados.get("codigo", "")))
             return self.envia({"ok": ok, "mensagem": msg})
@@ -638,7 +674,7 @@ cat > "$HBR/painel.html" <<'HBR_FIM_ARQUIVO'
  #espera small{color:#999;font-size:16px;margin-top:10px}
  #bt{position:fixed;width:54px;height:54px;border-radius:50%;z-index:20;
    background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.65);color:#fff;
-   font:bold 28px/50px sans-serif;text-align:center;touch-action:manipulation;margin:6px;
+   font:bold 28px/50px sans-serif;text-align:center;touch-action:none;margin:6px;
    box-shadow:0 0 6px rgba(0,0,0,.6)}
  #bt:active{background:rgba(0,120,215,.8)}
  #menu{position:fixed;inset:0;z-index:30;background:rgba(10,14,20,.97);color:#eee;display:none;
@@ -731,7 +767,46 @@ function posiciona(p) {
     bt.style.top = 'calc(50% - 33px)'; bt.style.bottom = '';
   }
 }
-bt.addEventListener('click', abre);
+// Arrastar: o botao pode ser levado para qualquer ponto (ex.: tirar de cima de um botao da
+// Victron). Um toque sem arrastar abre a ajuda; arrastar so move. A posicao fica gravada.
+var TAM = 66, arrasto = null;  // 54 px + margem de 6 em cada lado
+function limita(v, max) { return Math.max(0, Math.min(v, max)); }
+function poeEm(fx, fy) {
+  var W = window.innerWidth, H = window.innerHeight;
+  bt.style.right = ''; bt.style.bottom = '';
+  bt.style.left = Math.round(limita(fx, 1) * (W - TAM)) + 'px';
+  bt.style.top = Math.round(limita(fy, 1) * (H - TAM)) + 'px';
+}
+function botaoGravado() {
+  var b = cfg.botao;
+  return b && typeof b.x === 'number' && typeof b.y === 'number' && b.x >= 0 && b.x <= 1 && b.y >= 0 && b.y <= 1;
+}
+function colocaBotao() { if (botaoGravado()) poeEm(cfg.botao.x, cfg.botao.y); else posiciona(cfg.posicao); }
+window.addEventListener('resize', colocaBotao);
+bt.addEventListener('pointerdown', function (e) {
+  e.preventDefault();
+  var r = bt.getBoundingClientRect();
+  arrasto = {id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: e.clientX - r.left + 6, dy: e.clientY - r.top + 6, moveu: false};
+  try { bt.setPointerCapture(e.pointerId); } catch (err) {}
+});
+bt.addEventListener('pointermove', function (e) {
+  if (!arrasto || e.pointerId !== arrasto.id) return;
+  if (!arrasto.moveu && Math.abs(e.clientX - arrasto.x0) + Math.abs(e.clientY - arrasto.y0) < 12) return;
+  arrasto.moveu = true;
+  var W = window.innerWidth, H = window.innerHeight;
+  poeEm((e.clientX - arrasto.dx) / (W - TAM), (e.clientY - arrasto.dy) / (H - TAM));
+});
+function soltou(e, cancelado) {
+  if (!arrasto || e.pointerId !== arrasto.id) return;
+  var a = arrasto; arrasto = null;
+  if (!a.moveu) { if (!cancelado) abre(); return; }
+  var W = window.innerWidth, H = window.innerHeight;
+  var fx = limita(parseFloat(bt.style.left) / (W - TAM), 1), fy = limita(parseFloat(bt.style.top) / (H - TAM), 1);
+  cfg.botao = {x: Math.round(fx * 1000) / 1000, y: Math.round(fy * 1000) / 1000};
+  api('/api/botao', cfg.botao).catch(function () {});
+}
+bt.addEventListener('pointerup', function (e) { soltou(e, false); });
+bt.addEventListener('pointercancel', function (e) { soltou(e, true); });
 bt.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
 function abre() { menu.style.display = 'flex'; atualizaSituacao(); inicio(); }
@@ -910,7 +985,7 @@ function teclado(titulo, pronto, oculto, numerico) {
 
 // ---------- inicio ----------
 api('/api/config').then(function (c) { cfg = c; }).catch(function () {}).then(function () {
-  posiciona(cfg.posicao); ajustaTela(); confereCerbo(); setInterval(confereCerbo, 10000);
+  colocaBotao(); ajustaTela(); confereCerbo(); setInterval(confereCerbo, 10000);
 });
 </script>
 </body></html>
