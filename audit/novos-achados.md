@@ -5864,3 +5864,11 @@ quatro estão latentes.
   conta).
 - **Menor mudança:** decidir se a exceção conta para os acordes (a §3.1 item 4 da spec da 7f fala em "uma fonte só"); se
   contar, descontar nos três os avisos de exceção de hoje, como `_agenda_lote_cota`. Não corrigido aqui: é decisão do dono.
+
+### [NOVO-ajuda-01] O envio da Evolution não tem prazo: uma Evolution que não responde segura a função até o limite da plataforma
+
+- **Encontrado em:** pedido de ajuda do equipamento (edge `pedido-de-ajuda`, 04/12/2026), lendo o provedor para manter a função bem abaixo de 60 s.
+- **Onde:** `supabase/functions/_shared/whatsapp/evolution-provider.ts`, `post()`: o `fetch` não leva `signal` (nem `AbortSignal.timeout`), e o `res.json()` também não tem prazo. Vale para `sendText`, `sendImage`, `sendDocument` e todo o resto que passa por `post()`.
+- **Efeito:** com o túnel ou a Evolution pendurados (sem recusar a conexão), quem chama fica esperando até o limite da Edge Function. Na fila (`whatsapp-queue-worker`) isso segura o lote inteiro; num envio síncrono, o chamador só descobre pelo tempo esgotado da plataforma, sem gravar a falha.
+- **Na edge `pedido-de-ajuda`:** contornado sem mexer no provedor — cada envio corre com prazo próprio (`comPrazo` em `pedido-de-ajuda/logica.ts`: texto 20 s, imagem 15 s, link 10 s); estourou = falha incerta, grava `falhou` e responde 502.
+- **Menor mudança:** `signal: AbortSignal.timeout(<n> s)` no `fetch` de `post()`, com o `AbortError`/`TimeoutError` tratado como falha incerta (`excecaoIncerta` já classifica "timed out"/"aborted" como incerta). Não corrigido aqui: o provedor é de todas as funções que mandam WhatsApp.
