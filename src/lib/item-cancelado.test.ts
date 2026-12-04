@@ -171,11 +171,11 @@ describe('revisão: respostas, ids do feito, avisos, rede e faturamento', () => 
   });
 });
 
-// F2 rodada 2 (24aef2da): recusas novas, com frase pronta — passam inteiras (nenhuma é "falha de rede").
+// F2 rodadas 2 e 4 (24aef2da, 4944fd80): recusas novas, com frase pronta — passam inteiras (nenhuma é "falha de rede").
 describe('recusas novas da porta (F2 rodada 2)', () => {
   it('OS que junta outras e item travado por outra pessoa: a frase do banco, inteira', () => {
     for (const m of [
-      'A OS-00140 junta outras OS: para cancelar um item, desagrupe antes.',
+      'A OS-00140 junta outras OS e as contas delas foram reunidas aqui: cancelar item não está disponível nesta OS. Para tirar o item, desagrupe antes (se ainda der) ou dê desconto na linha.',
       'Alguém está mexendo nos itens de OS-00140 agora. Tente de novo em instantes (nada foi alterado).',
     ]) expect(fraseDaRecusa({ message: m, code: 'P0001' })).toBe(m);
   });
