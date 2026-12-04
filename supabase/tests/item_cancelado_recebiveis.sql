@@ -18,6 +18,7 @@
 --   C10 revisão F2 (5): o cancelar cancelou a única conta; reativar avisa "Crie a cobrança" (perda real)
 --   C11 revisão F2 (6): conta quitada sem pagamento novo — a cobrança aberta vai a cancelada com nota, sem paid_at falso
 --   C12 revisão F2 (11): cobertura parcial que vira completa — aviso de que a conclusão entrou nas contas
+--   C13 rodada 2 (4): todas as contas canceladas e o total DESCE: sem o "O total subiu… Crie a cobrança" (frase falsa)
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --   npx supabase@2.111.0 db query --linked -f supabase/tests/item_cancelado_recebiveis.sql --output json
@@ -474,6 +475,32 @@ begin
     left((r1 -> 'avisos')::text, 900));
 exception when others then
   insert into _resultado values ('C12', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ C13 rodada 2 (4): contas todas canceladas e o total desce — sem "O total subiu" ═══════════════════
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_p1 uuid; v_p2 uuid; v_r uuid;
+  r1 jsonb; r2 jsonb; r3 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Cortesia', 1, 0);
+  v_p1 := pg_temp._peca(v_os, 1, 1000);
+  v_p2 := pg_temp._peca(v_os, 1, 500);
+  v_r := pg_temp._conta(v_os, 1500, 0, 'Sinal');
+  r1 := pg_temp._canc(array[v_p1, v_p2]);
+  r2 := pg_temp._reat(array[v_p1, v_p2]);
+  r3 := pg_temp._canc(array[v_p2]);
+  insert into _resultado values ('C13 rodada 2 (4) contas canceladas: a subida pede a cobrança; a descida (1.500 → 1.000) não diz "O total subiu"',
+    pg_temp._gravou(r1) and (select status from public.receivables where id = v_r) = 'cancelled'
+    and pg_temp._gravou(r2)
+    and exists (select 1 from jsonb_array_elements(r2 -> 'avisos') a
+                 where a ->> 'texto' = 'O total subiu e não há conta em aberto: faltam R$ 1.500,00 sem cobrança. Crie a cobrança.')
+    and pg_temp._gravou(r3) and pg_temp._total(v_os) = 1000
+    and not exists (select 1 from jsonb_array_elements(r3 -> 'avisos') a where a ->> 'texto' like '%O total subiu%'),
+    left(concat_ws(' || ', r2 -> 'avisos', r3 -> 'avisos', r3 ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('C13', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ C9 paridade (PLANO item 11): os casos de src/test/fixtures/item-cancelado-redistribuicao.json ═════════════════

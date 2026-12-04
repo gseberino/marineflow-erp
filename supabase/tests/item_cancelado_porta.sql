@@ -59,9 +59,17 @@
 --   Q39 (8) desfazer: a guarda é só do evento do "Excluir de vez"; insert/update de item cancelado hoje viram conflito
 --   Q40 (9) kit: peça que voltou antes do serviço volta a ele; peça solta e cancelada depois volta (ou avisa e volta depois)
 --   Q41 (12) boleto vencido também barra
---   Q42 (13) ordem das travas: linhas e peças do kit antes das contas (cancelar e reativar)
+--   Q42 (13) ordem das travas — rodada 2: a de produção, contas → OS → itens (try) → linhas (NOWAIT)
 --   Q43 (14) motivo e ator da porta desligados: outro delete na mesma transação fica "delete" sem eles
 --   (5, 6 e 11: item_cancelado_recebiveis.sql C10–C12; 7: Q27 e o vitest da faixa)
+--   Rodada 2 da revisão (04/12), cada uma falha sem a correção:
+--   Q44 (1) OS que junta outras: cancelar recusa antes de gravar (também simulando); o já cancelado reativa
+--   Q45 (2) subtotal que passa por zero: o reativar devolve desconto fixo, imposto em R$ e comissão (a ida e volta fecha)
+--   (3) ordem das travas: Q42
+--   Q46 (5) restaurar sem diferença com o que não volta: a mensagem traz a frase, não "Nada a mudar"
+--   Q47 (6) kit: só o retrato do serviço cancelado quando a peça foi cancelada (nem religa calado, nem promete à toa)
+--   Q48 (7) dica do piso com a taxa do cartão repassada: o total com "manter" é calculado
+--   (4: item_cancelado_recebiveis.sql C13)
 --
 -- ═══ COMO RODAR ═══ (DEPOIS da migration aplicada; a partir do repositório principal, que é o linkado)
 --   npx supabase@2.111.0 db query --linked -f supabase/tests/item_cancelado_porta.sql --output json
@@ -1543,17 +1551,23 @@ exception when others then
   insert into _resultado values ('Q41', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
--- ═══ Q42 revisão F2 (13): ordem das travas — linhas e peças do kit antes de contas e OS ══════════════
+-- ═══ Q42 revisão F2 (13) + rodada 2 (3): ordem das travas = a de produção (contas → OS → itens → linhas) ═══
+-- A trava de cada item com try e as linhas com NOWAIT, depois da OS: a porta nunca espera uma linha segurando a OS
+-- (sem ciclo com a edição direta, o os_item_alterar e o documento_restaurar, que travam contas/OS antes das linhas).
 insert into _resultado
-select 'Q42 revisão (13) ordem das travas: no cancelar, as linhas (e as peças do kit) são travadas antes das contas; no reativar, as peças do kit também',
-       position('perform 1 from public.service_order_services s where s.id = any (p_itens) order by s.id for update;' in c) > 0
-       and position('perform 1 from public.service_order_services s where s.id = any (p_itens) order by s.id for update;' in c)
-           < position('perform 1 from public.receivables r' in c)
-       and position('p.service_order_id = v_os and p.service_order_service_id = any (p_itens))' in c)
-           < position('perform 1 from public.receivables r' in c)
-       and position('-- Ordem das travas (revisão F2): as peças vivas que voltam ao serviço reativado' in r) > 0
-       and position('-- Ordem das travas (revisão F2): as peças vivas que voltam ao serviço reativado' in r)
-           < position('perform 1 from public.receivables r' in r),
+select 'Q42 rodada 2 (3) ordem das travas: contas → OS → itens (try) → linhas (NOWAIT), no cancelar e no reativar; nenhuma trava de item bloqueante antes das contas',
+       position('perform 1 from public.receivables r' in c) > 0
+       and position('perform 1 from public.receivables r' in c) < position('for no key update' in c)
+       and position('for no key update' in c) < position('pg_try_advisory_xact_lock' in c)
+       and position('pg_try_advisory_xact_lock' in c) < position('order by s.id for update nowait' in c)
+       and position('order by s.id for update nowait' in c) < position('order by p.id for update nowait' in c)
+       and position('_item_cancelado_trava' in left(c, position('perform 1 from public.receivables r' in c))) = 0
+       and position('perform 1 from public.receivables r' in r) > 0
+       and position('perform 1 from public.receivables r' in r) < position('for no key update' in r)
+       and position('for no key update' in r) < position('pg_try_advisory_xact_lock' in r)
+       and position('pg_try_advisory_xact_lock' in r) < position('order by p.id for update nowait' in r)
+       and position('_item_cancelado_trava' in left(r, position('perform 1 from public.receivables r' in r))) = 0
+       and position('when lock_not_available then' in c) > 0 and position('when lock_not_available then' in r) > 0,
        'posições conferidas no corpo de os_item_cancelar e os_item_reativar'
   from (select pg_get_functiondef('public.os_item_cancelar(uuid[],text,jsonb,boolean,text,text,uuid)'::regprocedure) as c,
                pg_get_functiondef('public.os_item_reativar(uuid[],jsonb,boolean,text,text,uuid)'::regprocedure) as r) t;
@@ -1582,6 +1596,174 @@ begin
     left(concat_ws(' || ', v_ev.action, v_ev.reason, v_ev.ator_id), 900));
 exception when others then
   insert into _resultado values ('Q43', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q44 rodada 2 (1): OS que junta outras — cancelar recusa antes de gravar; o que já está cancelado reativa ═══
+do $$
+declare
+  v_a uuid := pg_temp._os(); v_b uuid := pg_temp._os();
+  v_g uuid; v_sb uuid; v_sc uuid;
+  v_ras text; v_ras2 text;
+  r jsonb; r1 jsonb; r2 jsonb; r3 jsonb;
+begin
+  perform pg_temp._servico(v_a, 'A1', 1, 600);
+  perform pg_temp._servico(v_a, 'A2', 1, 400);
+  perform pg_temp._servico(v_b, 'B1', 1, 500);
+  perform pg_temp._servico(v_b, 'B2', 1, 100);
+  perform pg_temp._conta(v_a, 600, 600, 'Sinal A');
+  perform pg_temp._conta(v_a, 400, 300, 'Saldo A');
+  r := public._agrupar_os_montar(array[v_a, v_b], null, 'OS-T' || upper(pg_temp._letras(6)), pg_temp._id('admin'), null);
+  v_g := (r ->> 'service_order_id')::uuid;
+  select id into v_sb from public.service_order_services where service_order_id = v_g and name_snapshot = 'B1';
+  select id into v_sc from public.service_order_services where service_order_id = v_g and name_snapshot = 'B2';
+  v_ras := pg_temp._rastro(v_g);
+  r1 := pg_temp._canc(array[v_sb], '{}', true);
+  r2 := pg_temp._canc(array[v_sb]);
+  v_ras2 := pg_temp._rastro(v_g);
+  -- o que já está cancelado na agrupada (de antes desta regra) segue reativável
+  perform pg_temp._cancelar_agora(v_sc);
+  r3 := pg_temp._reat(array[v_sc]);
+  insert into _resultado values ('Q44 rodada 2 (1) OS que junta outras: simular e cancelar recusam antes de gravar (P0001, "desagrupe antes"), nada muda; o já cancelado reativa',
+    v_g is not null
+    and pg_temp._recusou(r1, 'P0001', 'A OS-T% junta outras OS: para cancelar um item, desagrupe antes.')
+    and pg_temp._recusou(r2, 'P0001', 'A OS-T% junta outras OS: para cancelar um item, desagrupe antes.')
+    and v_ras2 = v_ras
+    and pg_temp._gravou(r3) and exists (select 1 from public.service_order_services where id = v_sc),
+    left(concat_ws(' || ', r1, r2 ->> 'frase', r3 ->> 'gravado', r3 ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('Q44', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q45 rodada 2 (2): subtotal passa por zero — o reativar devolve desconto fixo, imposto em R$ e comissão ═══
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_s uuid;
+  r1 jsonb; r2 jsonb;
+  v_depois record;
+begin
+  perform pg_temp._servico(v_os, 'Garantia', 1, 0);
+  v_s := pg_temp._servico(v_os, 'Sai', 1, 1000);
+  update public.service_orders set discount_amount = 200, tax_pct = null, tax_amount = 50, commission_rate = 10 where id = v_os;
+  perform public.recalc_so_totals(v_os);
+  update public.service_orders set commission_amount = round(grand_total * 10 / 100, 2) where id = v_os;
+  r1 := pg_temp._canc(array[v_s], '{"desconto": "manter_percentual", "imposto": "proporcional"}');
+  r2 := pg_temp._reat(array[v_s]);
+  select grand_total, discount_amount, tax_amount, commission_amount into v_depois from public.service_orders where id = v_os;
+  insert into _resultado values ('Q45 rodada 2 (2) cancelar até o subtotal zerar e reativar: total 850, desconto 200, imposto 50 e comissão 85 de volta, no resumo',
+    pg_temp._gravou(r1) and (r1 ->> 'total_depois')::numeric = 0
+    and pg_temp._gravou(r2)
+    and v_depois.grand_total = 850 and v_depois.discount_amount = 200 and v_depois.tax_amount = 50
+    and v_depois.commission_amount = 85
+    and (r2 #>> '{desconto,de}')::numeric = 0 and (r2 #>> '{desconto,para}')::numeric = 200
+    and (r2 #>> '{imposto,para}')::numeric = 50 and (r2 #>> '{comissao,para}')::numeric = 85,
+    left(concat_ws(' || ', to_jsonb(v_depois), r2 -> 'desconto', r2 -> 'imposto', r2 -> 'comissao', r2 -> 'precisa_responder', r2 ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('Q45', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q46 rodada 2 (5): restaurar sem diferença com o que não volta — a mensagem diz o que fica, não "Nada a mudar" ═══
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_y uuid;
+  v2 integer; v3 integer;
+  rb jsonb; rc jsonb; rd jsonb;
+  v_frase text := 'O documento fica como está — Serviço "Riscado que some": estava cancelado nessa versão e hoje não está mais no documento: o riscado não volta por aqui.';
+begin
+  perform pg_temp._servico(v_os, 'Fica', 1, 100);
+  v_y := pg_temp._servico(v_os, 'Riscado que some', 1, 300);
+  perform pg_temp._canc(array[v_y]);
+  v2 := private.documento_versionar(v_os, 'teste Q46 v2');
+  perform pg_temp._p(format('select public.os_item_apagar_cancelado(%L, false)', v_y));
+  v3 := private.documento_versionar(v_os, 'teste Q46 v3');
+  rb := pg_temp._p(format('select public.documento_restaurar(%L, %s, null, %L, true)', v_os, v2, 'teste Q46b'));
+  rc := pg_temp._p(format('select public.documento_restaurar(%L, %s, null, %L, false)', v_os, v2, 'teste Q46c'));
+  rd := pg_temp._p(format('select public.documento_restaurar(%L, %s, null, %L, true)', v_os, v3, 'teste Q46d'));
+  insert into _resultado values ('Q46 rodada 2 (5) restaurar sem diferença com riscado que não volta: simulando e gravando, a mensagem traz a frase (não "Nada a mudar"); sem conflito segue "Nada a mudar"',
+    rb ->> 'erro' is null and (rb #>> '{o_que_muda,sem_diferenca}')::boolean and rb ->> 'mensagem' = v_frase
+    and rc ->> 'erro' is null and not (rc ->> 'restaurado')::boolean and rc ->> 'mensagem' = v_frase
+    and rd ->> 'erro' is null and rd ->> 'mensagem' = 'Nada a mudar: o documento já está assim.',
+    left(concat_ws(' || ', rb ->> 'mensagem', rb ->> 'frase', rc ->> 'mensagem', rc ->> 'frase', rd ->> 'mensagem', rd ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('Q46', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q47 rodada 2 (6): kit — o retrato do serviço só vale se ele estava cancelado quando a peça foi cancelada ═══
+-- (na vida real cada passo é uma transação; aqui as horas do retrato do serviço são recuadas para o passado)
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_s uuid; v_p uuid; v_s2 uuid; v_p2 uuid;
+  v_religou uuid; v_religou2 uuid;
+  r1 jsonb; r2 jsonb; r3 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Fica', 1, 100);
+  -- (a) o serviço foi cancelado e reativado ANTES; o usuário desligou a peça; a peça é cancelada e reativada: fica solta
+  v_s := pg_temp._servico(v_os, 'Kit D', 1, 200);
+  v_p := pg_temp._peca(v_os, 1, 50, v_s);
+  perform pg_temp._canc(array[v_s], '{"levar_pecas": false}');
+  perform pg_temp._reat(array[v_s]);
+  select service_order_service_id into v_religou from public.service_order_parts where id = v_p;
+  update private.itens_cancelados_retrato
+     set cancelado_em = cancelado_em - interval '2 hours', reativado_em = reativado_em - interval '1 hour'
+   where item_id = v_s;
+  update public.service_order_parts set service_order_service_id = null where id = v_p;
+  perform pg_temp._canc(array[v_p]);
+  r1 := pg_temp._reat(array[v_p]);
+  -- (b) como (a), mas o serviço é cancelado de novo (kit vazio) antes da peça: sem a promessa de "volta a ele"
+  v_s2 := pg_temp._servico(v_os, 'Kit E', 1, 200);
+  v_p2 := pg_temp._peca(v_os, 1, 50, v_s2);
+  perform pg_temp._canc(array[v_s2], '{"levar_pecas": false}');
+  perform pg_temp._reat(array[v_s2]);
+  select service_order_service_id into v_religou2 from public.service_order_parts where id = v_p2;
+  update private.itens_cancelados_retrato
+     set cancelado_em = cancelado_em - interval '2 hours', reativado_em = reativado_em - interval '1 hour'
+   where item_id = v_s2;
+  update public.service_order_parts set service_order_service_id = null where id = v_p2;
+  r2 := pg_temp._canc(array[v_s2]);
+  perform pg_temp._canc(array[v_p2]);
+  r3 := pg_temp._reat(array[v_p2]);
+  insert into _resultado values ('Q47 rodada 2 (6) kit: peça desligada depois de o serviço voltar não é religada calada; nem recebe a promessa de "volta a ele"',
+    v_religou = v_s and v_religou2 = v_s2
+    and pg_temp._gravou(r1) and (select service_order_service_id from public.service_order_parts where id = v_p) is null
+    and not exists (select 1 from jsonb_array_elements(r1 -> 'avisos') a where a ->> 'texto' like '%voltou sem o vínculo%')
+    and pg_temp._gravou(r2) and pg_temp._gravou(r3)
+    and (select service_order_service_id from public.service_order_parts where id = v_p2) is null
+    and not exists (select 1 from jsonb_array_elements(r3 -> 'avisos') a where a ->> 'texto' like '%voltou sem o vínculo%'),
+    left(concat_ws(' || ', v_religou, v_religou2, (select service_order_service_id from public.service_order_parts where id = v_p),
+                   r1 -> 'avisos', r2 ->> 'frase', (select service_order_service_id from public.service_order_parts where id = v_p2),
+                   r3 -> 'avisos', r3 ->> 'frase'), 900));
+exception when others then
+  insert into _resultado values ('Q47', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- ═══ Q48 rodada 2 (7): dica do piso com taxa do cartão repassada — o total com "manter" é calculado, não estimado ═══
+do $$
+declare
+  v_os uuid := pg_temp._os('approved');
+  v_s uuid; v_g numeric;
+  r1 jsonb; r2 jsonb;
+begin
+  perform pg_temp._servico(v_os, 'Fica', 1, 500);
+  v_s := pg_temp._servico(v_os, 'Sai', 1, 500);
+  update public.service_orders set tax_pct = null, tax_amount = 100, card_fee_passthrough_enabled = true, card_installments = 1
+   where id = v_os;
+  perform public.recalc_so_totals(v_os);
+  select grand_total into v_g from public.service_orders where id = v_os;
+  perform pg_temp._conta(v_os, 615, 615, 'Sinal');
+  perform pg_temp._conta(v_os, v_g - 615, 0, 'Saldo');
+  r1 := pg_temp._canc(array[v_s], '{}', true);
+  r2 := pg_temp._canc(array[v_s], '{"imposto": "manter"}', true);
+  insert into _resultado values ('Q48 rodada 2 (7) imposto em R$ com taxa do cartão repassada: sem resposta, a pergunta volta com a dica (não recusa); "manter" passa no piso',
+    v_g > 1100
+    and r1 ->> 'erro' is null
+    and exists (select 1 from jsonb_array_elements(r1 -> 'precisa_responder') q
+                 where q ->> 'chave' = 'imposto' and q ->> 'dica' like 'Com "proporcional" o total (R$ %) fica abaixo do que o cliente já pagou (R$ 615,00): só "manter" deixa cancelar.')
+    and r2 ->> 'erro' is null and (r2 ->> 'total_depois')::numeric >= 614.99,
+    left(concat_ws(' || ', v_g, r1 ->> 'erro', r1 ->> 'frase', r1 -> 'precisa_responder', r2 ->> 'erro', r2 ->> 'total_depois'), 900));
+exception when others then
+  insert into _resultado values ('Q48', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 select teste, ok is true as ok, detalhe from _resultado order by teste;
