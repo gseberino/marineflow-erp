@@ -53,6 +53,7 @@ import { horaEmBrasilia } from "../../receivables/cobrar-juntas.ts";
 // Retorno F5 (P11.4): a O21 e a O22 que o banco devolve passam pelo validador do retorno (o isolamento proíbe só o caminho
 // contrário: _shared/retorno/ nunca importa _shared/ai/).
 import { validarSaida } from "../../retorno/validador.ts";
+import { mensagemDaCotacao } from "../../compras/mensagem-da-cotacao.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1077,20 +1078,9 @@ export const whatsappTools: ToolDef[] = [
         if (incErr) return { error: `Não consegui incluir o fornecedor na cotação (${incErr.message}). Nada foi enviado.` };
       }
 
-      const company = settings.company_name || "nossa empresa";
-      // Itens NUMERADOS: é o que faz o fornecedor responder "1 - R$ 850 - 5 dias".
-      const itemLines = items
-        .map((it, i) => `${it.position ?? i + 1}. ${it.quantity ? `${Number(it.quantity)}x ` : ""}${it.description ?? ""}`.trimEnd())
-        .join("\n");
-      // Mensagem ENXUTA de propósito, IDÊNTICA à do botão Enviar da tela (useSendQuoteRequest): o
-      // fornecedor não recebe dois formatos conforme quem disparou. Saudação + itens numerados; sem
-      // descrever a aplicação, sem estipular prazo, sem ensinar a responder. Só um args.notes
-      // explícito (ex.: condição de pagamento) vai junto; req.notes fica interno.
-      const msg =
-        `Olá, tudo bem? Aqui é da ${company}.\n` +
-        `Gostaríamos de uma cotação (${req.code}):\n${itemLines}` +
-        `${args.notes ? `\n\n${args.notes}` : ""}\n\n` +
-        `Obrigado!`;
+      // O texto mora em _shared/compras/mensagem-da-cotacao.ts: o mesmo do botão Enviar da tela e o
+      // mesmo que a confirmação mostrou ao dono. Só um args.notes explícito vai junto; req.notes é interno.
+      const msg = mensagemDaCotacao({ empresa: settings.company_name, codigo: req.code, itens: items, observacao: args.notes });
 
       const resultados: Array<{ fornecedor: string; status: string }> = [];
       const avisos = new Set<string>();

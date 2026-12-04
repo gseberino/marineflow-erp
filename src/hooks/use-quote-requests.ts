@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { normalizeWhatsappPhone, isUsableWhatsappPhone } from '@/lib/ai-whatsapp';
+import { mensagemDaCotacao } from '@/lib/quote-message';
 
 /**
  * Cotações a fornecedores (COT-XXXXX).
@@ -311,13 +312,8 @@ export function useSendQuoteRequest() {
       const testNumber = String(cfg['wa_test_number'] ?? cfg['zapi_test_number'] ?? '').replace(/\D/g, '');
       if (testMode && !testNumber) throw new Error('Modo de teste ativo sem número de teste configurado.');
 
-      const itemLines = (items as any[])
-        .map((it, i) => `${it.position ?? i + 1}. ${it.quantity ? `${it.quantity}x ` : ''}${it.description ?? ''}`.trimEnd())
-        .join('\n');
-      const message =
-        `Olá, tudo bem? Aqui é da ${company}.\n` +
-        `Gostaríamos de uma cotação (${(req as any).code}):\n${itemLines}\n\n` +
-        `Obrigado!`;
+      // O mesmo texto da tool do assistente e da confirmação que o dono vê (mensagem-da-cotacao.ts).
+      const message = mensagemDaCotacao({ empresa: company, codigo: (req as any).code, itens: items as any[] });
 
       const { data: auth } = await supabase.auth.getUser();
       const enviados: string[] = [];

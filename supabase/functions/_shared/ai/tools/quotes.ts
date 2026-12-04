@@ -3,6 +3,8 @@ import { gerarOCDaCotacao, localizarCotacao } from "./compras-base.ts";
 import { chaveTelefone } from "../phone.ts";
 import { quandoBR } from "./whatsapp-history.ts";
 import { recalcularOSComCascata } from "../../receivables/cascata.ts";
+import { buildQuoteComparison } from "../../compras/comparacao-de-cotacao.ts";
+import { type FornecedorParaBuscar, melhorCompra, nomeDoFornecedor } from "../../compras/melhor-compra.ts";
 
 // Módulo de COTAÇÃO a fornecedores (Fase 2 · Etapa 1).
 // Operação real: compra sob demanda (sem estoque) → todo orçamento gera cotação.
@@ -248,7 +250,7 @@ export const quoteTools: ToolDef[] = [
   {
     name: "get_quote_comparison",
     description:
-      "Mostra o comparativo de uma COTAÇÃO: cada item × cada fornecedor, com preço, prazo e de ONDE o número veio (trecho de origem). Use para responder 'como está a COT-00042?'. Só leitura — não aplica custo nem cria ordem de compra.",
+      "Mostra o comparativo de uma COTAÇÃO: cada item × cada fornecedor, com preço, prazo e de ONDE o número veio (trecho de origem), e melhor_compra (já calculado pelo sistema): o menor preço de cada item, o total comprando tudo num lugar só, o total dividindo e as paradas com o ENDEREÇO de cada fornecedor para buscar. Use para 'como está a COT-00042?' e 'onde está o melhor preço / onde eu busco?'. Só leitura — não aplica custo nem cria ordem de compra.",
     input_schema: {
       type: "object",
       properties: {
@@ -284,11 +286,27 @@ export const quoteTools: ToolDef[] = [
       if (erroResps) throw new Error(`Não consegui ler as respostas dos fornecedores: ${erroResps.message}`);
 
       const supplierIds = [...new Set([...(req.sent_supplier_ids || []), ...((resps || []).map((r: any) => r.supplier_id))])].filter(Boolean);
+      // Endereço junto (04/12/2026): a resposta final é "o melhor preço está em X, busca na rua Y".
       const { data: sups, error: erroSups } = supplierIds.length
-        ? await sb.from("suppliers").select("id, name").in("id", supplierIds)
+        ? await sb.from("suppliers")
+          .select("id, name, trade_name, phone, address_line_1, address_number, address_complement, neighborhood, city, state")
+          .in("id", supplierIds)
         : { data: [], error: null };
       if (erroSups) throw new Error(`Não consegui ler os fornecedores: ${erroSups.message}`);
       const nameById: Record<string, string> = Object.fromEntries((sups || []).map((s: any) => [s.id, s.name]));
+      // Frete e desconto informados (set_quote_supplier_terms) entram no "tudo num lugar", como na tela.
+      const { data: termos, error: erroTermos } = await sb
+        .from("quote_request_supplier_terms")
+        .select("supplier_id, freight, discount")
+        .eq("quote_request_id", req.id);
+      if (erroTermos) throw new Error(`Não consegui ler frete e desconto dos fornecedores: ${erroTermos.message}`);
+      const termoDe: Record<string, any> = Object.fromEntries((termos || []).map((t: any) => [t.supplier_id, t]));
+      // A MESMA conta da tela (comparacao-de-cotacao.ts): melhor por item, melhor pacote completo, cesta dividida.
+      const conta = buildQuoteComparison(
+        (items || []).map((it: any) => ({ id: it.id, position: it.position, description: it.description, quantity: it.quantity, product_id: it.product_id ?? null })),
+        (resps || []).map((r: any) => ({ id: r.id, supplier_id: r.supplier_id, quote_request_item_id: r.quote_request_item_id, unit_price: r.unit_price, lead_time_days: r.lead_time_days ?? null, confirmed: !!r.confirmed, source: r.source ?? "text" })),
+        (sups || []).map((s: any) => ({ id: s.id, name: nomeDoFornecedor(s), freight: termoDe[s.id]?.freight ?? null, discount: termoDe[s.id]?.discount ?? null })),
+      );
 
       const comparativo = (items || []).map((it: any) => {
         const respostas = (resps || [])
@@ -317,6 +335,8 @@ export const quoteTools: ToolDef[] = [
         criada_em: req.created_at,
         comparativo,
         fornecedores_sem_resposta: semResposta,
+        // A resposta pronta para "onde está o melhor preço e onde eu busco": calculada pelo sistema, não pelo modelo.
+        melhor_compra: melhorCompra(conta, (sups || []) as FornecedorParaBuscar[]),
         aviso: "Preços vêm de extração — confirme antes de aplicar custo ou gerar ordem de compra.",
       };
     },

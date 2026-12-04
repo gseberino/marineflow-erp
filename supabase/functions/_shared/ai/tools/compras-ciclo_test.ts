@@ -642,3 +642,74 @@ Deno.test("resumo da exclusão: rascunho mostra itens e total; enviada vira uma 
   const enviada = await resumirExclusaoDeOC(amb.db, { ordem_de_compra: "OC-00012" });
   assert(enviada.startsWith("⚠️") && !enviada.includes("\n"), enviada);
 });
+
+// ─── O ciclo inteiro, da lista ao "onde buscar" (04/12/2026) ───────────────────────────────
+// O pedido do dono: "recebo a lista, o assistente monta a cotação pelo WhatsApp da HBR, mostra o texto de cada
+// fornecedor para meu OK, lê as respostas, compara e diz onde está o melhor preço e onde buscar". Sem mensagem real:
+// banco de mentira e modo de teste (tudo vai para o número de teste).
+Deno.test("ciclo da cotação: lista avulsa → cartão com o texto exato → fila em teste → respostas → melhor compra com endereço", async () => {
+  const { buildPendingSummary, resumoQueRecusa } = await import("../agent.ts");
+  const amb = ambiente();
+  amb.tabelas.suppliers.push(
+    { id: "s-mg", name: "MARINE GROUP T1 LTDA", trade_name: "Marine Group T1", phone: "4733330001", opt_out_whatsapp: false, address_line_1: "Rua Blumenau", address_number: "100", neighborhood: "Centro", city: "Itajaí", state: "SC" },
+    { id: "s-abt", name: "ABT COMERCIAL ELETRICA LTDA", trade_name: null, phone: "(47) 3333-0002", opt_out_whatsapp: false, address_line_1: "Av. Osvaldo Reis", address_number: "2000", neighborhood: "Praia Brava", city: "Itajaí", state: "SC" },
+  );
+  const teste = { company_name: "HBR Marine & RV Systems", wa_test_mode: "true", wa_test_number: "5547900001111" };
+
+  // 1. A lista avulsa vira COT, sem OS.
+  const cot = await rodar("create_quote_request", {
+    supplier_ids: ["s-mg", "s-abt", "s-semzap"],
+    items: [{ description: "Fusível MEGA 150 A", quantity: 2 }, { description: "Fusível MIDI 100 A", quantity: 4 }, { description: "Atuador de trava elétrica 12 V", quantity: 1 }],
+  }, amb, "admin", teste);
+  assertEquals(cot.ok, true, JSON.stringify(cot));
+  assertEquals(cot.codigo, "COT-00007");
+
+  // 2. O cartão do "sim" (pelo CÓDIGO, como o modelo costuma passar): quem recebe, quem não e por quê, e o texto exato.
+  const cartao = await buildPendingSummary(amb.db, "send_supplier_quote_request", { quote_request_id: "COT-00007" }, { settings: teste });
+  assertEquals(resumoQueRecusa("send_supplier_quote_request", cartao), null, cartao);
+  assertStringIncludes(cartao, "Cotação *COT-00007* pelo WhatsApp da HBR, para 2 fornecedor(es):");
+  assertStringIncludes(cartao, "- Marine Group T1 — 4733330001");
+  assertStringIncludes(cartao, "- FORNECEDOR SEM TELEFONE — ⚠️ sem WhatsApp cadastrado, não vai");
+  assertStringIncludes(cartao, "🧪 Modo de teste ligado");
+  const textoDoCartao = cartao.split("———")[1].trim();
+
+  // 3. O envio (depois do "sim"): vai pela fila, ao número de TESTE, com o MESMO texto do cartão.
+  const env = await rodar("send_supplier_quote_request", { quote_request_id: "COT-00007" }, amb, "admin", teste);
+  assertEquals(env.ok, true, JSON.stringify(env));
+  assertEquals(env.enviados, 2);
+  assert(amb.tabelas.whatsapp_send_queue.every((f) => f.phone_normalized === "5547900001111"), "em teste nada vai ao fornecedor");
+  assertEquals(amb.tabelas.whatsapp_send_queue[0].message, textoDoCartao);
+  assertEquals(amb.tabelas.quote_request_sends.length, 2);
+
+  // 4. As respostas lidas viram preço (com o trecho de origem).
+  const resp = (supplier_id: string, item_position: number, unit_price: number) =>
+    rodar("record_quote_response", { code: "COT-00007", supplier_id, item_position, unit_price, source: "text", source_excerpt: `${item_position} - R$ ${unit_price}` }, amb, "admin", teste);
+  for (const [s, n, p] of [["s-mg", 1, 30], ["s-mg", 2, 20], ["s-mg", 3, 90], ["s-abt", 1, 25], ["s-abt", 2, 22]] as const) {
+    assertEquals((await resp(s, n, p)).ok, true);
+  }
+
+  // 5. "Onde está o melhor preço e onde eu busco": a conta vem pronta do sistema.
+  const cmp = await rodar("get_quote_comparison", { code: "COT-00007" }, amb, "admin", teste);
+  const m = cmp.melhor_compra;
+  assertEquals(m.tudo_num_lugar, { fornecedor: "Marine Group T1", total: 230, prazo_max_dias: null, onde_buscar: "Rua Blumenau, 100 — Centro, Itajaí/SC", telefone: "4733330001" });
+  assertEquals(m.dividindo.total, 220); // 50 (ABT) + 80 (Marine) + 90 (Marine)
+  assertEquals(m.dividindo.economia_vs_um_lugar, 10);
+  assertEquals(m.dividindo.paradas.map((p: { fornecedor: string; itens: number[]; onde_buscar: string }) => [p.fornecedor, p.itens, p.onde_buscar]), [
+    ["Marine Group T1", [2, 3], "Rua Blumenau, 100 — Centro, Itajaí/SC"],
+    ["ABT COMERCIAL ELETRICA LTDA", [1], "Av. Osvaldo Reis, 2000 — Praia Brava, Itajaí/SC"],
+  ]);
+  assertEquals(cmp.fornecedores_sem_resposta, ["FORNECEDOR SEM TELEFONE"]);
+});
+
+Deno.test("cartão da cotação: fechada, sem fornecedor com WhatsApp ou leitura que falha = recusa numa linha (a pendência não nasce)", async () => {
+  const { buildPendingSummary, resumoQueRecusa } = await import("../agent.ts");
+  const amb = ambiente();
+  amb.tabelas.quote_requests.find((q) => q.id === "q-cabo")!.status = "cancelled";
+  const fechada = await buildPendingSummary(amb.db, "send_supplier_quote_request", { quote_request_id: "COT-00006" }, { settings: {} });
+  assertStringIncludes(resumoQueRecusa("send_supplier_quote_request", fechada)!.error, "não está aberta");
+  amb.tabelas.quote_requests.find((q) => q.id === "q-bat")!.sent_supplier_ids = ["s-semzap"];
+  const semZap = await buildPendingSummary(amb.db, "send_supplier_quote_request", { quote_request_id: "COT-00005" }, { settings: {} });
+  assertStringIncludes(resumoQueRecusa("send_supplier_quote_request", semZap)!.error, "Nenhum fornecedor da COT-00005 tem WhatsApp válido");
+  const falha = await buildPendingSummary(ambiente({ falham: ["quote_request_items"] }).db, "send_supplier_quote_request", { quote_request_id: "COT-00005" }, { settings: {} });
+  assertStringIncludes(resumoQueRecusa("send_supplier_quote_request", falha)!.error, "Não consegui conferir a cotação");
+});

@@ -32,6 +32,7 @@ import {
   resumirLembreteDeCobranca,
 } from "./tools/lembrete-de-cobranca.ts";
 import { desviadoPorTeste } from "../whatsapp/marcar-enviado.ts";
+import { resumirEnvioDeCotacao } from "../compras/confirmacao-da-cotacao.ts";
 // lembrete antes do vencimento (26/11/2026): o cartão do "sim" é o mesmo que a rotina receivable-reminders manda ao dono.
 import { resumirLembreteDeVencimento } from "../receivables/lembrete-de-vencimento.ts";
 import { resumirLembreteDePromessa } from "../receivables/lembrete-de-promessa.ts";
@@ -580,6 +581,9 @@ RESUMO_QUE_RESOLVE.add("update_client");
 // quê numa linha "⚠️": é recusa, não pendência. O dono nunca aprova um número e a mensagem vai a outro.
 RESUMO_QUE_RESOLVE.add("send_whatsapp_message");
 RESUMO_QUE_RESOLVE.add("schedule_whatsapp_message");
+// Pedido de cotação (04/12/2026): cotação que não existe, fechada, sem item, sem fornecedor com WhatsApp ou leitura que
+// falha — recusa numa linha, e a pendência não nasce (o dono nunca aprova um cartão sem o texto que sai).
+RESUMO_QUE_RESOLVE.add("send_supplier_quote_request");
 
 export function resumoQueRecusa(toolName: string, resumo: string): { error: string; nada_registrado: true } | null {
   const t = resumo.trim();
@@ -971,33 +975,18 @@ export async function buildPendingSummary(
     }
     return partes.map((p) => `- ${p}`).join("\n");
   }
+  // Pedido de cotação (04/12/2026, pedido do dono: "mostra o texto de cada fornecedor para meu OK"): a cotação, quem
+  // recebe (e quem não, e por quê) e o TEXTO EXATO, montado pela mesma função da tool. Leitura que falha = recusa.
+  // Antes: sem supplier_ids nos argumentos (o caso normal) o cartão dizia só "Cotação: COT-x", e com o código no lugar
+  // do id, nem isso.
   if (toolName === "send_supplier_quote_request") {
-    const partes: string[] = [];
-    // Código COT-XXXXX, nunca o UUID da cotação.
-    if (args?.quote_request_id) {
-      try {
-        const { data } = await admin.from("quote_requests").select("code").eq("id", String(args.quote_request_id)).maybeSingle();
-        if (data?.code) partes.push(`Cotação: *${data.code}*`);
-      } catch { /* best-effort */ }
+    try {
+      const settings = (quem.settings ?? {}) as Record<string, string>;
+      return await resumirEnvioDeCotacao(admin, args, { empresa: settings.company_name, teste: desviadoPorTeste(settings) });
+    } catch (e) {
+      const motivo = String((e as { message?: string })?.message ?? e).replace(/\s*\n+\s*/g, " ");
+      return `⚠️ Não consegui conferir a cotação agora (${motivo}). Nada foi enviado; tente de novo.`;
     }
-    // Fornecedores: NOME + TELEFONE (o dono confirma por aí, não por UUID). Avisa quem está sem telefone.
-    const ids: string[] = Array.isArray(args?.supplier_ids) ? (args.supplier_ids as string[]) : [];
-    if (ids.length) {
-      let linhas: string[] = [`Enviar para ${ids.length} fornecedor(es):`];
-      try {
-        const { data } = await admin.from("suppliers").select("id, name, trade_name, phone, opt_out_whatsapp").in("id", ids);
-        const byId: Record<string, any> = Object.fromEntries(((data as any[]) || []).map((s) => [s.id, s]));
-        linhas = linhas.concat(ids.map((id) => {
-          const s = byId[id];
-          if (!s) return `- (fornecedor não encontrado: ${id})`;
-          const nome = s.trade_name || s.name || "sem nome";
-          const tel = s.phone ? ` — ${s.phone}` : " — ⚠️ sem telefone cadastrado";
-          return `- ${nome}${tel}${s.opt_out_whatsapp ? " · 🚫 opt-out" : ""}`;
-        }));
-      } catch { /* best-effort */ }
-      partes.push(linhas.join("\n"));
-    }
-    return partes.length ? partes.join("\n") : "Enviar pedido de cotação.";
   }
 
   return (await linhasDosArgumentos(admin, args)).join("\n");

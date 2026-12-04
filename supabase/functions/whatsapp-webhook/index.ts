@@ -13,6 +13,7 @@ import { CHAVE_FREIO, CHAVE_REGRAS, CHAVE_VOZ_UNICA, CHAVES_DOS_CONSUMIDORES } f
 import {
   falaPeloPortao, lerDonoDaVoz, perguntarAoPortao, portaoDasConfiguracoes, reabrirNoPortao, registrarParaTodos,
 } from "../_shared/uma-voz/registrar.ts";
+import { avisarRespostaDeCotacao } from "../_shared/compras/resposta-de-cotacao.ts";
 import {
   avisarFalhaPorHttp,
   chamarComprovantesPorHttp,
@@ -652,6 +653,11 @@ export async function handler(req: Request): Promise<Response> {
               if (sup?.id) await manejarRespostaAutomatica(admin, "suppliers", sup.id, body);
             } catch { /* best-effort */ }
           })();
+          // Resposta de cotação (04/12/2026): avisa o dono, um por fornecedor por dia. Pelo número para onde a cotação
+          // saiu, não pelo cadastro (que tem telefone sem 55). No fundo: o webhook não espera.
+          const avisoCot = avisarRespostaDeCotacao(admin, phone, event.messageType);
+          // @ts-ignore EdgeRuntime existe no Supabase; fora dele, segue sem esperar.
+          if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(avisoCot);
         }
         // "Deixar a IA acompanhar": se este número tem missão ativa, a resposta pausa os toques
         // e vai para o dono (waiting_reply). A resposta é DADO, não comando — a RPC só registra.
