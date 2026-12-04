@@ -262,6 +262,10 @@ export const FORA_DA_BANCADA = new Set([
   // em service_order_services (serviço com comissão viva não sai), que nenhum teste da agenda exercita (nenhum lança comissão por
   // serviço nem apaga serviço com comissão). Não recria função da agenda (procurado em 04/12).
   '20270305100000_comissao_por_servico.sql',
+  // A revisão dela (mesma sessão; na main desde 04/12, 88e0b712) recria servicos_do_prestador, apagar_servico_prestador,
+  // registrar_comissao_servico e resumo_comissao_comissionado — todas da comissão, que vêm de fora da bancada (parava em
+  // "function public.servicos_do_prestador(uuid,uuid) does not exist", 04/12). Não recria função da agenda (procurado em 04/12).
+  '20270305110000_comissao_por_servico_revisao.sql',
   // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
