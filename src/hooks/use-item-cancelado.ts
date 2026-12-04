@@ -17,7 +17,11 @@ export function useInterruptorDoItemCancelado(): boolean {
   return interruptorLigado(data);
 }
 
-/** O que a porta pode ter mudado: as linhas, a vitrine, a OS, as contas, a reserva, o PDF, a revisão, o roteiro. */
+/**
+ * O que a porta pode ter mudado: as linhas, a vitrine, a OS, as contas, as cobranças da OS (a porta cancela a cobrança
+ * aberta da conta que zerou ou ficou quitada), a reserva, o PDF, a revisão, o histórico (a porta versiona o documento e
+ * grava os eventos: o contador da aba Histórico) e o roteiro.
+ */
 export function chavesQueAPortaMuda(osId: string): ReadonlyArray<readonly unknown[]> {
   return [
     ['so-services', osId],
@@ -25,14 +29,43 @@ export function chavesQueAPortaMuda(osId: string): ReadonlyArray<readonly unknow
     chaveDosItensCancelados(osId),
     ['service-orders'],
     ['receivables'],
+    ['collections-by-os', osId],
     ['products'],
     ['pdf-data'],
     ['documento-revisao', osId],
+    // CHAVE_DO_HISTORICO (use-historico-documento.ts) — literal para não puxar aquele módulo (o teste confere o nome)
+    ['historico-documento'],
     ['service-order-steps', osId],
   ];
 }
 
+/**
+ * A porta acabou de gravar esta OS? A releitura que vem depois traz comissão, desconto e imposto que a PORTA refez; o
+ * formulário da OS não pode contar isso como edição da pessoa — senão o salvamento automático regravaria a OS e
+ * rodaria a cascata do navegador (recalcTotals → updateReceivableFromSO) por cima das parcelas que a porta acertou.
+ * A janela cobre as releituras da mesma gravação (a OS volta junto com as linhas).
+ */
+export const JANELA_DA_RELEITURA_DA_PORTA_MS = 15_000;
+const gravacoesDaPorta = new Map<string, number>();
+
+export function marcarGravacaoDaPorta(osId: string, agora = Date.now()) {
+  gravacoesDaPorta.set(osId, agora);
+}
+
+export function releituraVemDaPorta(osId: string | null | undefined, agora = Date.now()): boolean {
+  if (!osId) return false;
+  const quando = gravacoesDaPorta.get(osId);
+  if (quando == null) return false;
+  if (agora - quando > JANELA_DA_RELEITURA_DA_PORTA_MS) {
+    gravacoesDaPorta.delete(osId);
+    return false;
+  }
+  return true;
+}
+
 export function invalidarDepoisDaPorta(qc: QueryClient, osId: string) {
+  // A marca vem ANTES da releitura: o formulário a lê quando a OS relida chega.
+  marcarGravacaoDaPorta(osId);
   for (const queryKey of chavesQueAPortaMuda(osId)) void qc.invalidateQueries({ queryKey });
 }
 
