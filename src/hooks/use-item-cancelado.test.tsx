@@ -13,7 +13,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: h.rpc } }));
 vi.mock('@/hooks/use-app-settings', () => ({ useAppSettings: () => ({ data: { item_cancelado: 'on' } }) }));
 
 import {
-  chavesQueAPortaMuda, useApagarCancelado, useCancelarItem, useInterruptorDoItemCancelado, useMotivoDoItem, useReativarItem,
+  chavesQueAPortaMuda, JANELA_DA_RELEITURA_DA_PORTA_MS, marcarGravacaoDaPorta, releituraVemDaPorta, useApagarCancelado, useCancelarItem, useInterruptorDoItemCancelado, useMotivoDoItem, useReativarItem,
 } from './use-item-cancelado';
 
 function montar() {
@@ -53,6 +53,8 @@ describe('a porta, pela tela', () => {
     for (const k of [
       ['so-services', 'os1'], ['so-parts', 'os1'], ['itens-cancelados', 'os1'], ['service-orders'], ['receivables'],
       ['products'], ['pdf-data'], ['documento-revisao', 'os1'],
+      // revisão F4: as cobranças da OS (a porta cancela a cobrança aberta da conta zerada/quitada) e o histórico
+      ['collections-by-os', 'os1'], ['historico-documento'],
     ]) expect(chaves).toContain(JSON.stringify(k));
     expect(chavesQueAPortaMuda('os1').length).toBe(chaves.length);
   });
@@ -103,5 +105,31 @@ describe('sem a cascata do navegador', () => {
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
       expect(fonte, arquivo).not.toMatch(/updateReceivableFromSO|recalcularOSComCascata|cascade-updates/);
     }
+  });
+});
+
+describe('a marca "a porta gravou" (o formulário não regrava a OS por cima)', () => {
+  it('gravar marca a OS; simular não marca', async () => {
+    h.rpc.mockResolvedValue({ data: { gravado: false, simulacao: true }, error: null });
+    const { wrapper } = montar();
+    const { result } = renderHook(() => useCancelarItem('os-marca'), { wrapper });
+    await result.current.mutateAsync({ itens: ['l1'], simular: true });
+    expect(releituraVemDaPorta('os-marca')).toBe(false);
+    h.rpc.mockResolvedValue({ data: { gravado: true, simulacao: false }, error: null });
+    await result.current.mutateAsync({ itens: ['l1'], simular: false, conferir: 'h' });
+    await waitFor(() => expect(releituraVemDaPorta('os-marca')).toBe(true));
+    expect(releituraVemDaPorta('outra-os')).toBe(false);
+  });
+
+  it('a marca vale só a janela da releitura', () => {
+    marcarGravacaoDaPorta('os-janela', 1_000);
+    expect(releituraVemDaPorta('os-janela', 1_000 + JANELA_DA_RELEITURA_DA_PORTA_MS - 1)).toBe(true);
+    expect(releituraVemDaPorta('os-janela', 1_000 + JANELA_DA_RELEITURA_DA_PORTA_MS + 1)).toBe(false);
+    expect(releituraVemDaPorta(undefined)).toBe(false);
+  });
+
+  it('a chave do histórico é a mesma do hook do histórico', async () => {
+    const { CHAVE_DO_HISTORICO } = await import('@/hooks/use-historico-documento');
+    expect(chavesQueAPortaMuda('x').map((k) => k[0])).toContain(CHAVE_DO_HISTORICO);
   });
 });
