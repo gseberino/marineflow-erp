@@ -8,7 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useHistoricoDocumento } from '@/hooks/use-historico-documento';
 import { useOptionalAuth } from '@/hooks/use-auth';
 import { Badge } from '@/components/ui/badge';
-import { History, Link2, Check, ListChecks, Route, ClipboardCheck } from 'lucide-react';
+import { History, Link2, Check, ListChecks, Route, ClipboardCheck, HandCoins } from 'lucide-react';
+import { linkDaComissaoDaOs } from '@/lib/link-da-comissao';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { EntityTasksPanel } from '@/components/agenda/EntityTasksPanel';
@@ -49,6 +50,9 @@ export default function ServiceOrderDetail() {
   const [copied, setCopied] = useState(false);
   // Roteiro e levantamento escondidos por padrão desde 05/10/2026 (ver use-roteiro-visivel.ts).
   const roteiroVisivel = useRoteiroVisivel();
+  // Botão "Comissão" (04/12/2026, pedido do dono): só quem abre Contas a Pagar (admin e financeiro) o vê.
+  const papel = useOptionalAuth()?.user?.role;
+  const veComissao = papel === 'admin' || papel === 'financial';
 
   // Enquanto é orçamento (draft), ainda dá tempo de levantar antes de dar o preço.
   const isQuote = order?.status === 'draft';
@@ -133,6 +137,24 @@ export default function ServiceOrderDetail() {
             <ListChecks className="h-3.5 w-3.5" /> Tarefas
           </TabsTrigger>
         </TabsList>
+        <div className="flex items-center gap-4">
+        {/* A comissão mora em Contas a Pagar › Comissões; daqui abre a lista filtrada por esta OS e a folha no mês da
+            saída, com o responsável dos serviços já escolhido quando é um só. Orçamento ainda não tem comissão. */}
+        {veComissao && order && !isQuote && (
+          <Link
+            to={linkDaComissaoDaOs({
+              numero: order.service_order_number,
+              saidaEm: order.check_out_at,
+              responsaveis: (order.service_order_services || []).map((s: { responsavel_payee_id?: string | null }) => s.responsavel_payee_id),
+            })}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors pb-1"
+            title="Comissão desta OS: a folha do técnico e os lançamentos"
+            aria-label="Comissão"
+          >
+            {/* No celular só o ícone: a barra das abas não pode ganhar rolagem para o lado. */}
+            <HandCoins className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Comissão</span>
+          </Link>
+        )}
         {order?.share_token && (
           <button
             onClick={handleCopyLink}
@@ -143,6 +165,7 @@ export default function ServiceOrderDetail() {
             {copied ? 'Copiado!' : 'Link público'}
           </button>
         )}
+        </div>
       </div>
 
       <TabsContent value="details" className="mt-0">

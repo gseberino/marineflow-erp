@@ -1,11 +1,13 @@
 /**
  * A linha cancelada a pedido do cliente, na tela da OS (F3 do item cancelado, 04/12/2026).
  *
- * SÓ LEITURA: sem lápis, sem 3 pontinhos, sem desconto — reativar e excluir de vez chegam na F4. Fica no lugar em que
+ * Sem lápis e sem desconto: a linha não se edita. Os botões (F4) chegam por `acoes` — "Reativar" à vista e, no menu,
+ * "Dizer o motivo" e "Excluir de vez"; sem `acoes` (técnico, OS travada) a linha é só leitura. Fica no lugar em que
  * estava (a lista intercala pela ordem `created_at`/`ordem_em`), com o número fixo quando é serviço (IC-05): nome,
  * quantidade e valores riscados; o selo "cancelado" fora do trecho riscado e fora do truncate (shrink-0), para o
  * nome longo não o esconder. Embaixo, "Cancelado em dd/mm/aaaa · motivo" — o motivo só aqui, na tela do escritório
- * (IC-07: nunca no papel, no link nem para o anônimo).
+ * (IC-07: nunca no papel, no link nem para o anônimo). No celular (abaixo de sm) a linha quebra em duas — nome
+ * inteiro em cima, "Cancelado em" + valor + botões embaixo —, porque na fila única o nome encolhia a "2…".
  *
  * Técnico (`semValores`, revisão da F3): nem R$ nem motivo — as linhas vivas dele vêm das views sem valor
  * (NOVO-006/008), e a cancelada não pode ser a porta dos fundos. As células de valor ficam vazias, só para alinhar.
@@ -33,7 +35,7 @@ export function SeloCancelado() {
 }
 
 export function LinhaCancelada({
-  item, numero, formatCurrency, unidade, larguraDaUnidade = 'w-20', colunaDeAcoes = true, semValores = false,
+  item, numero, formatCurrency, unidade, larguraDaUnidade = 'w-20', colunaDeAcoes = true, semValores = false, acoes,
 }: {
   item: ItemCancelado;
   /** O número fixo do serviço (só serviço). */
@@ -47,19 +49,25 @@ export function LinhaCancelada({
   colunaDeAcoes?: boolean;
   /** Técnico: sem R$ e sem motivo. */
   semValores?: boolean;
+  /** Os botões da linha cancelada (F4): Reativar e o menu. Sem eles, só leitura. */
+  acoes?: ReactNode;
 }) {
+  // Abaixo de sm (iPhone, 04/12/2026) a linha quebra em duas: em cima o nome riscado (quebra texto, nunca encolhe a
+  // zero) + o selo; embaixo "Cancelado em …" à esquerda e valor + botões à direita. O bloco do nome vira `contents` no
+  // celular — os dois filhos (nome e rótulo) entram direto no flex-wrap da linha —, e `sm:block` no desktop, onde a
+  // linha volta a ser uma fila só, alinhada às colunas das vivas. Um só conjunto de botões no DOM (nada duplicado).
   return (
     <div className="border-b last:border-0 bg-muted/20" data-item-cancelado={item.id}>
-      <div className="flex items-center gap-3 px-4 py-3 text-muted-foreground">
-        <div className="flex-1 min-w-0">
-          <div className="flex min-w-0 items-center font-medium">
-            <span className="truncate line-through">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-muted-foreground sm:flex-nowrap">
+        <div className="contents sm:block sm:min-w-0 sm:flex-1">
+          <div className="flex w-full min-w-0 items-start font-medium sm:items-center" data-nome-cancelado>
+            <span className="min-w-0 break-words line-through sm:truncate">
               {numero != null && <span className="mr-1.5 tabular-nums">{numero} ·</span>}
               {item.nome}
             </span>
             <SeloCancelado />
           </div>
-          <div className="text-xs truncate">{rotuloDoCancelamento(item, { semMotivo: semValores })}</div>
+          <div className="min-w-0 flex-1 text-xs sm:truncate">{rotuloDoCancelamento(item, { semMotivo: semValores })}</div>
         </div>
         {unidade !== undefined && (
           <div className={`hidden sm:block ${larguraDaUnidade} text-center text-xs`}>{unidade}</div>
@@ -68,15 +76,17 @@ export function LinhaCancelada({
         {semValores ? (
           <>
             <div className="hidden md:block w-28" aria-hidden />
-            <div className="w-28" aria-hidden />
+            <div className="hidden sm:block w-28" aria-hidden />
           </>
         ) : (
           <>
             <div className="hidden md:block w-28 text-right text-sm line-through">{formatCurrency(Number(item.preco_unitario) || 0)}</div>
-            <div className="w-28 text-right font-semibold line-through">{formatCurrency(Number(item.total) || 0)}</div>
+            <div className="shrink-0 text-right font-semibold line-through sm:w-28">{formatCurrency(Number(item.total) || 0)}</div>
           </>
         )}
-        {colunaDeAcoes && <div className="w-16 shrink-0" aria-hidden />}
+        {acoes
+          ? <div className="shrink-0">{acoes}</div>
+          : colunaDeAcoes && <div className="hidden w-16 shrink-0 sm:block" aria-hidden />}
       </div>
     </div>
   );

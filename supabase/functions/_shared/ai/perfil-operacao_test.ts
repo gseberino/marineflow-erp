@@ -103,6 +103,8 @@ ACRESCENTADAS.push("listar_os_para_agrupar", "agrupar_os", "desagrupar_os");
 ACRESCENTADAS.push("cobrar_juntas");
 // saída da equipe (20/11/2026, decisão do dono): "o Roberto saiu, último dia 24/10" e "o Mickael voltou".
 ACRESCENTADAS.push("saida_da_equipe");
+// item cancelado, F5 (04/12/2026, PLANO D9-a): o cliente recusou o item → fica riscado (cancelar_item_do_orcamento, com o "sim").
+ACRESCENTADAS.push("cancelar_item_do_orcamento");
 // 06/10/2026: levantamento e roteiro de execução — escondidos da tela em 05/10 (chave
 // roteiro_execucao_visivel); o prompt deixou de ensinar as duas seções.
 const REMOVIDAS = ["registrar_jornada", "fechar_jornada", "minhas_horas", "apurar_pagamento",
@@ -264,7 +266,8 @@ Deno.test("comportamento: com o perfil ligado, o modelo recebe exatamente o de a
       messages: [{ role: "user", content: [{ type: "text", text: "bom dia" }] }],
       tools: allTools,
       sessionId: "s",
-      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: {} },
+      // item cancelado ligado (F5): a ferramenta com interruptor (ToolDef.ligadaPor) só aparece assim
+      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: { item_cancelado: "on" } },
     });
   } finally {
     globalThis.fetch = original;

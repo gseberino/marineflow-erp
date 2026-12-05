@@ -96,6 +96,7 @@ import { agendaProducaoTools } from "./agenda-producao.ts";
 import { historicoDocumentoTools } from "./historico-documento.ts";
 // Conexão remota dos equipamentos (Pi do painel Victron), 04/12/2026.
 import { equipamentosRemotosTools } from "./equipamentos-remotos.ts";
+import { cancelarItemTools } from "./cancelar-item.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -190,6 +191,7 @@ export const allTools: ToolDef[] = [
   ...historicoDocumentoTools,
   // conexão remota dos equipamentos (04/12/2026)
   ...equipamentosRemotosTools,
+  ...cancelarItemTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**

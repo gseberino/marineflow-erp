@@ -41,6 +41,8 @@ import { resumirLembreteDoSinal } from "../receivables/lembrete-do-sinal.ts";
 import { resumirRegua } from "../receivables/regua-de-cobranca.ts";
 // histórico de documentos (16/11/2026): o cartão do "sim" é a simulação da restauração (o que muda, total, assinatura).
 import { resumirRestauracao } from "./tools/historico-documento.ts";
+// item cancelado, F5 (04/12/2026): o cartão do "sim" é a simulação da porta (itens, total, contas, avisos).
+import { resumirCancelamentoDeItem } from "./tools/cancelar-item.ts";
 import {
   callClaude,
   ClaudeApiError,
@@ -52,7 +54,7 @@ import {
   type ClaudeUsage,
 } from "./anthropic.ts";
 import { allTools, type ToolCtx, type ToolDef } from "./tools/index.ts";
-import { CHAVE_DO_RETRATO, CHAVE_DO_SOLICITANTE, type Solicitante } from "./tools/registry.ts";
+import { CHAVE_DO_RETRATO, CHAVE_DO_SOLICITANTE, ferramentaLigada, type Solicitante } from "./tools/registry.ts";
 import { trocarNumeroDaOsPeloId } from "./tools/os-referencia.ts";
 import { nomeSemCpf } from "../banking/contraparte.ts";
 import { fluxoQueFalou } from "./tools/comprovantes.ts";
@@ -321,6 +323,8 @@ const TOOL_LABELS_PT: Record<string, string> = {
   // histórico de documentos (16/11/2026): paridade com a linha do tempo da tela (consultar roda direto; restaurar pede o "sim").
   consultar_historico_documento: "Ver o histórico do documento",
   restaurar_documento: "Restaurar orçamento/OS (desfazer ou voltar versão)",
+  // item cancelado, F5 (04/12/2026): a pedido do cliente, fica riscado; reativar no mesmo verbo.
+  cancelar_item_do_orcamento: "Cancelar ou reativar item do orçamento/OS",
 };
 // financeiro (07/10/2026): anotação de Pix, estorno, cobrança formal e favorecido.
 Object.assign(TOOL_LABELS_PT, TITULOS_DO_FINANCEIRO);
@@ -336,6 +340,18 @@ function humanizeToolNamePt(name: string): string {
 
 /** O título do cartão de confirmação de uma ação (o mesmo da pendência gravada). */
 export const tituloDaAcao = humanizeToolNamePt;
+
+/**
+ * O título gravado na pendência: o da ferramenta (ToolDef.tituloDaPendencia) quando depende dos argumentos — "Cancelar
+ * item…" e "Reativar item…" (item cancelado, F5) —, senão o de TOOL_LABELS_PT. Gancho que falha ou volta vazio = o de sempre.
+ */
+export function tituloDaPendencia(toolDef: Pick<ToolDef, "tituloDaPendencia"> | undefined, nome: string, args: Record<string, unknown>): string {
+  try {
+    const t = toolDef?.tituloDaPendencia?.(args);
+    if (typeof t === "string" && t.trim()) return t.trim();
+  } catch { /* o título de sempre */ }
+  return humanizeToolNamePt(nome);
+}
 
 // Nomes técnicos de parâmetro -> rótulo pt-BR. Cobre os campos usados pelas tools gated
 // (financial.ts, purchasing.ts, service-orders.ts, whatsapp.ts).
@@ -578,6 +594,9 @@ RESUMO_QUE_RESOLVE.add("definir_responsavel_do_servico");
 // Histórico de documentos (16/11/2026): a simulação da restauração falhou (documento fechado, mudou, versão que não existe,
 // total abaixo do pago) ou nada mudaria — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
 RESUMO_QUE_RESOLVE.add("restaurar_documento");
+// Item cancelado, F5 (04/12/2026): a simulação recusou (documento fechado, comissão lançada, abaixo do já pago, interruptor
+// desligado) — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
+RESUMO_QUE_RESOLVE.add("cancelar_item_do_orcamento");
 // Pacote 1, S3 (24/11/2026): resposta de cotação sem preço, item sem linha no orçamento, OS fechada, cliente que não
 // existe, telefone que veio vazio ou leitura que falha — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
 RESUMO_QUE_RESOLVE.add("apply_quote_price");
@@ -947,6 +966,18 @@ export async function buildPendingSummary(
       return `⚠️ Não consegui conferir a régua agora (${motivo}). Nada foi ligado; tente de novo.`;
     }
   }
+  // Item cancelado, F5 (04/12/2026): o "sim" é sobre a SIMULAÇÃO da porta — os itens, o total antes e depois, as contas a
+  // receber e o que se perde. Sem o retrato (ids + hash) a execução recusaria: vira "⚠️" e a pendência não nasce.
+  if (toolName === "cancelar_item_do_orcamento") {
+    try {
+      const r = await resumirCancelamentoDeItem(admin, args, quem.userId || null);
+      if (quem.retrato === null && !r.trim().startsWith("⚠️")) return "⚠️ Não consegui guardar a simulação agora. Nada foi registrado; tente de novo.";
+      return r;
+    } catch (e) {
+      const motivo = String((e as { message?: string })?.message ?? e).replace(/\s*\n+\s*/g, " ");
+      return `⚠️ Não consegui simular o pedido agora (${motivo}). Nada foi alterado; tente de novo.`;
+    }
+  }
   // Restaurar orçamento/OS (16/11/2026): o "sim" é sobre a SIMULAÇÃO do banco — o que muda, o total antes e depois, o que
   // não pôde ser desfeito e se o cliente terá de assinar de novo. Simulação que falha ou nada a mudar vira uma linha "⚠️".
   if (toolName === "restaurar_documento") {
@@ -1285,12 +1316,15 @@ export interface FerramentasDoTurno {
 }
 
 export async function prepararFerramentasDoTurno(params: RunAgentLoopParams): Promise<FerramentasDoTurno> {
-  const { tools: doPerfil, adminEnxuto } = await aplicarPerfilDeTools(params.tools ?? allTools, params);
+  // Item cancelado, F5 (revisão, 04/12/2026): ferramenta com interruptor desligado (ToolDef.ligadaPor) não existe para o
+  // modelo — nem à vista, nem pela rede. O job do Max herda (os nomes saem daqui).
+  const ligada = (t: ToolDef) => ferramentaLigada(t, params.toolCtx?.settings);
+  const { tools: doPerfil, adminEnxuto } = await aplicarPerfilDeTools((params.tools ?? allTools).filter(ligada), params);
   const visiveis = new Set(doPerfil.map((t) => t.name));
   // Rede de segurança do perfil: o que cargo e canal já liberaram (params.tools) e não está à
   // vista. Para os cargos em geral, SÓ SO_PELA_REDE (ver o comentário acima: roles frouxos). Para
   // o admin no perfil enxuto (05/10/2026), tudo — o cargo dele libera tudo de qualquer jeito.
-  const rede = (params.tools ?? []).filter((t) => !visiveis.has(t.name) && (adminEnxuto || SO_PELA_REDE.has(t.name)));
+  const rede = (params.tools ?? []).filter((t) => ligada(t) && !visiveis.has(t.name) && (adminEnxuto || SO_PELA_REDE.has(t.name)));
   const tools = adminEnxuto && rede.length > 0
     ? [...doPerfil, construirFerramentaExtra(rede.map((t) => t.name))]
     : doPerfil;
@@ -1452,11 +1486,21 @@ export async function executarChamadaDeTool(
   } else if (effectiveRisk !== "low" && !autonomo) {
     // Recusa barata ANTES de a pendência nascer (ToolDef.preValidar): o dono não vê no
     // sino — nem aprova com PIN — um pedido que a execução vai recusar de qualquer jeito.
-    let recusa: ({ error: string } & Record<string, unknown>) | null = null;
+    let recusa: Record<string, unknown> | null = null;
     try {
       recusa = toolDef.preValidar?.(tc.input, amb.toolCtx) ?? null;
     } catch (e: any) {
       recusa = { error: `Falha ao validar o pedido: ${e?.message || "erro desconhecido"}` };
+    }
+    // Item cancelado, F5 (04/12/2026): a conferência com banco (ToolDef.antesDaPendencia) — item em dúvida e pergunta do
+    // sistema voltam ao modelo como needs_choice, recusa como erro; em nenhum dos casos a pendência nasce.
+    if (!recusa && toolDef.antesDaPendencia) {
+      try {
+        recusa = await toolDef.antesDaPendencia((tc.input ?? {}) as Record<string, unknown>, amb.toolCtx);
+      } catch (e: any) {
+        const motivo = String(e?.message ?? e ?? "erro desconhecido").replace(/\s*\n+\s*/g, " ");
+        recusa = { error: `Não consegui conferir o pedido agora (${motivo}). Nada foi registrado; tente de novo.`, nada_registrado: true };
+      }
     }
     if (recusa) {
       toolResult = recusa;
@@ -1520,7 +1564,7 @@ export async function executarChamadaDeTool(
             // Pacote 1, S1: o motivo que o servidor deu para o risco, para medir depois. Sem motivo, a coluna fica como
             // sempre ficou (nula): a linha gravada das outras ferramentas não muda.
             ...(motivoDoRisco ? { risk_reason: motivoDoRisco } : {}),
-            title: humanizeToolNamePt(tc.name),
+            title: tituloDaPendencia(toolDef, tc.name, entrada),
             summary: resumo,
             payload: payloadDaPendencia,
             status: "pending",

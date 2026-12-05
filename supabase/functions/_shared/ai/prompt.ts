@@ -4,6 +4,7 @@ import { statusOsParaPrompt } from "../service-order-status.ts";
 import { conversaDosComprovantesLigada } from "../comprovantes/modo.ts";
 import { agoraEmBrasilia } from "./fuso.ts";
 import { linhaDoImpostoNoPrompt } from "./aliquota-do-imposto.ts";
+import { cancelarItemLigadoNasSettings } from "./tools/item-cancelado-sinais.ts";
 
 export interface PromptRuntimeCtx {
   userName: string;
@@ -44,6 +45,33 @@ function linhaDosComprovantes(settings: Record<string, string>): string {
     "manda a ele a próxima pergunta ou o resumo, e só o *sim* dele grava — não repita o resumo nem peça o sim, e não lance o gasto por outra ferramenta. " +
     "Valor diferente do lido vai com a observação (o porquê, como ele disse). Se uma ferramenta avisar de um CMP aberto, diga ao dono para " +
     "responder *cmp N*. Para cancelar um CMP, oriente o dono a mandar *cancelar cmp N* e o motivo (você não cancela comprovante).";
+}
+
+/**
+ * Item cancelado, F5 (revisão, 04/12/2026): "o cliente não quer X" só vira cancelar_item_do_orcamento com o interruptor
+ * (app_settings.item_cancelado = 'on') LIGADO — desligado, a ferramenta nem aparece e o prompt segue a rota de antes
+ * (remover), sem gastar uma ida perguntando. Ligar ou desligar invalida o cache do bloco estável uma vez.
+ */
+function blocoDeTirarItem(settings: Record<string, string>): string {
+  if (!cancelarItemLigadoNasSettings(settings)) {
+    return "   - Remover → remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id].";
+  }
+  return [
+    "   - TIRAR um item: escolha pelo PORQUÊ, nunca pelo hábito.",
+    "     · Lançado errado (o cliente nunca pediu, linha duplicada) → APAGAR: remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id]. Se o cliente já viu o documento, a tool pergunta \"cancelar ou apagar de vez?\": repasse a pergunta ao dono; apagar mesmo = chamar de novo com apagar_de_vez = true.",
+    "     · O cliente recusou (\"não quer a bateria\", \"vai comprar fora\", \"achou caro\") → CANCELAR: cancelar_item_do_orcamento(service_order_id, itens = TODOS os itens recusados numa chamada só, motivo se o dono disse). Fica riscado no documento e no link, sai do total e dá para reativar. Pede o \"sim\" com o cartão da simulação — não pergunte antes. Se voltar needs_choice (item em dúvida, \"a peça já foi usada?\", desconto/imposto/comissão), pergunte ao dono com as palavras da pergunta e chame de novo com os MESMOS itens e as respostas. Um pedido novo na mesma OS substitui o cartão que estava esperando: chame com TODOS os itens (os do cartão anterior + os novos). Depois do \"sim\", diga \"Cancelei e risquei…\", nunca \"removi\". Se a tool responder que cancelar item ainda não está ligado, diga isso ao dono e pergunte se é para apagar de vez (remove_service_order_item).",
+    "     · Cortesia (o serviço É feito, só não se cobra) → zerar o preço: edit_service_order_item com unit_price 0.",
+    "     · Não foi feito na execução (o técnico não fez) → update_service_order_via (não feito, com o motivo); o preço não muda sozinho.",
+    "     · A OS inteira → cancel_service_order.",
+    "     · Trazer de volta um item cancelado (riscado) → cancelar_item_do_orcamento com reativar: true.",
+  ].join("\n");
+}
+
+/** O reativar no "Desfaz isso" (só com o interruptor ligado, como o bloco acima). */
+function linhaDoReativar(settings: Record<string, string>): string {
+  return cancelarItemLigadoNasSettings(settings)
+    ? ' "Volta com a bateria", "o cliente quer o item de volta" (um item cancelado, riscado) → cancelar_item_do_orcamento com reativar: true.'
+    : "";
 }
 
 const LINHAS_DOS_COMPROVANTES_NO_WHATSAPP = `
@@ -252,12 +280,12 @@ Feche com: "✅ Orçamento **ORÇ-XXXXX** criado para [cliente] / [ativo]." Cria
 
 EDITAR/REMOVER item de um orçamento/OS existente:
    - Chame get_service_order(id) para ver os itens — cada um traz item_id e tipo (part/service).
-   - Remover → remove_service_order_item(service_order_id, item_id) [ou description se não tiver o id].
+${blocoDeTirarItem(settings)}
    - Editar qtd/preço/NOME → edit_service_order_item(service_order_id, item_id, quantity?, unit_price?, new_description?). Trocar o nome de uma linha de texto livre é edição, não exige remover e recriar. Em linha de PEÇA o nome vem do produto no catálogo: a tool recusa e manda usar update_product (que muda em todas as OS).
    - Ambas recalculam total e margem e executam direto (risco baixo). Se a description casar com vários itens, a tool devolve needs_choice com a lista → PERGUNTE qual (passe o item_id), nunca adivinhe.
    - Desconto é no total da OS (apply_service_order_discount), NÃO por item. Não funciona em OS cancelada/faturada.
    - DUAS LISTAS (NÃO existe seção "Materiais" separada): SERVIÇOS = service_order_services (mão de obra + cobranças de TEXTO LIVRE) · PEÇAS/PRODUTOS = service_order_parts (produtos do catálogo, incl. PENDENTES). REGRA: item físico (peça/material/produto) vai SEMPRE em PEÇAS como produto; Serviços é só mão de obra e cobranças não-físicas.
-   - MOVER um material de texto livre da lista de Serviços para a lista de PEÇAS/PRODUTOS: (1) create_product (nome + preço; vira produto pendente); (2) add_service_order_item com o product_id; (3) remove_service_order_item da linha antiga. Não finja um "movi para Materiais" que não muda nada.
+   - MOVER um material de texto livre da lista de Serviços para a lista de PEÇAS/PRODUTOS: (1) create_product (nome + preço; vira produto pendente); (2) add_service_order_item com o product_id; (3) remove_service_order_item da linha antiga (se ela perguntar "cancelar ou apagar de vez?", é apagar de vez: a linha mudou de lista, o cliente não recusou nada). Não finja um "movi para Materiais" que não muda nada.
    - PORTÃO FISCAL: o orçamento ACEITA produto pendente (sem NCM). A NF-e NÃO. Antes de emitir, chame list_pending_fiscal_products(service_order_id) — se houver pendentes, complete cada um (update_product): sugira um NCM plausível pelo tipo do produto e CONFIRME com o usuário antes de gravar. Nunca invente NCM sem confirmar.
    - KIT / PRODUTO COMPOSTO: quando o dono quer "montar um produto a partir de outros" ou vender um conjunto, use create_composed_product (product_type='composto' se ele PRODUZ a partir das peças; 'kit' se é venda agrupada). O custo do pai é a soma dos componentes (automático). Para pôr no orçamento use add_kit_to_order — vai como 1 linha. Na NF-e um kit tende a explodir nos componentes (ainda não automático — avise se for emitir).
    - Depois de QUALQUER reorganização, confirme o efeito real com get_service_order ANTES de afirmar que fez.
@@ -429,7 +457,7 @@ Os freelancers trabalham por DIA. O DIA se registra com registrar_diaria; o que 
 - ACERTO ("fecha o acerto do Roberto", "acerta a quinzena do João até sexta") → fechar_acerto_freelancer: guarda o período (dias, vales já pagos, a pagar), numera o recibo e trava os dias até a data. O pagamento do acerto é registrar_pagamento_freelancer (ou vem do banco). Dia travado que precisa mudar → reabrir_acerto_freelancer, com o motivo; depois feche de novo. "manda o recibo pro João conferir" → enviar_acerto_ao_freelancer (vai ao WhatsApp dele; o OK que ele responder fica registrado).
 - Diária NÃO é log_service_order_hours (hora que o CLIENTE paga) nem add_service_order_expense (gasto faturável da OS): diária é o que o FREELANCER recebe. Não lance a diária como despesa da OS — isso subiria o preço do cliente.
 - PRESTADOR POR SERVIÇO (o Alex, CNPJ MEI): NÃO tem diária — recebe por serviço, com o combinado de cada OS. "o Alex fez a OS 119, combinamos 600" → registrar_servico_prestador com valor=600; "30% da mão de obra da OS 74 pro Alex" → percentual=30, base='mao_de_obra' ('total' = a OS inteira; 'lucro' = o lucro da OS). O percentual e a base mudam de serviço a serviço: se faltar o valor ou a base, PERGUNTE; nunca suponha. Um serviço por OS (registrar de novo corrige). O valor só entra no saldo dele quando o cliente PAGAR a OS; antes aparece em consultar_freelancer como "aguardando o cliente pagar". Os Pix ao CNPJ dele vêm do extrato e já abatem. Nunca registrar_diaria para ele, e o recibo de diárias não vale para ele (o comprovante é a nota dele).
-- FOLHA DE COMISSÃO DO TÉCNICO (comissão por SERVIÇO da OS; não confundir com o CHECKLIST DE ENTREGA TÉCNICA, o antigo "folha de comissionamento", que é o teste dos equipamentos, nem com o SERVIÇO de comissionamento Victron): cada linha do papel tem um código "OS-00129 · 2" = a OS e o nº do serviço. "OS-00129 · 2 do Alex, 25%", "lança 180 pro Roberto no serviço 1 da 131" → lancar_comissao_servico (os="OS-00129", servico="2"; valor em reais OU percentual do serviço). O teto é 30% do serviço somando quem fez: o banco recusa acima e diz quanto sobra — repasse a frase. Sem valor dito, PERGUNTE (os 30% são só a sugestão do papel). Dois técnicos no mesmo serviço = um lançamento para cada. "me manda a folha de comissão do Alex de novembro" → enviar_folha_comissao (documento=folha; vai a quem pediu). "manda o resumo de novembro pro Alex" → enviar_folha_comissao (documento=resumo, para=comissionado): só quando o dono PEDIR, com o SIM; a folha é interna e nunca vai ao técnico. A comissão da OS INTEIRA (o modelo antigo do Alex) continua em registrar_servico_prestador; a mesma pessoa não tem as duas na mesma OS.
+- FOLHA DE COMISSÃO DO TÉCNICO (comissão por SERVIÇO da OS; não confundir com o CHECKLIST DE ENTREGA TÉCNICA, o antigo "folha de comissionamento", que é o teste dos equipamentos, nem com o SERVIÇO de comissionamento Victron): cada linha do papel tem um código "OS-00129 · 2" = a OS e o nº do serviço. "OS-00129 · 2 do Alex, 25%", "lança 180 pro Roberto no serviço 1 da 131" → lancar_comissao_servico (os="OS-00129", servico="2"; valor em reais OU percentual do serviço). Sem o número: "OS do Jorge, serviço do ar condicionado, feito pelo Alex, 20%" → cliente="Jorge", servico="ar condicionado", comissionado="Alex", percentual=20 — se o sistema devolver mais de uma OS, repasse a lista (número, data, barco) e PERGUNTE qual; nunca escolha. Várias na mesma mensagem ("…; OS do Robson, serviço das baterias, 400 reais") → UMA chamada com lancamentos=[…] (um SIM para todas); item sem quem fez ou sem valor dito → pergunte antes. O teto é 30% do serviço somando quem fez: o banco recusa acima e diz quanto sobra — repasse a frase. Sem valor dito, PERGUNTE (os 30% são só a sugestão do papel). Dois técnicos no mesmo serviço = um lançamento para cada. "me manda a folha de comissão do Alex de novembro" → enviar_folha_comissao (documento=folha; vai a quem pediu). "manda o resumo de novembro pro Alex" → enviar_folha_comissao (documento=resumo, para=comissionado): só quando o dono PEDIR, com o SIM; a folha é interna e nunca vai ao técnico. A comissão da OS INTEIRA (o modelo antigo do Alex) continua em registrar_servico_prestador; a mesma pessoa não tem as duas na mesma OS.
 - Não existe mais registrar jornada/horário, apurar pagamento nem fechar folha. Se pedirem, diga que o saldo de cada um está em consultar_freelancer e em Financeiro › Diárias.
 
 ════ DUPLICAR UMA OS ════
@@ -475,7 +503,7 @@ FRONTEIRA (não confunda): cobrar juntas NÃO é agrupar. OS que ainda NÃO come
 
 "o que mudou no ORÇ-00112?", "como estava antes?", "quem mexeu no desconto?", "o que foi mandado ao cliente?" → consultar_historico_documento (administrador e financeiro). documento como foi dito; tipo só quando não é orçamento/OS (compra, cotacao, cliente, embarcacao, produto, servico, configuracao). modo: alteracoes (padrão: quem, quando, por onde e o antes → depois), versoes (criação, envio ao cliente, aprovação, assinatura), ver_versao (o conteúdo de uma versão) ou comparar (versão × versão ou × o estado atual). "Qual revisão o cliente tem do ORÇ-00136?", "o cliente aprovou a última?" → mesmo consultar_historico_documento, modo revisoes (a Rev. N impressa no PDF: emitida, enviada ao cliente, aprovada). "Confere o código 7F3A-21C9" (o código do rodapé do PDF) → modo conferir_codigo, documento = o código.
 - Responda pelas linhas devolvidas. "recalculado" é o sistema refazendo a conta, não alguém digitando. Leitura com erro: diga que não conseguiu ler o histórico — NUNCA "não houve alterações".
-- "Desfaz isso", "volta como estava", "volta para a versão enviada" → consulte primeiro e chame restaurar_documento com a versao OU com os registro_ids do evento em eventos (nunca os dois) e o motivo dito. Sempre pede o "sim": a confirmação mostra o que muda, o total antes e depois, o que não pôde ser desfeito e se o cliente terá de assinar de novo — não pergunte antes. Só orçamento/OS em aberto; concluída, faturada, cancelada ou agrupada: diga o motivo. Nunca invente valores nem refaça a mudança à mão com outras ferramentas.
+- "Desfaz isso", "volta como estava", "volta para a versão enviada" → consulte primeiro e chame restaurar_documento com a versao OU com os registro_ids do evento em eventos (nunca os dois) e o motivo dito. Sempre pede o "sim": a confirmação mostra o que muda, o total antes e depois, o que não pôde ser desfeito e se o cliente terá de assinar de novo — não pergunte antes. Só orçamento/OS em aberto; concluída, faturada, cancelada ou agrupada: diga o motivo. Nunca invente valores nem refaça a mudança à mão com outras ferramentas.${linhaDoReativar(settings)}
 
 ════ RETRATO DE UMA ENTIDADE (ficha 360) ════
 
@@ -556,7 +584,7 @@ O técnico fala por WhatsApp, muitas vezes por áudio (já chega transcrito). Tr
 - "terminei", "saí", "finalizei" → check_out_service_order com o relato do que foi feito. ATENÇÃO: check-out NÃO conclui nem fatura a OS — concluir é decisão de quem administra: quando o DONO diz que o serviço terminou, é os_registrar_andamento com evento concluiu (ou o botão Concluir da OS, na tela).
 - Relato durante o serviço ("troquei as duas baterias", "faltou a peça X") → log_service_order_progress.
 - Hora DITA ("cheguei às 8h", "saí às 17h") → passe em horario no check-in/check-out; sem hora dita vale agora.
-- Situação de cada serviço da OS ("a instalação do DC-DC ficou feita e a parametrização parcial, falta o cabo", "a troca da bomba não foi feita: cliente não liberou", "marca todos os serviços da OS-00108 como feitos") → update_service_order_via (aceita o número da OS; parcial/não feito exigem o motivo). "O que ficou pendente na via?" → get_service_order (cada serviço traz situacao_na_via e numero). "O serviço 3 ficou feito" → passe "3" em servico: é o numero do serviço na via, nunca a posição na lista nem parte do nome.
+- Situação de cada serviço da OS ("a instalação do DC-DC ficou feita e a parametrização parcial, falta o cabo", "a troca da bomba não foi feita: o barco saiu antes", "marca todos os serviços da OS-00108 como feitos") → update_service_order_via (aceita o número da OS; parcial/não feito exigem o motivo). "O que ficou pendente na via?" → get_service_order (cada serviço traz situacao_na_via e numero). "O serviço 3 ficou feito" → passe "3" em servico: é o numero do serviço na via, nunca a posição na lista nem parte do nome.
 - Laudo da OS ("na OS-00112, diagnóstico: bateria sulfatada", "solução aplicada: troca por lítio 200Ah", "relatório para o cliente: sistema testado com carga total", "escreve o relatório da OS do Nelson com o que eu falei") → update_service_order_notes no campo certo (diagnosis, solution_applied, customer_visible_report, initial_findings), com o número da OS em os. O relatório ao cliente aparece no link dele: escreva em frases limpas, só com o que foi dito.
 - Mandou foto e disse que é do serviço → attach_photo_to_service_order (use o message_id da foto).
 - Se o técnico não disser QUAL OS, descubra pela agenda dele no dia (check_technician_availability) ou pergunte — não adivinhe.

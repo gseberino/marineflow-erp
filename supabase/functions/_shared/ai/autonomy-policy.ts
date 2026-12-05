@@ -100,6 +100,9 @@ export const NEVER_AUTONOMOUS = new Set<string>([
   // histórico de documentos (16/11/2026): restaurar muda itens, valores e total do orçamento/OS (e as parcelas a receber), e
   // a autonomia pularia o resumo — onde a simulação mostra o que muda, o que não se desfaz e a nova assinatura. Sempre com o "sim".
   "restaurar_documento",
+  // item cancelado, F5 (04/12/2026): cancelar/reativar item mexe no total, nas contas a receber, no desconto, no imposto e na
+  // comissão; a autonomia pularia o cartão da simulação. Sempre com o "sim".
+  "cancelar_item_do_orcamento",
 
   // ─── Pacote 1 do assistente, S2 (24/11/2026) ───────────────────────────────────────────────────────────────────────
   // Oito ações que ainda eram liberáveis e deixam de ser. isAutonomyGranted não olha o nível do risco: com a chave

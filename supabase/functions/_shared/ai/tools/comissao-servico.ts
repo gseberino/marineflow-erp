@@ -2,7 +2,8 @@
 //
 // Duas ferramentas, as duas só para administrador e financeiro:
 //  · lancar_comissao_servico: lança (ou corrige, ou apaga) a comissão de um comissionado num SERVIÇO da OS, pelo código do
-//    papel ("OS-00129 · 2") ou pelo nome do serviço. Quem calcula e recusa é o banco (registrar_comissao_servico, migration
+//    papel ("OS-00129 · 2") ou pelo nome do serviço. Desde 04/12/2026 (aprovado pelo dono) a OS também sai do CLIENTE
+//    ("OS do Jorge, serviço do ar condicionado"; mais de uma = pergunta) e várias vêm num LOTE com um SIM só. Quem calcula e recusa é o banco (registrar_comissao_servico, migration
 //    20270305100000): teto de 30% do serviço para a soma de quem fez. Pede o SIM, e o cartão é a frase do banco simulando.
 //  · enviar_folha_comissao: a Folha de comissão do técnico (interna) ou o resumo dos serviços, em PDF. A folha vai só a
 //    quem pediu. O resumo vai a quem pediu, ou ao comissionado SÓ quando o dono pede, com o SIM: a régua "técnico só
@@ -12,6 +13,7 @@
 // Nomes (decisão do dono, 04/12/2026): "Folha de comissão do técnico" é esta, de dinheiro. O "Checklist de entrega técnica"
 // (o antigo "Folha de comissionamento", teste dos equipamentos) é outra coisa e não passa por aqui.
 import { blockTechnician, type Role, type ToolCtx, type ToolDef } from "./registry.ts";
+import { buscarCadastro } from "../busca-cadastro.ts";
 import { localizarOrdem } from "./documentos-pdf.ts";
 import { escolherLinha, escolherPessoa } from "./via-do-tecnico.ts";
 import { mandarPdf, numeroDito, telefoneDeQuemPediu, type DocumentoPronto } from "./diarias.ts";
@@ -153,10 +155,21 @@ type Alvo = { pessoa: Pessoa; os: { id: string; numero: string }; linha: { id: s
 async function resolverAlvo(ctx: ToolCtx, args: Record<string, unknown>): Promise<Alvo | { error: string }> {
   const pessoa = await acharComissionado(ctx, args.comissionado);
   if ("error" in pessoa) return pessoa;
-  const { os, servico, conflito } = separarCodigo(args.os, args.servico);
-  if (conflito) return { error: conflito };
-  if (!os) return { error: "Diga a OS (o número, como no papel: OS-00129)." };
-  if (!servico) return { error: `Diga qual serviço da ${os}: o número da linha (o da folha, "OS-00129 · 2") ou parte do nome.` };
+  const separado = separarCodigo(args.os, args.servico);
+  if (separado.conflito) return { error: separado.conflito };
+  let { os } = separado;
+  const { servico } = separado;
+  const cliente = String(args.cliente ?? "").trim();
+  if (!os && !cliente) return { error: "Diga a OS (o número, como no papel: OS-00129) ou de que cliente ela é." };
+  if (!servico) return { error: `Diga qual serviço da ${os || `OS do ${cliente}`}: o número da linha (o da folha, "OS-00129 · 2") ou parte do nome.` };
+  if (!os) {
+    // "OS do Jorge, serviço do ar condicionado" (04/12/2026): a OS sai do cliente e do serviço; mais de uma = pergunta
+    const candidatas = await osDoCliente(ctx, cliente);
+    if ("error" in candidatas) return candidatas;
+    const escolhida = escolherOsDoCliente(cliente, servico, candidatas);
+    if ("error" in escolhida) return escolhida;
+    os = escolhida.os.id; // o id: o número sozinho podia achar também o orçamento de mesmo número
+  }
   const achado = await localizarOrdem(ctx.admin, os, "os");
   if ("erro" in achado) return { error: achado.erro };
   if ("opcoes" in achado) return { error: `Há mais de um documento com esse número: ${achado.opcoes.join(" e ")}. Pergunte qual.` };
@@ -175,6 +188,101 @@ async function resolverAlvo(ctx: ToolCtx, args: Record<string, unknown>): Promis
   const l = escolherLinha(servico, linhas, (cl ?? []) as ServicoCanceladoParaAchar[]);
   if ("erro" in l) return { error: l.erro };
   return { pessoa, os: { id: achado.ordem.id, numero: achado.ordem.service_order_number }, linha: l.linha };
+}
+
+// ═══ A OS pelo nome do cliente (04/12/2026, aprovado pelo dono) ═══════════════════════════════════════
+
+/** Uma OS do cliente que pode ser a dita: não é orçamento nem cancelada. */
+export interface OsCandidata {
+  id: string;
+  numero: string;
+  cliente: string | null;
+  barco: string | null;
+  status: string;
+  /** A saída (check_out_at): a data da conclusão. */
+  saida: string | null;
+  aberta: string | null;
+  linhas: Array<{ id: string; nome: string; created_at?: string | null }>;
+}
+
+const SITUACAO_DA_OS: Record<string, string> = {
+  in_progress: "em andamento", scheduled: "agendada", approved: "aprovada", waiting_parts: "aguardando peças",
+  completed: "concluída", invoiced: "faturada",
+};
+const dataCurta = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
+
+/** "OS-00129 (concluída 10/11/2026, Lancha Azul, Jorge Silva)": o que a pergunta mostra. */
+export function rotuloDaCandidata(o: OsCandidata): string {
+  const quando = o.saida
+    ? `concluída ${dataCurta(o.saida)}`
+    : [SITUACAO_DA_OS[o.status] ?? o.status, o.aberta ? `aberta ${dataCurta(o.aberta)}` : ""].filter(Boolean).join(", ");
+  return `${o.numero} (${[quando, o.barco, o.cliente].filter(Boolean).join(", ")})`;
+}
+
+/**
+ * Das OS do cliente, a do serviço dito. Com o serviço por NOME, ficam só as OS que têm esse serviço (o "ar condicionado"
+ * do Jorge acha a OS certa mesmo com outras dele); com o serviço por número, todas valem. Uma → ela. Várias → pergunta,
+ * com número, data e barco. Nenhuma → diz quais OS o cliente tem. Nunca escolhe sozinho entre duas.
+ */
+export function escolherOsDoCliente(cliente: string, servico: string, candidatas: OsCandidata[]): { os: OsCandidata } | { error: string } {
+  if (!candidatas.length) {
+    return { error: `Não achei OS do cliente "${cliente}" (orçamento e OS cancelada não contam). Diga o número da OS.` };
+  }
+  const porNumero = /^\d+$/.test(servico.trim());
+  const comOServico = porNumero ? candidatas : candidatas.filter((o) => "linha" in escolherLinha(servico, o.linhas));
+  if (comOServico.length === 1) return { os: comOServico[0] };
+  const lista = (xs: OsCandidata[]) => xs.slice(0, 6).map(rotuloDaCandidata).join("; ") + (xs.length > 6 ? ` e mais ${xs.length - 6}` : "");
+  if (!comOServico.length) {
+    return { error: `Nenhuma OS de "${cliente}" tem o serviço "${servico}". As OS: ${lista(candidatas)}. Qual é a OS e qual o serviço?` };
+  }
+  return {
+    error: `"${cliente}" tem ${comOServico.length} OS${porNumero ? "" : ` com "${servico}"`}: ${lista(comOServico)}. Pergunte qual (pelo número) — não escolha.`,
+  };
+}
+
+/** As OS (fora orçamento e cancelada) dos clientes com esse nome e das embarcações com esse nome, as mais recentes primeiro. */
+async function osDoCliente(ctx: ToolCtx, cliente: string): Promise<OsCandidata[] | { error: string }> {
+  if (cliente.length < 2) return { error: "Diga o nome do cliente (ou o número da OS)." };
+  const [clientes, barcos] = await Promise.all([
+    buscarCadastro(ctx.admin, "clients", "id, name, display_name", cliente, { texto: ["name", "display_name"] }, { limite: 10 }),
+    buscarCadastro(ctx.admin, "vessels", "id, name", cliente, { texto: ["name"] }, { limite: 10 }),
+  ]);
+  const idsClientes = clientes.map((c) => String(c.id));
+  const idsBarcos = barcos.map((b) => String(b.id));
+  if (!idsClientes.length && !idsBarcos.length) {
+    return { error: `Não achei cliente nem embarcação com o nome "${cliente}". Diga o número da OS.` };
+  }
+  type Linha = {
+    id: string; service_order_number: string; status: string; check_out_at: string | null; created_at: string | null;
+    clients?: { name?: string | null } | null; vessels?: { name?: string | null } | null;
+  };
+  // uma consulta pelo cliente e outra pelo barco (sem .or() montado em texto); juntas sem repetir
+  const ler = (coluna: string, ids: string[]) => ids.length
+    ? ctx.admin.from("service_orders")
+      .select("id, service_order_number, status, check_out_at, created_at, clients(name), vessels(name)")
+      .in(coluna, ids).not("status", "in", "(draft,cancelled)")
+      .order("created_at", { ascending: false }).limit(30)
+    : Promise.resolve({ data: [], error: null });
+  const [porCliente, porBarco] = await Promise.all([ler("client_id", idsClientes), ler("vessel_id", idsBarcos)]);
+  const erro = porCliente.error ?? porBarco.error;
+  if (erro) return { error: `Não consegui ler as OS do cliente: ${erro.message}` };
+  const vistas = new Set<string>();
+  const oss = ([...(porCliente.data ?? []), ...(porBarco.data ?? [])] as Linha[])
+    .filter((o) => o.status !== "draft" && o.status !== "cancelled" && !vistas.has(o.id) && vistas.add(o.id))
+    .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+    .slice(0, 30);
+  if (!oss.length) return [];
+  const { data: ls, error: erroLinhas } = await ctx.admin.from("service_order_services")
+    .select("id, service_order_id, created_at, name_snapshot, services(name)")
+    .in("service_order_id", oss.map((o) => o.id)).order("created_at", { ascending: true }).order("id", { ascending: true });
+  if (erroLinhas) return { error: `Não consegui ler os serviços das OS do cliente: ${erroLinhas.message}` };
+  const linhas = (ls ?? []) as Array<{ id: string; service_order_id: string; created_at?: string | null; name_snapshot: string | null; services?: { name?: string | null } | null }>;
+  return oss.map((o) => ({
+    id: o.id, numero: o.service_order_number, cliente: o.clients?.name ?? null, barco: o.vessels?.name ?? null, status: o.status,
+    saida: o.check_out_at, aberta: o.created_at,
+    linhas: linhas.filter((l) => l.service_order_id === o.id)
+      .map((l) => ({ id: l.id, created_at: l.created_at ?? null, nome: l.name_snapshot || l.services?.name || "Serviço" })),
+  }));
 }
 
 /** A comissão viva dele nesse serviço, se houver. Falha de leitura é erro (nunca "não há comissão"). */
@@ -197,8 +305,53 @@ const paramsDoLancamento = (a: Alvo, d: LancamentoDito, args: Record<string, unk
   p_descricao: String(args.descricao ?? "").trim() || null,
 });
 
-/** O cartão do SIM: a frase do banco simulando (o valor de hoje, o teto, se entra na conta) ou o porquê de recusar. */
+// ═══ Vários de uma vez (04/12/2026, aprovado pelo dono): um SIM só para o lote ═══════════════════════════
+
+export const MAX_DO_LOTE = 10;
+
+/** Os lançamentos do pedido: os do lote (o comissionado dito fora vale para o item que não diz o seu) ou o pedido único. */
+export function lancamentosDoPedido(args: Record<string, unknown>): Array<Record<string, unknown>> {
+  if (!Array.isArray(args.lancamentos)) return [args];
+  return (args.lancamentos as unknown[]).slice(0, MAX_DO_LOTE).map((x) => {
+    const item = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    return { ...item, comissionado: String(item.comissionado ?? "").trim() || args.comissionado };
+  });
+}
+
+/** O lote, sem banco: de 1 a 10 itens, cada um com valor OU percentual dito; apagar fica fora do lote (um por vez). */
+export function loteDito(args: Record<string, unknown>): { error: string } | null {
+  if (!Array.isArray(args.lancamentos)) return null;
+  const lote = args.lancamentos as unknown[];
+  if (!lote.length) return { error: "O lote veio vazio: diga as comissões (OS ou cliente, serviço, quem fez e o valor ou %)." };
+  if (lote.length > MAX_DO_LOTE) return { error: `No máximo ${MAX_DO_LOTE} comissões por vez: mande o resto em seguida.` };
+  const itens = lancamentosDoPedido(args);
+  for (let i = 0; i < itens.length; i++) {
+    if (itens[i].apagar === true) return { error: "Apagar comissão é um pedido por vez, fora do lote." };
+    if (!String(itens[i].comissionado ?? "").trim()) return { error: `Comissão ${i + 1} do lote: falta quem fez (o comissionado). Pergunte.` };
+    const d = lancamentoDito(itens[i]);
+    if ("error" in d) return { error: `Comissão ${i + 1} do lote: ${d.error}` };
+  }
+  return null;
+}
+
+/** O cartão do SIM: a frase do banco simulando (o valor de hoje, o teto, se entra na conta) ou o porquê de recusar.
+ *  No lote, uma linha numerada por comissão; o ⚠️ marca a que o sistema vai recusar (as outras entram). */
 export async function resumirLancamentoDaComissao(ctx: ToolCtx, args: Record<string, unknown>): Promise<string | null> {
+  if (!Array.isArray(args.lancamentos)) return await resumirUmLancamento(ctx, args);
+  if (loteDito(args)) return null;
+  const itens = lancamentosDoPedido(args);
+  const partes: string[] = [];
+  let comAviso = 0;
+  for (let i = 0; i < itens.length; i++) {
+    const r = (await resumirUmLancamento(ctx, itens[i])) ?? "Lançar comissão";
+    if (r.includes("⚠️")) comAviso++;
+    partes.push(`${i + 1}. ${r.replace(/\n/g, "\n   ")}`);
+  }
+  const pe = comAviso ? `\n\n⚠️ ${comAviso} com aviso: o sistema recusa essa(s) e lança as outras.` : "";
+  return `Lançar ${itens.length} comissões — um SIM para todas:\n\n${partes.join("\n\n")}${pe}`;
+}
+
+async function resumirUmLancamento(ctx: ToolCtx, args: Record<string, unknown>): Promise<string | null> {
   const d = lancamentoDito(args);
   if ("error" in d) return null;
   const alvo = await resolverAlvo(ctx, args);
@@ -290,6 +443,26 @@ export async function resumirEnvioDaFolhaDeComissao(ctx: ToolCtx, args: Record<s
   return textoDoCartaoDoResumo(pessoa, mes.rotulo, resumo);
 }
 
+/** Um lançamento (ou apagar): resolve a pessoa, a OS e o serviço, confere se já foi paga e chama o banco. */
+async function executarUmLancamento(ctx: ToolCtx, args: Record<string, unknown>): Promise<{ error: string } | { ok: true; valor?: unknown; teto?: unknown; aviso: string }> {
+  const d = lancamentoDito(args);
+  if ("error" in d) return d;
+  const alvo = await resolverAlvo(ctx, args);
+  if ("error" in alvo) return alvo;
+  const atual = await comissaoNaLinha(ctx, alvo);
+  if (atual && "error" in atual) return atual;
+  if (atual?.paga) return { error: MSG_JA_PAGA(alvo) };
+  if (d.apagar) {
+    if (!atual) return { error: `Não há comissão de ${alvo.pessoa.nome} no serviço ${codigoDaLinha(alvo.os.numero, alvo.linha.n)}.` };
+    const r = await chamar(ctx, "apagar_servico_prestador", { p_servico_id: atual.id }) as Record<string, unknown>;
+    if (r && "error" in r) return { error: String(r.error) };
+    return { ok: true, aviso: String(r?.message ?? "Comissão apagada.") };
+  }
+  const r = await chamar(ctx, "registrar_comissao_servico", paramsDoLancamento(alvo, d, args)) as Record<string, unknown>;
+  if (r && "error" in r) return { error: String(r.error) };
+  return { ok: true, valor: r?.valor, teto: r?.teto, aviso: String(r?.message ?? "") };
+}
+
 // ═══ As ferramentas ══════════════════════════════════════════════════════════════════════════════
 
 export const comissaoServicoTools: ToolDef[] = [
@@ -303,45 +476,74 @@ export const comissaoServicoTools: ToolDef[] = [
       "novo corrige; dois técnicos no mesmo serviço = um lançamento para cada. Entra no saldo quando o cliente pagar a OS. " +
       "Se faltar o valor, PERGUNTE (nunca suponha os 30%). apagar=true tira a comissão dele desse serviço. Não confundir com " +
       "registrar_servico_prestador (comissão da OS inteira) nem com o Checklist de entrega técnica (teste de equipamento). " +
-      "Pede confirmação.",
+      "SEM o número da OS: 'OS do Jorge, serviço do ar condicionado, feito pelo Alex, 20%' → cliente='Jorge', " +
+      "servico='ar condicionado' (o sistema acha a OS do cliente que tem esse serviço; se houver mais de uma, devolve a lista " +
+      "com número, data e barco — PERGUNTE qual, nunca escolha). VÁRIAS comissões na mesma mensagem → UMA chamada com " +
+      "lancamentos=[{comissionado, os ou cliente, servico, valor ou percentual}, …] (até 10): um SIM só para todas. Item sem " +
+      "quem fez ou sem valor dito: PERGUNTE antes de chamar. Pede confirmação.",
     input_schema: {
       type: "object",
       properties: {
-        comissionado: { type: "string", description: "Nome como a pessoa falou ('Alex')." },
+        comissionado: { type: "string", description: "Nome como a pessoa falou ('Alex'). No lote, vale para o item que não diz o seu." },
         os: { type: "string", description: "Número da OS ('129', 'OS-00129') ou o código inteiro do papel ('OS-00129 · 2')." },
+        cliente: { type: "string", description: "Sem o número da OS: o nome do cliente (ou do barco) como a pessoa falou ('Jorge')." },
         servico: { type: "string", description: "Número da linha na folha/OS (2) ou parte do nome do serviço. Vazio se veio no código." },
         valor: { type: "number", description: "Valor combinado em reais. Só se a pessoa DISSER. Sem percentual." },
         percentual: { type: "number", description: "Percentual do valor do serviço (25 = 25%). Só se a pessoa DISSER. Sem valor." },
         descricao: { type: "string", description: "O que ele fez, se a pessoa disser." },
-        apagar: { type: "boolean", description: "Tirar a comissão dele desse serviço (lançada por engano)." },
+        apagar: { type: "boolean", description: "Tirar a comissão dele desse serviço (lançada por engano). Fora do lote." },
+        lancamentos: {
+          type: "array",
+          description: "Várias comissões de uma vez (um SIM para todas). Cada item com os mesmos campos acima (sem apagar).",
+          items: {
+            type: "object",
+            properties: {
+              comissionado: { type: "string" },
+              os: { type: "string" },
+              cliente: { type: "string" },
+              servico: { type: "string" },
+              valor: { type: "number" },
+              percentual: { type: "number" },
+              descricao: { type: "string" },
+            },
+          },
+        },
       },
-      required: ["comissionado", "os"],
+      required: [],
     },
     risk: "medium",
     roles: CARGOS,
     preValidar(args) {
-      const d = lancamentoDito((args ?? {}) as Record<string, unknown>);
+      const a = (args ?? {}) as Record<string, unknown>;
+      if (Array.isArray(a.lancamentos)) return loteDito(a);
+      const d = lancamentoDito(a);
       return "error" in d ? d : null;
     },
     async execute(args, ctx) {
       const b = semAcesso(ctx);
       if (b) return b;
-      const d = lancamentoDito(args ?? {});
-      if ("error" in d) return d;
-      const alvo = await resolverAlvo(ctx, args ?? {});
-      if ("error" in alvo) return alvo;
-      const atual = await comissaoNaLinha(ctx, alvo);
-      if (atual && "error" in atual) return atual;
-      if (atual?.paga) return { error: MSG_JA_PAGA(alvo) };
-      if (d.apagar) {
-        if (!atual) return { error: `Não há comissão de ${alvo.pessoa.nome} no serviço ${codigoDaLinha(alvo.os.numero, alvo.linha.n)}.` };
-        const r = await chamar(ctx, "apagar_servico_prestador", { p_servico_id: atual.id }) as Record<string, unknown>;
-        if (r && "error" in r) return r;
-        return { ok: true, aviso: String(r?.message ?? "Comissão apagada.") };
+      const a = (args ?? {}) as Record<string, unknown>;
+      if (!Array.isArray(a.lancamentos)) return await executarUmLancamento(ctx, a);
+      const recusa = loteDito(a);
+      if (recusa) return recusa;
+      // um por um, na ordem: cada um passa pelas travas do banco; o que for recusado não segura os outros
+      const feitos: string[] = [];
+      const falhas: string[] = [];
+      const itens = lancamentosDoPedido(a);
+      for (let i = 0; i < itens.length; i++) {
+        const r = await executarUmLancamento(ctx, itens[i]);
+        if ("error" in r) falhas.push(`${i + 1}. ${r.error}`);
+        else feitos.push(`${i + 1}. ${r.aviso || "lançada"}`);
       }
-      const r = await chamar(ctx, "registrar_comissao_servico", paramsDoLancamento(alvo, d, args)) as Record<string, unknown>;
-      if (r && "error" in r) return r;
-      return { ok: true, valor: r?.valor, teto: r?.teto, aviso: String(r?.message ?? "") };
+      return {
+        ok: falhas.length === 0,
+        lancadas: feitos.length,
+        recusadas: falhas.length,
+        aviso: [
+          feitos.length ? `Lançadas (${feitos.length}):\n${feitos.join("\n")}` : "",
+          falhas.length ? `Recusadas (${falhas.length}):\n${falhas.join("\n")}` : "",
+        ].filter(Boolean).join("\n\n"),
+      };
     },
   },
   {

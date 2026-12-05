@@ -75,7 +75,8 @@ Deno.test("admin_enxuto: o admin vê só PERFIL_ADMIN + ferramenta_extra, e a re
   // 08/10/2026: listar_emails, ler_email e rascunhar_resposta_email (o dono pediu o assistente lendo
   // as caixas e escrevendo rascunho quando ele pedir) → 113. Teto 113. enviar_resposta_email (risco
   // alto) fica pela rede, com confirmação.
-  assert(visiveis.length <= 113, `admin vê ${visiveis.length}`);
+  // 04/12/2026 (item cancelado, F5; D9-a do PLANO): cancelar_item_do_orcamento à vista ao lado do remover → 114. Teto 114.
+  assert(visiveis.length <= 114, `admin vê ${visiveis.length}`);
   // A rede é o complemento: nada à vista está na rede, e o que saiu está.
   assertEquals(Object.keys(r.alcancaveisPelaRede).filter((n) => r.toolsByName[n]), []);
   assert(r.alcancaveisPelaRede["list_low_stock"], "list_low_stock devia estar ao alcance da rede");
@@ -146,7 +147,7 @@ Deno.test("ferramenta_extra: gravação vira pendência com o nome real, sem exe
 
 // ───────── Agenda de Produção, Fase 1 (P5, 24/10/2026; decisão d14 do dono) ─────────
 
-Deno.test("agenda de produção: agenda_ver à vista no lugar de my_agenda, e o teto de 113 continua", async () => {
+Deno.test("agenda de produção: agenda_ver à vista no lugar de my_agenda, e o teto de 114 continua", async () => {
   assert(PERFIL_ADMIN.has("agenda_ver"), "agenda_ver fora do PERFIL_ADMIN");
   assertEquals(PERFIL_ADMIN.has("my_agenda"), false, "my_agenda continua no PERFIL_ADMIN (d14: troca, não soma)");
   for (const n of ["os_planejar", "material_informar", "equipe_disponibilidade"]) {
@@ -158,7 +159,7 @@ Deno.test("agenda de produção: agenda_ver à vista no lugar de my_agenda, e o 
   const visiveis = r.tools.map((t) => t.name);
   assert(visiveis.includes("agenda_ver"));
   assertEquals(visiveis.includes("my_agenda"), false);
-  assert(visiveis.length <= 113, `admin vê ${visiveis.length}`);
+  assert(visiveis.length <= 114, `admin vê ${visiveis.length}`);
   for (const n of ["my_agenda", "os_planejar", "material_informar", "equipe_disponibilidade"]) {
     assert(r.alcancaveisPelaRede[n], `${n} devia estar ao alcance da ferramenta_extra`);
   }
@@ -205,7 +206,7 @@ const DA_FASE_2: Record<string, Record<string, unknown>> = {
   os_registrar_andamento: { os: "Vanderlei", evento: "trabalhou", quem: ["Roberto"], trecho: "o Roberto fez o dia todo no Vanderlei" },
 };
 
-Deno.test("agenda de produção (Fase 2): as quatro novas fora da vista, ao alcance da ferramenta_extra, e o teto de 113 continua", async () => {
+Deno.test("agenda de produção (Fase 2): as quatro novas fora da vista, ao alcance da ferramenta_extra, e o teto de 114 continua", async () => {
   for (const n of Object.keys(DA_FASE_2)) {
     assertEquals(PERFIL_ADMIN.has(n), false, `${n} à vista: só agenda_ver fica no perfil (d14)`);
     assertEquals(PERFIL_OPERACAO.has(n), false, `${n} no perfil de operação: as listas não se cruzam (fica na rede)`);
@@ -214,7 +215,7 @@ Deno.test("agenda de produção (Fase 2): as quatro novas fora da vista, ao alca
   const { p } = params("admin_enxuto", "admin", porCargo("admin"));
   const r = await prepararFerramentasDoTurno(p as any);
   const visiveis = r.tools.map((t) => t.name);
-  assert(visiveis.length <= 113, `admin vê ${visiveis.length}`);
+  assert(visiveis.length <= 114, `admin vê ${visiveis.length}`);
   assert(visiveis.includes("agenda_ver"));
   for (const n of Object.keys(DA_FASE_2)) {
     assertEquals(visiveis.includes(n), false, `${n} está à vista`);
@@ -249,7 +250,7 @@ const DA_FASE_4: Record<string, Record<string, unknown>> = {
   fornecedor_prazo: { fornecedor: "Premel", modalidade: "balcao", trecho: "a Premel eu pego no balcão" },
 };
 
-Deno.test("agenda de produção (Fase 4): fornecedor_prazo fora da vista, ao alcance da ferramenta_extra, e o teto de 113 continua", async () => {
+Deno.test("agenda de produção (Fase 4): fornecedor_prazo fora da vista, ao alcance da ferramenta_extra, e o teto de 114 continua", async () => {
   for (const n of Object.keys(DA_FASE_4)) {
     assertEquals(PERFIL_ADMIN.has(n), false, `${n} à vista: só agenda_ver fica no perfil (d14)`);
     assertEquals(PERFIL_OPERACAO.has(n), false, `${n} no perfil de operação: as listas não se cruzam (fica na rede)`);
@@ -258,7 +259,7 @@ Deno.test("agenda de produção (Fase 4): fornecedor_prazo fora da vista, ao alc
   const { p } = params("admin_enxuto", "admin", porCargo("admin"));
   const r = await prepararFerramentasDoTurno(p as any);
   const visiveis = r.tools.map((t) => t.name);
-  assert(visiveis.length <= 113, `admin vê ${visiveis.length}`);
+  assert(visiveis.length <= 114, `admin vê ${visiveis.length}`);
   for (const n of Object.keys(DA_FASE_4)) {
     assertEquals(visiveis.includes(n), false, `${n} está à vista`);
     assert(r.alcancaveisPelaRede[n], `${n} devia estar ao alcance da ferramenta_extra`);
@@ -294,7 +295,7 @@ const DA_FASE_7C: Record<string, Record<string, unknown>> = {
   servico_etapa: { os: "Lenine", etapa: "porta fusíveis", estado: "feita", trecho: "no Lenine os porta-fusíveis já estão instalados" },
 };
 
-Deno.test("agenda de produção (Fase 7c): equipe_habilidade fora da vista, ao alcance da ferramenta_extra, e o teto de 113 continua", async () => {
+Deno.test("agenda de produção (Fase 7c): equipe_habilidade fora da vista, ao alcance da ferramenta_extra, e o teto de 114 continua", async () => {
   for (const n of Object.keys(DA_FASE_7C)) {
     assertEquals(PERFIL_ADMIN.has(n), false, `${n} à vista: só agenda_ver fica no perfil (d14)`);
     assertEquals(PERFIL_OPERACAO.has(n), false, `${n} no perfil de operação: as listas não se cruzam (fica na rede)`);
@@ -303,7 +304,7 @@ Deno.test("agenda de produção (Fase 7c): equipe_habilidade fora da vista, ao a
   const { p } = params("admin_enxuto", "admin", porCargo("admin"));
   const r = await prepararFerramentasDoTurno(p as any);
   const visiveis = r.tools.map((t) => t.name);
-  assert(visiveis.length <= 113, `admin vê ${visiveis.length}`);
+  assert(visiveis.length <= 114, `admin vê ${visiveis.length}`);
   for (const n of Object.keys(DA_FASE_7C)) {
     assertEquals(visiveis.includes(n), false, `${n} está à vista`);
     assert(r.alcancaveisPelaRede[n], `${n} devia estar ao alcance da ferramenta_extra`);

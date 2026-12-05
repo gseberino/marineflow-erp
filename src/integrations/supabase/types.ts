@@ -16044,6 +16044,47 @@ export type Database = {
         }
         Returns: Json
       }
+      os_item_apagar_cancelado: {
+        Args: {
+          p_autor?: string
+          p_item: string
+          p_simular?: boolean
+          p_via?: string
+        }
+        Returns: Json
+      }
+      os_item_cancelar: {
+        Args: {
+          p_autor?: string
+          p_conferir?: string
+          p_itens: string[]
+          p_motivo?: string
+          p_respostas?: Json
+          p_simular?: boolean
+          p_via?: string
+        }
+        Returns: Json
+      }
+      os_item_motivo: {
+        Args: {
+          p_autor?: string
+          p_item: string
+          p_motivo: string
+          p_via?: string
+        }
+        Returns: Json
+      }
+      os_item_reativar: {
+        Args: {
+          p_autor?: string
+          p_conferir?: string
+          p_itens: string[]
+          p_respostas?: Json
+          p_simular?: boolean
+          p_via?: string
+        }
+        Returns: Json
+      }
       os_para_agrupar: {
         Args: {
           p_autor?: string

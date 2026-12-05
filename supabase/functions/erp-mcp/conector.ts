@@ -12,7 +12,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { clienteServicoComAtor } from "../_shared/historico-ator.ts";
 import { executarChamadaDeTool } from "../_shared/ai/agent.ts";
 import { allTools, type Role, type ToolDef } from "../_shared/ai/tools/index.ts";
-import { casoAmarradoDaSessao } from "../_shared/ai/tools/registry.ts";
+import { casoAmarradoDaSessao, ferramentaLigada } from "../_shared/ai/tools/registry.ts";
 import { LEITURAS_DE_TEXTO_DE_FORA } from "../_shared/ai/texto-de-fora.ts";
 import { ferramentasDoJob } from "../_shared/ai/max/ferramentas-do-job.ts";
 import { responderMcp, type ServidorDoTurno } from "../_shared/ai/max/mcp.ts";
@@ -92,6 +92,8 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
   // Tudo o que o cargo alcança no painel (o dono está numa tela de chat, como no painel), sem a rede/perfil enxuto.
   const { toolsByName } = ferramentasDoJob(cargo, todas.map((t) => t.name), [], "panel", todas);
   for (const n of NOMES_DO_CONECTOR) delete toolsByName[n]; // os nomes do conector são só do conector
+  // Item cancelado, F5 (revisão, 04/12/2026): ferramenta com o interruptor desligado (ToolDef.ligadaPor) não aparece.
+  for (const [n, t] of Object.entries(toolsByName)) if (!ferramentaLigada(t, settings)) delete toolsByName[n];
 
   const sessao = await sessaoDoConector(admin, usuario.id);
   const adminDoTurno = deps.adminDoTurno(usuario.id);

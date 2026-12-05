@@ -1,6 +1,6 @@
 /* Seção F — Peças da OS, extraída 1:1 do ServiceOrderForm (Fase 3, passo 4). */
 import type { Dispatch, SetStateAction } from 'react';
-import { Package, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Ban, Package, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { useI18n } from '@/i18n';
@@ -13,10 +13,20 @@ import {
 import { useOptionalAuth } from '@/hooks/use-auth';
 import { intercalarCancelados, ordenarLinhas } from '../../../supabase/functions/_shared/linhas-da-os';
 import { LinhaCancelada, resumoDosCancelados } from './linha-cancelada';
+import { AcoesDoCancelado, useItemCanceladoNaSecao } from './item-cancelado-fluxo';
+import { FRASE_EXCLUIR_JA_VISTO } from '@/lib/item-cancelado';
 
 interface PartsSectionProps {
   isNew: boolean;
   orderId?: string;
+  /** Item cancelado (F4): a situação GRAVADA da OS, a trava da tela e a origem de agrupamento — quando o Cancelar some. */
+  statusDaOS?: string | null;
+  /** O faturamento gravado: com nota emitida a porta recusa, e o Cancelar some como ela. */
+  invoicingStatus?: string | null;
+  isLocked?: boolean;
+  mergedIntoId?: string | null;
+  /** O cliente já recebeu o documento: o "Excluir" lembra que recusa se registra com Cancelar. */
+  clienteViuODocumento?: boolean;
   orderData: any;
   parts: any[] | undefined;
   products: any[] | undefined;
@@ -51,8 +61,12 @@ export function PartsSection(props: PartsSectionProps) {
     addNewPartCard, cancelPartCard, handleConfirmNewPartCard, handleConfirmEditPart,
     startEditPersistedPart, applyQuickDiscountToPart,
     updatePartLine, removePart, addPart,
+    statusDaOS, invoicingStatus, isLocked, mergedIntoId, clienteViuODocumento = false,
   } = props;
   const { t, formatCurrency } = useI18n();
+  // Item cancelado (F4): cancelar no menu da linha (com o interruptor ligado); reativar, motivo e excluir de vez na
+  // linha cancelada.
+  const itemCancelado = useItemCanceladoNaSecao({ isNew, orderId, status: statusDaOS, invoicingStatus, isLocked, mergedIntoId });
   // Excluir peça ia num clique, sem confirmar (inventário de 03/10/2026): agora no menu, confirmado.
   const { pedir, dialogo } = useConfirmacao();
   // Item cancelado (F3): a peça cancelada a pedido do cliente fica na lista, riscada, no lugar e sem botão.
@@ -65,6 +79,7 @@ export function PartsSection(props: PartsSectionProps) {
   return (
     <>
       {dialogo}
+      {itemCancelado.fluxo.elementos}
       {/* F - Parts — always visible (with always-on entry row) */}
       <section className="rounded-xl border bg-card shadow-sm overflow-hidden">
         <div className="p-5 border-b">
@@ -97,6 +112,8 @@ export function PartsSection(props: PartsSectionProps) {
             discountAmount?: number;
             onExpand: () => void;
             onDelete: () => void;
+            /** Item cancelado (F4): "Cancelar este item" no menu, antes do separador. Só linha gravada. */
+            onCancelar?: () => void;
             onApplyDiscount?: (pct: number, discountAmount: number) => void;
           }) => (
             <div
@@ -171,15 +188,25 @@ export function PartsSection(props: PartsSectionProps) {
               </Button>
               <AcoesDaLinha
                 rotulo={opts.name}
-                menu={[{
-                  texto: 'Excluir este item', icone: Trash2, perigo: true,
-                  onClick: () => pedir({
-                    titulo: `Excluir ${opts.name}?`,
-                    descricao: opts.isDraft ? 'O item sai do rascunho.' : 'O item sai da OS e o total é recalculado.',
-                    confirmar: 'Excluir',
-                    acao: opts.onDelete,
-                  }),
-                }]}
+                ocupada={itemCancelado.fluxo.ocupado}
+                menu={[
+                  ...(opts.onCancelar ? [{
+                    texto: 'Cancelar este item', icone: Ban,
+                    titulo: 'O cliente recusou: fica riscado no documento e sai do total',
+                    onClick: opts.onCancelar,
+                  }] : []),
+                  {
+                    texto: 'Excluir este item', icone: Trash2, perigo: true,
+                    onClick: () => pedir({
+                      titulo: `Excluir ${opts.name}?`,
+                      descricao: opts.isDraft
+                        ? 'O item sai do rascunho.'
+                        : `O item sai da OS e o total é recalculado.${clienteViuODocumento && itemCancelado.podeCancelar ? ` ${FRASE_EXCLUIR_JA_VISTO}` : ''}`,
+                      confirmar: 'Excluir',
+                      acao: opts.onDelete,
+                    }),
+                  },
+                ]}
               />
             </div>
           );
@@ -221,6 +248,15 @@ export function PartsSection(props: PartsSectionProps) {
                       unidade={x.linha.unidade || ''}
                       larguraDaUnidade="w-16"
                       semValores={semValoresDoCancelado}
+                      acoes={(itemCancelado.podeReativar || itemCancelado.podeMotivo) ? (
+                        <AcoesDoCancelado
+                          item={x.linha}
+                          rotulo={`"${x.linha.nome}"`}
+                          fluxo={itemCancelado.fluxo}
+                          podeReativar={itemCancelado.podeReativar}
+                          podeMotivo={itemCancelado.podeMotivo}
+                        />
+                      ) : undefined}
                     />
                   );
                 }
@@ -263,6 +299,9 @@ export function PartsSection(props: PartsSectionProps) {
                   image_url: p.products?.image_url || null,
                   warranty_expires_at: p.warranty_expires_at || null,
                   onExpand: () => startEditPersistedPart(p),
+                  onCancelar: itemCancelado.podeCancelar
+                    ? () => itemCancelado.fluxo.cancelarItens([p.id], `"${p.products?.name || 'Produto'}"`)
+                    : undefined,
                   onDelete: () =>
                     removePart.mutate({
                       id: p.id,

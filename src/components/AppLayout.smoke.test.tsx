@@ -113,7 +113,9 @@ describe('menu lateral — abas das telas novas acendem o item da tela (26/09/20
     ['/v2/financial/inbox/cartao', 'Extrato'],
     ['/v2/financial/inbox/regras', 'Extrato'],
     ['/v2/financial/reconciliation/fechar', 'Conciliação'],
-    ['/v2/financial/payables/comissoes', 'Contas a Pagar'],
+    // 04/12/2026: Comissões voltou ao menu (pedido do dono); o item mais específico acende, Contas a Pagar não.
+    ['/v2/financial/payables/comissoes', 'Comissões'],
+    ['/v2/financial/payables/reembolsos', 'Contas a Pagar'],
     ['/v2/receivables/cobrancas', 'Contas a Receber'],
     ['/v2/reports/dre', 'Central de relatórios'],
     ['/v2/reports', 'Central de relatórios'],

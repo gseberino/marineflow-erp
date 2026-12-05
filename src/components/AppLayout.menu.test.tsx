@@ -52,7 +52,10 @@ describe('menu lateral', () => {
       'Visão Geral', 'Extrato', 'Conciliação',
       // Despesas (26/09/2026): o que JÁ saiu e em que categoria entrou; Contas a Pagar é o que se deve.
       // Cobranças saiu em 26/09/2026: virou aba de Contas a Receber (é a mesma conversa).
-      'Contas a Receber', 'Contas a Pagar', 'Despesas',
+      'Contas a Receber', 'Contas a Pagar',
+      // Comissões voltou em 04/12/2026, pedido do dono ("deixa no menu"): leva direto à aba de Contas a Pagar.
+      'Comissões',
+      'Despesas',
       // Diárias (28/09/2026): os dias dos freelancers e o saldo com cada um.
       'Diárias',
     ]);
@@ -79,7 +82,8 @@ describe('menu lateral', () => {
   it('o que virou aba não fica também no menu — era a duplicação da queixa', () => {
     const todos = grupos.flatMap((g) => g.itens);
     for (const repetido of [
-      'Regras da IA', 'Regras', 'Comissões', 'Reembolsos', 'Notas de Serviço (NFS-e)',
+      // Comissões saiu desta lista em 04/12/2026: o dono pediu de volta no menu (não achava a folha).
+      'Regras da IA', 'Regras', 'Reembolsos', 'Notas de Serviço (NFS-e)',
       // 26/09/2026: abas das telas novas — Cobranças (Contas a Receber), Cartões e Regras
       // (Extrato), Fechamento (Conciliação), Saúde do cadastro (Fornecedores) e os relatórios
       // (Central de relatórios).

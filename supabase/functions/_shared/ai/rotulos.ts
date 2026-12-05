@@ -201,6 +201,7 @@ export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   percentual: "Percentual",
   base: "Percentual sobre",
   apagar: "Apagar",
+  lancamentos: "Comissões do lote",
   // Orçamento pelo cartão (Retorno F3, P8.3)
   unidade: "Unidade",
   trocas: "Linhas a trocar",
@@ -454,6 +455,10 @@ export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   // saída da equipe (20/11/2026): saida_da_equipe
   voltou: "Voltou para a equipe",
   eventos: "Alterações a desfazer",
+  // item cancelado, F5 (04/12/2026): cancelar_item_do_orcamento e o guarda do remover
+  respostas: "Respostas às perguntas",
+  reativar: "Reativar (trazer de volta)",
+  apagar_de_vez: "Apagar de vez",
   voltar_para_em_elaboracao: "Voltar para em elaboração",
   whatsapp: "WhatsApp",
 };

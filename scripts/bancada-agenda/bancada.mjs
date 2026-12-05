@@ -256,8 +256,21 @@ export const FORA_DA_BANCADA = new Set([
   // O conserto "piso" do mesmo ramo também usa o schema private (a bancada inteira parava nele, "schema \"private\" does not exist",
   // 01/12): cria private.os_recebiveis_redistribuir e recria public.os_item_alterar. Não recria função da agenda (procurado em 01/12).
   '20270303130200_os_item_alterar_com_piso.sql',
-  // (Item cancelado, F1, 20270304120000: NÃO está aqui. Ela usa o schema private, mas recria duas funções que a bancada cobre; entra pelo
-  // calço de CALCOS_DA_BANCADA, abaixo.)
+  // Comissão por serviço (de OUTRA sessão; na main desde 04/12, e53247b7): a guarda de md5 lê _rotulo_do_servico, _valor_do_servico e
+  // registrar_servico_prestador, que vêm de 20270105102000_servicos_do_prestador (acima, fora da bancada); a bancada parava nela
+  // ("function public._rotulo_do_servico(text,numeric,text) does not exist", 04/12). Põe coluna e gatilhos em commissions e um gatilho
+  // em service_order_services (serviço com comissão viva não sai), que nenhum teste da agenda exercita (nenhum lança comissão por
+  // serviço nem apaga serviço com comissão). Não recria função da agenda (procurado em 04/12).
+  '20270305100000_comissao_por_servico.sql',
+  // A revisão dela (mesma sessão; na main desde 04/12, 88e0b712) recria servicos_do_prestador, apagar_servico_prestador,
+  // registrar_comissao_servico e resumo_comissao_comissionado — todas da comissão, que vêm de fora da bancada (parava em
+  // "function public.servicos_do_prestador(uuid,uuid) does not exist", 04/12). Não recria função da agenda (procurado em 04/12).
+  '20270305110000_comissao_por_servico_revisao.sql',
+  // Restaurar mantém a garantia (item cancelado, 04/12): recria só private.historico_aplicar_insert (schema private, fora da bancada;
+  // a guarda de md5 parava em "function private.historico_aplicar_insert(text,jsonb) does not exist"). Não recria função da agenda.
+  '20270307100000_restaurar_mantem_garantia.sql',
+  // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
+  // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
 
 /**
@@ -271,20 +284,34 @@ export const FORA_DA_BANCADA = new Set([
  *     usa para deixar cancelar a agrupada), que agenda_fase7a_revisao.sql e agenda_posmerge_agrupar.sql cobrem. O calço cria a vitrine public.service_order_itens_cancelados
  *     (a tabela e o índice, como estão no arquivo; ela não aponta para o private) e roda os dois CREATE OR REPLACE do arquivo, sem a
  *     guarda de md5 (que lê pg_get_functiondef de funções private). Assim os dois testes rodam com os corpos NOVOS (vitrine vazia).
+ *   · Item cancelado, F2 "a porta, desligada" (mesmo ramo, 04/12): cria as funções da porta (private e public) e recria documento_restaurar,
+ *     private.historico_retrato_legivel/audit_log_carimbar/os_recebiveis_redistribuir, os/orcamentos_para_agrupar e os dois desagrupar
+ *     (schema private). Das que a bancada cobre, recria só _desagrupar_os_desfazer: a recusa da F1 passa a ler o helper único
+ *     private._agrupado_cancelado_depois (o mesmo select, agora num lugar). O calço cria o schema private (vazio na bancada; nenhum teste
+ *     da agenda o olha, procurado em 04/12), o helper (lê só a vitrine pública) e o CREATE OR REPLACE do desagrupar, sem a guarda de md5.
  */
+const pedacoDe = (sql, quem) => (inicio, fim, nome) => {
+  const i = sql.indexOf(inicio);
+  const j = i < 0 ? -1 : sql.indexOf(fim, i);
+  if (i < 0 || j < 0) throw new Error(`calço ${quem}: não achei ${nome} no arquivo`);
+  return sql.slice(i, j + fim.length);
+};
 export const CALCOS_DA_BANCADA = {
   '20270304120000_item_cancelado_f1_banco.sql': (sql) => {
-    const pedaco = (inicio, fim, nome) => {
-      const i = sql.indexOf(inicio);
-      const j = i < 0 ? -1 : sql.indexOf(fim, i);
-      if (i < 0 || j < 0) throw new Error(`calço da F1 do item cancelado: não achei ${nome} no arquivo`);
-      return sql.slice(i, j + fim.length);
-    };
+    const pedaco = pedacoDe(sql, 'da F1 do item cancelado');
     return [
       pedaco('create table if not exists public.service_order_itens_cancelados (', '\n);', 'a vitrine'),
       pedaco('create index if not exists itens_cancelados_por_os', ';', 'o índice da vitrine'),
       pedaco('CREATE OR REPLACE FUNCTION public._agenda_gestor_perguntas_da_revisao(', '$function$\n;', '_agenda_gestor_perguntas_da_revisao'),
       pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n;', '_desagrupar_os_desfazer'),
+    ].join('\n');
+  },
+  '20270306190000_item_cancelado_f2_porta.sql': (sql) => {
+    const pedaco = pedacoDe(sql, 'da F2 do item cancelado');
+    return [
+      'create schema if not exists private;',
+      pedaco('create or replace function private._agrupado_cancelado_depois(', '$function$;', 'o helper _agrupado_cancelado_depois'),
+      pedaco('CREATE OR REPLACE FUNCTION public._desagrupar_os_desfazer(', '$function$\n\n;', '_desagrupar_os_desfazer'),
     ].join('\n');
   },
 };

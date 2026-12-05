@@ -2,12 +2,17 @@
 // erro de hook depois de return, que tsc e build não pegam) e o lançamento manda a linha certa ao banco.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { FolhaComissao } from '@/lib/conferencia-comissao';
+import { nomeDoMes, somarMes } from '@/lib/diarias';
+import { hojeLocal } from '@/lib/dia';
 
 const ctrl = vi.hoisted(() => ({
   carregando: true,
   folha: null as unknown,
   lancados: [] as Array<Record<string, unknown>>,
+  impressas: [] as unknown[][],
+  buscas: [] as string[],
 }));
 
 vi.mock('@/hooks/use-payees', () => ({
@@ -24,7 +29,21 @@ vi.mock('@/hooks/use-conferencia-comissao', async () => {
   const { useState } = await import('react');
   return {
     lerResumo: vi.fn(),
-    useDocumentosDaConferencia: () => { useState(0); return { gerando: null, folhaEmPdf: vi.fn(), resumoEmPdf: vi.fn() }; },
+    useDocumentosDaConferencia: () => {
+      useState(0);
+      return { gerando: null, folhaEmPdf: (...a: unknown[]) => { ctrl.impressas.push(a); }, resumoEmPdf: vi.fn() };
+    },
+    useBuscaDeOsParaFolha: (termo: string, ativa: boolean) => {
+      useState(0);
+      if (ativa) ctrl.buscas.push(termo);
+      return {
+        data: ativa ? [
+          { os_id: 'e', numero: 'OS-00140', cliente: 'Jorge', barco: 'Lancha Azul', status: 'in_progress', concluida_em: null, aberta_em: '2026-11-15' },
+          { os_id: 'f', numero: 'OS-00101', cliente: 'Robson', barco: null, status: 'completed', concluida_em: '2026-10-28', aberta_em: '2026-10-01' },
+        ] : undefined,
+        isLoading: false, error: null,
+      };
+    },
     useFolhaComissao: () => { useState(0); return { data: ctrl.carregando ? undefined : ctrl.folha, isLoading: ctrl.carregando, error: null }; },
     useLancarComissaoDoServico: () => ({ isPending: false, mutate: (p: Record<string, unknown>) => ctrl.lancados.push(p) }),
     useApagarComissaoDoServico: () => ({ isPending: false, mutate: vi.fn() }),
@@ -56,11 +75,51 @@ beforeEach(() => {
   ctrl.carregando = true;
   ctrl.folha = FOLHA;
   ctrl.lancados = [];
+  ctrl.impressas = [];
+  ctrl.buscas = [];
 });
 
 describe('ConferenciaDeComissao', () => {
+  it('incluir OS e linhas em branco: fechado não busca; incluída vira etiqueta e vai junto na impressão', () => {
+    const mes = somarMes(hojeLocal().slice(0, 7), -1);
+    render(<MemoryRouter initialEntries={[`/x?mes=${mes}&quem=p1`]}><ConferenciaDeComissao /></MemoryRouter>);
+    expect(ctrl.buscas).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /Incluir OS ou linhas em branco/ }));
+    const lista = screen.getByRole('list', { name: 'OS para incluir' });
+    expect(lista.textContent).toContain('OS-00140 · Jorge – Lancha Azul');
+    expect(lista.textContent).toContain('em andamento');
+    expect(lista.textContent).toContain('concluída em 28/10/2026');
+    fireEvent.click(screen.getByRole('button', { name: /OS-00140/ }));
+    expect(screen.getByRole('list', { name: 'OS incluídas' }).textContent).toContain('OS-00140');
+    expect((screen.getByRole('button', { name: /OS-00140.*incluída/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Linhas em branco no fim'), { target: { value: '50' } });
+    expect((screen.getByLabelText('Linhas em branco no fim') as HTMLInputElement).value).toBe('20');
+    fireEvent.click(screen.getByRole('button', { name: /Imprimir folha/ }));
+    expect(ctrl.impressas).toHaveLength(1);
+    expect(ctrl.impressas[0][0]).toBe('p1');
+    expect(ctrl.impressas[0][3]).toEqual({ osIds: ['e'], linhasEmBranco: 20 });
+    // tirar a etiqueta
+    fireEvent.click(screen.getByRole('button', { name: 'Tirar OS-00140' }));
+    expect(screen.queryByRole('list', { name: 'OS incluídas' })).toBeNull();
+  });
+
+  it('vindo do botão Comissão da OS: abre no mês da saída e no responsável', () => {
+    const mes = somarMes(hojeLocal().slice(0, 7), -1);
+    render(<MemoryRouter initialEntries={[`/v2/financial/payables/comissoes?os=OS-00129&mes=${mes}&quem=p1`]}><ConferenciaDeComissao /></MemoryRouter>);
+    expect(screen.getByRole('combobox', { name: 'Comissionado' }).textContent).toContain('Alex Gonçalves');
+    expect(screen.getByRole('combobox', { name: 'Mês da conclusão' }).textContent).toContain(nomeDoMes(mes));
+    expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('responsável que não recebe comissão (fornecedor) ou mês fora da lista não ficam escolhidos', () => {
+    render(<MemoryRouter initialEntries={['/v2/financial/payables/comissoes?mes=1999-01&quem=f1']}><ConferenciaDeComissao /></MemoryRouter>);
+    expect(screen.getByRole('combobox', { name: 'Comissionado' }).textContent).not.toContain('Loja de Tintas');
+    expect(screen.getByRole('combobox', { name: 'Mês da conclusão' }).textContent).toContain(nomeDoMes(hojeLocal().slice(0, 7)));
+    expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('abre com os botões travados até escolher o comissionado', () => {
-    render(<ConferenciaDeComissao />);
+    render(<MemoryRouter><ConferenciaDeComissao /></MemoryRouter>);
     expect(screen.getByText('Folha de comissão do técnico')).toBeTruthy();
     expect((screen.getByRole('button', { name: /Imprimir folha/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Lançar comissões/ }) as HTMLButtonElement).disabled).toBe(true);

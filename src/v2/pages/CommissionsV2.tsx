@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2, Download } from 'lucide-react';
 import { toast } from 'sonner';
@@ -55,7 +56,9 @@ const rotuloDoPct = (c: CommissionRow) => `${c.percentage}% ${BASE_DO_PCT[c.base
 export function PainelDeComissoes() {
   const { formatCurrency, formatDate } = useI18n();
   const qc = useQueryClient();
-  const [searchTerm, setSearchTerm] = useState('');
+  // Vindo do botão Comissão da OS (?os=OS-00129): a lista já abre filtrada por ela.
+  const [params] = useSearchParams();
+  const [searchTerm, setSearchTerm] = useState(() => params.get('os') ?? '');
   const [statusFilter, setStatusFilter] = useState('all');
   const [sort, setSort] = useState<SortState>({ key: 'created_at', dir: 'desc' });
 

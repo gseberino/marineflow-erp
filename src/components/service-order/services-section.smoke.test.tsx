@@ -38,6 +38,8 @@ vi.mock('@/hooks/use-service-systems', async (orig) => ({
 }));
 
 vi.mock('@/components/ServiceTimer', () => ({ ServiceTimer: () => <span>timer</span> }));
+// Item cancelado F4: as seções leem o interruptor em app_settings; sem rede no teste (ausente = desligado).
+vi.mock('@/hooks/use-app-settings', () => ({ useAppSettings: () => ({ data: {} }) }));
 
 const noop = () => {};
 

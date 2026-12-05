@@ -7,9 +7,9 @@
 -- INSERT (os helpers fazem igual); o H1 apaga outro item na mesma transação depois do cancelar e espera 'delete'.
 --
 --   P1  anon: nada na tabela inteira; SELECT só nas 15 colunas públicas (nunca motivo, cancelado_por, cancelado_via,
---       product_id, service_id)
+--       product_id, service_id); nenhuma escrita por coluna, nem nas internas (F2 8c)
 --   P2  authenticated: SELECT sim; INSERT/UPDATE/DELETE não (escrita só pela porta); service_role: só SELECT (nem TRUNCATE nem MAINTAIN)
---   P3  retrato privado fechado: anon e authenticated sem nada; RLS ligada
+--   P3  retrato privado fechado: anon e authenticated sem nada (tabela e coluna, leitura e escrita — F2 8c); RLS ligada
 --   P4  funções novas: sem EXECUTE para public/anon/authenticated; security definer e search_path vazio
 --   P5  as 12 funções recriadas continuam sem EXECUTE para anon (create or replace manteve a ACL)
 --   P6  estrutura: trg_aa_item_cancelado_nao_volta BEFORE INSERT OR UPDATE OF id nas duas tabelas vivas (e antes do
@@ -21,21 +21,24 @@
 --   G1  INSERT na vitrine fora da porta: 42501
 --   G2  UPDATE de outra coluna (mesmo com a porta): 23514
 --   G3  UPDATE do motivo fora da porta: 42501; pela porta: muda
---   G4  DELETE fora da porta: 42501 (e a linha fica)
+--   G4  DELETE fora da porta: 42501 (e a linha fica); também de dentro de um gatilho (pg_trigger_depth() > 1) com a OS viva
+--       (só a cascata da OS apagada passa) — F2 8c
 --   G5  INSERT na tabela viva de um id que está na vitrine (serviço e peça): 23505 com a frase do Reativar; o nome do
 --       item só vai na frase para quem está logado (auth.uid())
 --   G6  historico_aplicar_insert de um id cancelado: "está cancelado: use Reativar" e nada entra
 --   G7  CHECKs: motivo curto, peça sem produto, tipo fora da lista
 --   G8  a OS apagada leva a vitrine e o retrato em cascata, sem erro (como postgres e como service_role)
 --   G9  UPDATE que troca o id de uma linha viva por um id da vitrine (serviço e peça): 23505; UPDATE comum passa
---   G10 anon sem token, INSERT com o id cancelado: o gatilho sai logo para o anon e a RLS recusa (42501) com a MESMA frase
---       de um id qualquer (o anon não descobre se o id está cancelado nem o nome); o GRANT de INSERT existe (é a RLS)
---   G11 a saída do anon não abre caminho: nenhuma função definer que o anon executa escreve nas tabelas de item, e
---       nenhuma policy deixa o anon escrever nelas (lista congelada vazia)
+--   G10 anon sem token, INSERT com o id cancelado: o gatilho sai logo para o anon e a recusa (42501, do GRANT ou da RLS) é a
+--       MESMA frase de um id qualquer (o anon não descobre se o id está cancelado nem o nome) — F2 8c: não exige o GRANT
+--   G11 a saída do anon não abre caminho: nenhuma função definer que o anon executa escreve nas tabelas de item (nem por
+--       SQL dinâmico: %I, historico_aplicar_insert/update, documento_restaurar, a porta), e nenhuma policy deixa o anon
+--       escrever nelas (lista congelada vazia) — F2 8c
 --   G12 a trava advisory do gatilho (hashtextextended('item_cancelado:' || id, 0)): INSERT trava o id; UPDATE que troca o
 --       id trava o novo; UPDATE comum não trava; o anon não trava
 --   W1  garantia: INSERT comum recalcula (hoje + meses); com marineflow.reinsercao a data guardada fica
 --   W2  reativar (aplicar_insert pela porta) devolve a linha com a garantia guardada, não "hoje + meses"
+--   W3  restaurar comum (sem a porta) de item apagado também mantém a garantia; sem data guardada = hoje + meses
 --   H1  historico_registrar: DELETE pela porta vira 'cancel'; DELETE sem a chave continua 'delete'; com a chave ligada,
 --       outra tabela auditada da OS (service_order_steps) continua 'delete'/'insert' (cancel/reopen só nas de item)
 --   H2  INSERT pela porta (reativar) vira 'reopen'; INSERT sem a chave continua 'insert'
@@ -269,6 +272,9 @@ begin
   end loop;
   foreach v_c in array v_internas loop
     if has_column_privilege('anon', v_t, v_c, 'select') then v_falhas := v_falhas || ' anon lê ' || v_c; end if;
+    if has_column_privilege('anon', v_t, v_c, 'update') or has_column_privilege('anon', v_t, v_c, 'insert') then
+      v_falhas := v_falhas || ' anon escreve ' || v_c;
+    end if;
   end loop;
   -- toda coluna da tabela está numa das duas listas (coluna nova tem de ser decidida aqui)
   select v_falhas || coalesce(' coluna sem decisão: ' || string_agg(a.attname, ','), '') into v_falhas
@@ -293,8 +299,20 @@ begin
   end loop;
   insert into _resultado values ('P2 authenticated e service_role: só SELECT (nem TRUNCATE)', v_falhas = '', coalesce(nullif(v_falhas, ''), 'ok'));
 
-  insert into _resultado values ('P3 retrato privado fechado (anon e authenticated) e com RLS',
+  insert into _resultado values ('P3 retrato privado fechado (anon e authenticated; tabela e coluna; leitura e escrita) e com RLS',
     not has_table_privilege('anon', 'private.itens_cancelados_retrato', 'select')
+    and not has_table_privilege('anon', 'private.itens_cancelados_retrato', 'insert')
+    and not has_table_privilege('anon', 'private.itens_cancelados_retrato', 'update')
+    and not has_table_privilege('anon', 'private.itens_cancelados_retrato', 'delete')
+    and not exists (select 1 from information_schema.column_privileges
+                     where table_schema = 'private' and table_name = 'itens_cancelados_retrato'
+                       and grantee in ('anon', 'authenticated', 'PUBLIC'))
+    and not exists (select 1 from pg_attribute a
+                     where a.attrelid = 'private.itens_cancelados_retrato'::regclass and a.attnum > 0 and not a.attisdropped
+                       and (has_column_privilege('anon', a.attrelid, a.attnum, 'select')
+                            or has_column_privilege('anon', a.attrelid, a.attnum, 'update')
+                            or has_column_privilege('authenticated', a.attrelid, a.attnum, 'select')
+                            or has_column_privilege('authenticated', a.attrelid, a.attnum, 'update')))
     and not has_table_privilege('authenticated', 'private.itens_cancelados_retrato', 'select')
     and not has_table_privilege('authenticated', 'private.itens_cancelados_retrato', 'insert')
     and not has_table_privilege('authenticated', 'private.itens_cancelados_retrato', 'update')
@@ -428,10 +446,20 @@ begin
     v_e like '42501%' and (select motivo from public.service_order_itens_cancelados where id = v_s) = 'achou caro',
     coalesce(v_e, 'mudou fora da porta'));
 
-  -- G4
+  -- G4 (e F2 8c: o mesmo DELETE de dentro de um gatilho, pg_trigger_depth() > 1, com a OS viva)
   v_e := pg_temp._erro_sql(format('delete from public.service_order_itens_cancelados where id = %L', v_s));
-  insert into _resultado values ('G4 DELETE fora da porta: 42501 e a linha fica',
-    v_e like '42501%' and exists (select 1 from public.service_order_itens_cancelados where id = v_s), coalesce(v_e, 'apagou'));
+  create temp table _g4_gatilho (id uuid) on commit drop;
+  create function pg_temp._g4_apaga() returns trigger language plpgsql as $g$
+  begin
+    delete from public.service_order_itens_cancelados where id = new.id;
+    return new;
+  end $g$;
+  create trigger g4_apaga after insert on _g4_gatilho for each row execute function pg_temp._g4_apaga();
+  v_e2 := pg_temp._erro_sql(format('insert into _g4_gatilho values (%L)', v_s));
+  insert into _resultado values ('G4 DELETE fora da porta: 42501 e a linha fica (direto e de dentro de um gatilho com a OS viva)',
+    v_e like '42501%' and v_e2 like '42501%'
+    and exists (select 1 from public.service_order_itens_cancelados where id = v_s),
+    coalesce(v_e, 'apagou') || ' | gatilho: ' || coalesce(v_e2, 'apagou'));
 
   -- G5
   v_e := pg_temp._erro_sql(format($q$insert into public.service_order_services (id, service_order_id, name_snapshot, quantity,
@@ -492,9 +520,8 @@ begin
   end;
   reset role;
   perform set_config('request.jwt.claims', '', true);
-  insert into _resultado values ('G10 anon com o id cancelado: 42501 da RLS, a mesma frase de um id qualquer (sem o nome, sem "cancelado")',
-    has_table_privilege('anon', 'public.service_order_services', 'insert')   -- o GRANT deixa: quem recusa é a RLS
-    and v_e like '42501 new row violates row-level security policy for table "service_order_services"%'
+  insert into _resultado values ('G10 anon com o id cancelado: 42501, a mesma frase de um id qualquer (sem o nome, sem "cancelado")',
+    v_e like '42501%'   -- do GRANT ou da RLS: tanto faz, desde que igual para os dois ids
     and v_e = v_e2 and v_e not like '%cancelado%' and v_e not like '%recusou%',
     v_e || ' | id qualquer: ' || v_e2);
 
@@ -545,7 +572,10 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where p.prosecdef and n.nspname not like 'pg\_%' and n.nspname <> 'information_schema'
      and has_function_privilege('anon', p.oid, 'execute')
-     and p.prosrc ~* '(insert\s+into|update|delete\s+from|merge\s+into)\s+(public\.)?service_order_(services|parts)\M';
+     and (p.prosrc ~* '(insert\s+into|update|delete\s+from|merge\s+into)\s+(public\.)?service_order_(services|parts)\M'
+          -- F2 8c: SQL dinâmico que pode escrever nelas (tabela por %I, os aplicadores do histórico, o restaurar e a porta)
+          or p.prosrc ~* '(insert\s+into|update|delete\s+from|merge\s+into)\s+(public\.)?%I'
+          or p.prosrc ~* 'historico_aplicar_(insert|update)|documento_restaurar|os_item_(cancelar|reativar|apagar_cancelado)|_os_item_(cancelar|reativar)_um');
   select string_agg(tablename || '.' || policyname || ' ' || cmd, ', ') into v_pol
     from pg_policies
    where schemaname = 'public' and tablename in ('service_order_services', 'service_order_parts')
@@ -627,6 +657,63 @@ begin
     format('aplicar=%s data=%s chave depois=%s', coalesce(v_res, 'ok'), v_d3, coalesce(current_setting('marineflow.reinsercao', true), '')));
 exception when others then
   insert into _resultado values ('W', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- W3 restaurar comum (sem a porta) de item apagado mantém a garantia guardada (decisão do dono 04/12/2026); linha guardada
+-- sem data recebe "hoje + meses"; a chave marineflow.reinsercao volta ao valor de antes
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_s uuid;
+  v_p uuid;
+  v_n uuid;
+  l_s jsonb;
+  l_p jsonb;
+  l_n jsonb;
+  r_s text;
+  r_p text;
+  r_n text;
+  d_s date;
+  d_p date;
+  d_n date;
+  v_k text;
+begin
+  insert into public.service_order_services (service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total, warranty_months)
+  values (v_os, 'Serviço apagado e restaurado', 1, 10, 10, 6) returning id into v_s;
+  update public.service_order_services set warranty_expires_at = date '2025-03-01' where id = v_s;
+  select to_jsonb(s) into l_s from public.service_order_services s where s.id = v_s;
+
+  v_p := pg_temp._peca(v_os, 1, 10);
+  update public.service_order_parts set warranty_months = 3 where id = v_p;
+  update public.service_order_parts set warranty_expires_at = date '2025-04-10' where id = v_p;
+  select to_jsonb(p) into l_p from public.service_order_parts p where p.id = v_p;
+
+  insert into public.service_order_services (service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total, warranty_months)
+  values (v_os, 'Serviço antigo sem data', 1, 10, 10, 6) returning id into v_n;
+  select to_jsonb(s) - 'warranty_expires_at' into l_n from public.service_order_services s where s.id = v_n;
+
+  delete from public.service_order_services where id in (v_s, v_n);
+  delete from public.service_order_parts where id = v_p;
+
+  perform set_config('marineflow.item_porta', '', true);
+  perform set_config('marineflow.reinsercao', 'valor-de-antes', true);
+  r_s := private.historico_aplicar_insert('service_order_services', l_s);
+  r_p := private.historico_aplicar_insert('service_order_parts', l_p);
+  r_n := private.historico_aplicar_insert('service_order_services', l_n);
+  v_k := current_setting('marineflow.reinsercao', true);
+  perform set_config('marineflow.reinsercao', '', true);
+
+  select warranty_expires_at into d_s from public.service_order_services where id = v_s;
+  select warranty_expires_at into d_p from public.service_order_parts where id = v_p;
+  select warranty_expires_at into d_n from public.service_order_services where id = v_n;
+  insert into _resultado values ('W3 restaurar comum de item apagado mantém a garantia; sem data = hoje + meses; chave volta',
+    r_s is null and r_p is null and r_n is null
+    and d_s = date '2025-03-01' and d_p = date '2025-04-10' and d_n = (current_date + interval '6 months')::date
+    and v_k = 'valor-de-antes',
+    format('serviço %s=%s | peça %s=%s | sem data %s=%s | chave=%s', coalesce(r_s, 'ok'), d_s, coalesce(r_p, 'ok'), d_p,
+           coalesce(r_n, 'ok'), d_n, v_k));
+exception when others then
+  insert into _resultado values ('W3', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ H histórico ═════════════════════════════════════════════════════════════════════════════════════════

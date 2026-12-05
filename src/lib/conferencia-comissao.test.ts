@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  codigoDaLinha, montarFolhaConferenciaHtml, observacaoDaLinha, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
-  type FolhaComissao, type ResumoComissao,
+  codigoDaLinha, linkDaComissaoDaOs, mesEmBrasilia, montarFolhaConferenciaHtml, observacaoDaLinha, montarResumoComissaoHtml, nomeDoArquivoDaFolha, percentual, totaisDaFolha,
+  type FolhaComissao, type OsIncluida, type ResumoComissao,
 } from './conferencia-comissao';
 import { FAIXAS_DA_OPEN_SANS_DO_SERVIDOR } from '../../supabase/functions/_shared/pdf/open-sans-faixas';
 import { caracteresForaDaFonteDoServidor, coresDeTextoClarasDemais } from '../../supabase/functions/_shared/pdf/marca-documento-regras';
@@ -48,6 +48,19 @@ const RESUMO: ResumoComissao = {
 
 const AGORA = new Date('2026-12-04T13:00:00-03:00');
 
+/** Uma OS incluída à mão: em andamento, com o serviço de outro técnico e um dele (folha_comissao_incluidas). */
+const INCLUIDA: OsIncluida = {
+  os_id: 'e', numero: 'OS-00140', cliente: 'Jorge', barco: 'Lancha Azul', status: 'in_progress', concluida_em: null,
+  pagamento_os: 'unpaid', cliente_pagou_em: null,
+  linhas: [
+    { linha_id: 'e1', n: 1, servico: 'Instalação do ar condicionado', base: 1000, responsavel: 'Roberto', teto: 300, outros: 100,
+      dele: null, divisao: [{ nome: 'Roberto', valor: 100 }] },
+    { linha_id: 'e2', n: 2, servico: 'Troca das baterias', base: 500, responsavel: null, teto: 150, outros: 0,
+      dele: { id: 'c9', modo: 'percentual', percentual: 20, valor: 100, descricao: null, situacao: 'aguardando_cliente' }, divisao: [] },
+  ],
+  os_inteira: [],
+};
+
 describe('conferência da comissão por serviço', () => {
   it('observação: a descrição "serviço: o que fez" (revisão 04/12) não repete o serviço no papel', () => {
     expect(observacaoDaLinha('Revisão do quadro', 'Revisão do quadro: trocou os disjuntores')).toBe('trocou os disjuntores');
@@ -60,6 +73,17 @@ describe('conferência da comissão por serviço', () => {
     const html = montarFolhaConferenciaHtml({ folha, empresa: { nome: 'HBR' }, geradoEm: AGORA });
     expect(html).toContain('<div class="sub">Instalou e testou</div>');
     expect(html).not.toContain('lítio: Instalou');
+  });
+
+  it('botão Comissão da OS: lista pela OS, folha no mês da saída em Brasília, responsável só quando é um', () => {
+    expect(mesEmBrasilia('2026-12-01T01:30:00Z')).toBe('2026-11');
+    expect(mesEmBrasilia('2026-12-01T03:30:00Z')).toBe('2026-12');
+    expect(mesEmBrasilia('lixo')).toBeNull();
+    expect(linkDaComissaoDaOs({ numero: 'OS-00129', saidaEm: '2026-11-10T15:00:00Z', responsaveis: ['p1', null, 'p1'] }))
+      .toBe('/v2/financial/payables/comissoes?os=OS-00129&mes=2026-11&quem=p1');
+    expect(linkDaComissaoDaOs({ numero: 'OS-00129', saidaEm: null, responsaveis: ['p1', 'p2'] }))
+      .toBe('/v2/financial/payables/comissoes?os=OS-00129');
+    expect(linkDaComissaoDaOs({ numero: null, saidaEm: null, responsaveis: [] })).toBe('/v2/financial/payables/comissoes');
   });
 
   it('código da linha e percentual', () => {
@@ -95,6 +119,37 @@ describe('conferência da comissão por serviço', () => {
     expect(html).toContain('Uso interno');
   });
 
+  it('OS incluída à mão: seção própria, em andamento, todos os serviços, fora dos totais; a do período não repete', () => {
+    const html = montarFolhaConferenciaHtml({
+      folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA,
+      incluidas: [INCLUIDA, { ...INCLUIDA, os_id: 'a', numero: 'OS-00129', status: 'completed', concluida_em: '2026-11-10' }],
+    });
+    expect(html).toContain('Incluídas à mão');
+    expect(html).toContain('OS-00140 · Jorge – Lancha Azul');
+    expect(html).toContain('em andamento');
+    expect(html).toContain('OS-00140 · 1');
+    expect(html).toContain('Instalação do ar condicionado');
+    expect(html).toContain('sobra do teto: R$ 200,00');
+    expect(html).toContain('OS-00140 · 2');
+    // a OS-00129 já está no período: não aparece duas vezes
+    expect(html.match(/OS-00129 · 1/g)).toHaveLength(1);
+    // os totais continuam os do mês (o lançado da incluída não soma)
+    expect(html).toContain('lançado (1 de 2 serviços)');
+    expect(html.indexOf('Incluídas à mão')).toBeGreaterThan(html.indexOf('OS-00131'));
+  });
+
+  it('linhas em branco no fim: quantas pedir, no máximo 20; zero não põe a seção', () => {
+    const contar = (n: number) => (montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA, linhasEmBranco: n })
+      .match(/class="branco livre"/g) ?? []).length;
+    expect(contar(5)).toBe(5);
+    expect(contar(99)).toBe(20);
+    expect(contar(0)).toBe(0);
+    expect(contar(-3)).toBe(0);
+    expect(montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA, linhasEmBranco: 3 }))
+      .toContain('Serviços fora do sistema');
+    expect(montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA })).not.toContain('Serviços fora do sistema');
+  });
+
   it('sem OS no período diz isso, sem tabela vazia', () => {
     const html = montarFolhaConferenciaHtml({ folha: { ...FOLHA, os: [], saldo_conta: null }, empresa: { nome: 'HBR' }, geradoEm: AGORA });
     expect(html).toContain('Nenhuma OS concluída no período');
@@ -114,6 +169,7 @@ describe('conferência da comissão por serviço', () => {
   it('regras da marca: nenhuma cor de texto clara demais e nenhum caractere fora da fonte do servidor', () => {
     for (const html of [
       montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA }),
+      montarFolhaConferenciaHtml({ folha: FOLHA, empresa: { nome: 'HBR' }, geradoEm: AGORA, incluidas: [INCLUIDA], linhasEmBranco: 4 }),
       montarResumoComissaoHtml({ resumo: RESUMO, empresa: { nome: 'HBR' }, geradoEm: AGORA }),
     ]) {
       expect(coresDeTextoClarasDemais(html)).toEqual([]);

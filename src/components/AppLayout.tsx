@@ -10,7 +10,7 @@ import {
   DollarSign, BarChart3, Settings, ChevronLeft, ChevronRight, Menu, TrendingUp,
   Warehouse, Building2, Wrench, History, LogOut, CalendarDays, MessageCircle,
   Database, ChevronDown, Rocket, ShoppingCart, FileDown, Target, CheckCircle2, Bell, CalendarClock, Truck, Camera, FileText, Bot, Boxes, LayoutGrid, ListChecks,
-  Sparkles, ArrowLeftRight, TrendingDown, Wallet, Wand2, Landmark, Receipt, HardHat
+  Sparkles, ArrowLeftRight, TrendingDown, Wallet, Wand2, Landmark, Receipt, HardHat, HandCoins
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -271,6 +271,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
         { label: 'Conciliação', icon: ArrowLeftRight, path: '/v2/financial/reconciliation', roles: ['admin', 'financial'] },
         { label: 'Contas a Receber', icon: TrendingUp, path: '/v2/receivables', roles: ['admin', 'financial'] },
         { label: 'Contas a Pagar', icon: TrendingDown, path: '/v2/financial/payables', roles: ['admin', 'financial'] },
+        // Comissões voltou ao menu em 04/12/2026, pedido do dono ("deixa no menu"): ele não achava a Folha de comissão
+        // do técnico. Continua sendo a aba de Contas a Pagar; o item só leva direto a ela (o mais específico acende).
+        { label: 'Comissões', icon: HandCoins, path: '/v2/financial/payables/comissoes', roles: ['admin', 'financial'] },
         // Despesas (26/09/2026): o que JÁ saiu e em que categoria entrou. Contas a Pagar é o que
         // ainda se deve; faltava um lugar para o dono ver para onde foi o dinheiro.
         { label: 'Despesas', icon: Receipt, path: '/v2/financial/despesas', roles: ['admin', 'financial'] },

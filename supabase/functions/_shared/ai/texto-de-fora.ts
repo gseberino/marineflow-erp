@@ -117,6 +117,7 @@ export const SOBEM_PARA_SIM: ReadonlySet<string> = new Set([
   "update_product",
   "update_service", // o preço do serviço do catálogo (o par de update_product; a especificação citava só o do produto)
   "set_quote_supplier_terms",
+  "cancelar_item_do_orcamento", // item cancelado, F5: mexe no preço do documento (total, contas); já pede o sim, ganha o motivo
 ]);
 
 /** Memória: o que o assistente passa a "saber" em todo turno. Depois de ler texto de fora, pede o "sim" com PIN. */

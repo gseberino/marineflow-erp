@@ -38,6 +38,9 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
   criar_regra_financeira: ["valor_de_busca", "reconhecer_por"],
   // OS: a OS (e, no item, o serviço)
   cancel_service_order: ["service_order_id"],
+  // item cancelado, F5 (04/12/2026): a OS. Um pedido novo na mesma OS substitui o cartão (o prompt manda chamar com TODOS os itens)
+  // Revisão da F5: cancelar e reativar são assuntos diferentes (um não derruba o cartão do outro); reativar ausente = false.
+  cancelar_item_do_orcamento: ["service_order_id", "reativar"],
   // Retorno F5 (P11.3): o orçamento e o motivo ("não, foi preço" corrige o pedido de marcar perdido)
   update_quote_status: ["id", "quote_status", "motivo_perda"],
   reopen_service_order: ["service_order_id"],
@@ -53,7 +56,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
   registrar_diaria: ["freelancer", "data", "data_ate", "dias"],
   registrar_pagamento_freelancer: ["freelancer", "data"],
   registrar_servico_prestador: ["prestador", "os"],
-  lancar_comissao_servico: ["comissionado", "os", "servico"],
+  // 04/12/2026: a OS também vem pelo cliente, e o lote inteiro é um assunto (o lote corrigido substitui o anterior)
+  lancar_comissao_servico: ["comissionado", "os", "cliente", "servico", "lancamentos"],
   enviar_folha_comissao: ["comissionado", "documento", "para", "mes"],
   // a via do técnico (13/11/2026): outra OS ou outras pessoas = outro pedido
   enviar_via_do_tecnico: ["documento", "para"],
@@ -71,6 +75,8 @@ export const ASSUNTO_DAS_ACOES: Readonly<Record<string, readonly string[]>> = {
 };
 
 function valorDoAssunto(campo: string, v: unknown): string | null {
+  // reativar (item cancelado, F5): só o "sim" conta; ausente, false e "false" são o mesmo pedido (cancelar)
+  if (campo === "reativar") return v === true || /^(true|sim)$/i.test(String(v ?? "").trim()) ? "true" : null;
   if (v == null || v === "") return null;
   if (typeof v === "object") return JSON.stringify(v);
   const texto = String(v).trim().toLowerCase();
