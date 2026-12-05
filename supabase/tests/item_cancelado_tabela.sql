@@ -38,6 +38,7 @@
 --       id trava o novo; UPDATE comum não trava; o anon não trava
 --   W1  garantia: INSERT comum recalcula (hoje + meses); com marineflow.reinsercao a data guardada fica
 --   W2  reativar (aplicar_insert pela porta) devolve a linha com a garantia guardada, não "hoje + meses"
+--   W3  restaurar comum (sem a porta) de item apagado também mantém a garantia; sem data guardada = hoje + meses
 --   H1  historico_registrar: DELETE pela porta vira 'cancel'; DELETE sem a chave continua 'delete'; com a chave ligada,
 --       outra tabela auditada da OS (service_order_steps) continua 'delete'/'insert' (cancel/reopen só nas de item)
 --   H2  INSERT pela porta (reativar) vira 'reopen'; INSERT sem a chave continua 'insert'
@@ -656,6 +657,63 @@ begin
     format('aplicar=%s data=%s chave depois=%s', coalesce(v_res, 'ok'), v_d3, coalesce(current_setting('marineflow.reinsercao', true), '')));
 exception when others then
   insert into _resultado values ('W', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
+end $$;
+
+-- W3 restaurar comum (sem a porta) de item apagado mantém a garantia guardada (decisão do dono 04/12/2026); linha guardada
+-- sem data recebe "hoje + meses"; a chave marineflow.reinsercao volta ao valor de antes
+do $$
+declare
+  v_os uuid := pg_temp._os();
+  v_s uuid;
+  v_p uuid;
+  v_n uuid;
+  l_s jsonb;
+  l_p jsonb;
+  l_n jsonb;
+  r_s text;
+  r_p text;
+  r_n text;
+  d_s date;
+  d_p date;
+  d_n date;
+  v_k text;
+begin
+  insert into public.service_order_services (service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total, warranty_months)
+  values (v_os, 'Serviço apagado e restaurado', 1, 10, 10, 6) returning id into v_s;
+  update public.service_order_services set warranty_expires_at = date '2025-03-01' where id = v_s;
+  select to_jsonb(s) into l_s from public.service_order_services s where s.id = v_s;
+
+  v_p := pg_temp._peca(v_os, 1, 10);
+  update public.service_order_parts set warranty_months = 3 where id = v_p;
+  update public.service_order_parts set warranty_expires_at = date '2025-04-10' where id = v_p;
+  select to_jsonb(p) into l_p from public.service_order_parts p where p.id = v_p;
+
+  insert into public.service_order_services (service_order_id, name_snapshot, quantity, unit_price_snapshot, line_total, warranty_months)
+  values (v_os, 'Serviço antigo sem data', 1, 10, 10, 6) returning id into v_n;
+  select to_jsonb(s) - 'warranty_expires_at' into l_n from public.service_order_services s where s.id = v_n;
+
+  delete from public.service_order_services where id in (v_s, v_n);
+  delete from public.service_order_parts where id = v_p;
+
+  perform set_config('marineflow.item_porta', '', true);
+  perform set_config('marineflow.reinsercao', 'valor-de-antes', true);
+  r_s := private.historico_aplicar_insert('service_order_services', l_s);
+  r_p := private.historico_aplicar_insert('service_order_parts', l_p);
+  r_n := private.historico_aplicar_insert('service_order_services', l_n);
+  v_k := current_setting('marineflow.reinsercao', true);
+  perform set_config('marineflow.reinsercao', '', true);
+
+  select warranty_expires_at into d_s from public.service_order_services where id = v_s;
+  select warranty_expires_at into d_p from public.service_order_parts where id = v_p;
+  select warranty_expires_at into d_n from public.service_order_services where id = v_n;
+  insert into _resultado values ('W3 restaurar comum de item apagado mantém a garantia; sem data = hoje + meses; chave volta',
+    r_s is null and r_p is null and r_n is null
+    and d_s = date '2025-03-01' and d_p = date '2025-04-10' and d_n = (current_date + interval '6 months')::date
+    and v_k = 'valor-de-antes',
+    format('serviço %s=%s | peça %s=%s | sem data %s=%s | chave=%s', coalesce(r_s, 'ok'), d_s, coalesce(r_p, 'ok'), d_p,
+           coalesce(r_n, 'ok'), d_n, v_k));
+exception when others then
+  insert into _resultado values ('W3', false, 'erro: ' || sqlstate || ' ' || sqlerrm);
 end $$;
 
 -- ═══ H histórico ═════════════════════════════════════════════════════════════════════════════════════════
