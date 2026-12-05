@@ -94,6 +94,8 @@ import { parceiroSoPelaPendencia } from "./parceiro.ts";
 import { agendaProducaoTools } from "./agenda-producao.ts";
 // Histórico de documentos (16/11/2026): o que mudou, quem mudou, as versões e restaurar (paridade com a linha do tempo da tela).
 import { historicoDocumentoTools } from "./historico-documento.ts";
+// Conexão remota dos equipamentos (Pi do painel Victron), 04/12/2026.
+import { equipamentosRemotosTools } from "./equipamentos-remotos.ts";
 import { cancelarItemTools } from "./cancelar-item.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
@@ -187,6 +189,8 @@ export const allTools: ToolDef[] = [
   ...retornoTools,
   // histórico de documentos (16/11/2026)
   ...historicoDocumentoTools,
+  // conexão remota dos equipamentos (04/12/2026)
+  ...equipamentosRemotosTools,
   ...cancelarItemTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
