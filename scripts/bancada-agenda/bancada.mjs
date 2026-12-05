@@ -266,6 +266,9 @@ export const FORA_DA_BANCADA = new Set([
   // registrar_comissao_servico e resumo_comissao_comissionado — todas da comissão, que vêm de fora da bancada (parava em
   // "function public.servicos_do_prestador(uuid,uuid) does not exist", 04/12). Não recria função da agenda (procurado em 04/12).
   '20270305110000_comissao_por_servico_revisao.sql',
+  // Restaurar mantém a garantia (item cancelado, 04/12): recria só private.historico_aplicar_insert (schema private, fora da bancada;
+  // a guarda de md5 parava em "function private.historico_aplicar_insert(text,jsonb) does not exist"). Não recria função da agenda.
+  '20270307100000_restaurar_mantem_garantia.sql',
   // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
