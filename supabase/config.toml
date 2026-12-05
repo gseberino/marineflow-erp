@@ -181,3 +181,14 @@ verify_jwt = false
 # JWT, e só quando há texto vencido; a própria função confere o segredo (verificarCronSecret).
 [functions.retorno-recibos]
 verify_jwt = false
+
+# Pedido de ajuda do equipamento (04/12/2026): o Raspberry Pi do motorhome chama com
+# Authorization: Bearer <token de 64 hex> do próprio equipamento — não é JWT, então o gateway não
+# pode exigir JWT. A função confere sha256(token) contra equipamentos_de_ajuda (ativo) e responde
+# 401 a todo o resto antes de ler o corpo.
+[functions.pedido-de-ajuda]
+verify_jwt = false
+
+# Agente remoto do Pi (04/12/2026): a chave do equipamento (sha256 em equipamentos_de_ajuda), não JWT.
+[functions.equipamento-remoto]
+verify_jwt = false

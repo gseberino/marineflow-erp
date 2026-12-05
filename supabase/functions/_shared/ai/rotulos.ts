@@ -140,6 +140,10 @@ export const TITULOS_DAS_ACOES_DIRETAS: Record<string, string> = {
 export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   // Retorno F5 (P11.3): o motivo do orçamento perdido (update_quote_status)
   motivo_perda: "Motivo da perda",
+  // Conexão remota dos equipamentos (04/12/2026): pedir_acao_ao_equipamento
+  equipamento: "Equipamento",
+  parametros: "Parâmetros",
+  tempo_limite_s: "Prazo (segundos)",
   // Pacote 1, S3 (24/11/2026): update_client e apply_quote_price passaram a poder virar cartão
   type: "Tipo",
   display_name: "Nome usado",
