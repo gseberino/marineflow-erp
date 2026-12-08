@@ -19,6 +19,9 @@ import { osDoTurno } from "../_shared/agenda/carona.ts";
 import type { Role } from "../_shared/ai/tools/index.ts";
 import { casoAmarradoDaSessao } from "../_shared/ai/tools/registry.ts";
 import { leuTextoDeForaNoJob } from "../_shared/ai/texto-de-fora.ts";
+// Confirmação pela origem (decisão do dono, 08/12/2026): o pedido do dono executa direto; chave para religar o PIN em
+// app_settings.ai_confirmacao_pela_origem (confirmacao-pela-origem.ts).
+import { pedidoDoDonoNoJob } from "../_shared/ai/confirmacao-pela-origem.ts";
 import { ferramentasDoJob } from "../_shared/ai/max/ferramentas-do-job.ts";
 import { responderMcp, type ServidorDoTurno } from "../_shared/ai/max/mcp.ts";
 import { assinanteDoMax, sha256Hex, TIPOS_DO_AGENTE } from "../_shared/ai/max/claude-max.ts";
@@ -101,10 +104,15 @@ export async function handler(req: Request): Promise<Response> {
     : { data: null };
   // O client das ferramentas leva quem pediu ao histórico de documentos (service-role não tem auth.uid()).
   const adminDoTurno = clienteServicoComAtor(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, usuario.id, "assistente_max");
+  // Confirmação pela origem (08/12/2026): o job é do dono (o mesmo id e, no WhatsApp, o mesmo telefone do job)? Só com a
+  // chave ligada; o pedido do vigia (🤖) é automação. Nunca do corpo da requisição.
+  const pedidoDoDono = await pedidoDoDonoNoJob(admin, settings, { userId: usuario.id, canal, telefone: meta.phone, texto: input.texto });
   const toolCtx = { sb: adminDoTurno, admin: adminDoTurno, userId: usuario.id, userRole: cargo, jwt: "", appOrigin: settings.app_public_url || "", settings, canal,
     sessaoId: sessionId || undefined,
     sessaoAmarrada: (sessao?.metadata as Record<string, unknown> | null)?.retorno_amarrada === true,
     casoAmarrado: casoAmarradoDaSessao(sessao),
+    // Confirmação pela origem (08/12/2026): só com a chave ligada e o job do dono.
+    ...(pedidoDoDono ? { pedidoDoDono } : {}),
     // S6 (pacote 1, 24/11/2026): o turno já leu texto de fora? Aqui pela linha do job lida no começo desta requisição;
     // `chamar` refaz a conta com a linha relida na hora, logo antes de cada ferramenta.
     leuTextoDeFora: leuTextoDeForaNoJob(job, false, input.texto) };

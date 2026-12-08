@@ -20,10 +20,13 @@ import { assinanteDoMax, sha256Hex } from "../_shared/ai/max/claude-max.ts";
 import { timingSafeEqual } from "../_shared/cron-auth.ts";
 import {
   CANAL_DO_CONECTOR, cartaoParaOClaude, confirmarPendencia, FERRAMENTAS_DO_CONECTOR, INSTRUCOES_DO_CONECTOR,
-  leuTextoDeForaNaSessao, marcarTextoDeFora, NOMES_DO_CONECTOR, pendenciasAbertas, recusarPendencia, sessaoDoConector,
+  INSTRUCOES_DO_CONECTOR_SEM_PIN, leuTextoDeForaNaSessao, marcarTextoDeFora, NOMES_DO_CONECTOR, pendenciasAbertas, recusarPendencia, sessaoDoConector,
   settingsSemAutonomia,
 } from "../_shared/ai/conector/conector-claude.ts";
 import { type DepsDoPin, levarAoWhatsApp } from "../_shared/ai/conector/pin-no-whatsapp.ts";
+// Confirmação pela origem (decisão do dono, 08/12/2026: "pode tirar de tudo"): com a chave ligada, o pedido daqui é do dono
+// e executa direto; depois de ler texto de fora, cartão com a frase — nunca o PIN no WhatsApp.
+import { confirmacaoPelaOrigemLigada, pedidoDoDonoNoConector } from "../_shared/ai/confirmacao-pela-origem.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -95,6 +98,9 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
   // Item cancelado, F5 (revisão, 04/12/2026): ferramenta com o interruptor desligado (ToolDef.ligadaPor) não aparece.
   for (const [n, t] of Object.entries(toolsByName)) if (!ferramentaLigada(t, settings)) delete toolsByName[n];
 
+  // Confirmação pela origem (08/12/2026): chave ligada = sem PIN em nada daqui (nem o risco alto vai ao WhatsApp).
+  const semPin = confirmacaoPelaOrigemLigada(settings);
+  const pedidoDoDono = pedidoDoDonoNoConector(settings);
   const sessao = await sessaoDoConector(admin, usuario.id);
   const adminDoTurno = deps.adminDoTurno(usuario.id);
   const toolCtx = {
@@ -104,13 +110,14 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
     sessaoAmarrada: sessao.metadata?.retorno_amarrada === true,
     casoAmarrado: casoAmarradoDaSessao({ metadata: sessao.metadata } as never),
     leuTextoDeFora: true as boolean,
+    ...(pedidoDoDono ? { pedidoDoDono } : {}),
   };
   const turno = { id: sessao.id, inicio: new Date(deps.agora()).toISOString() };
   const base = { admin, userId: usuario.id, sessaoId: sessao.id };
 
   const servidor: ServidorDoTurno = {
     nome: "hbr-erp",
-    instrucoes: INSTRUCOES_DO_CONECTOR,
+    instrucoes: semPin ? INSTRUCOES_DO_CONECTOR_SEM_PIN : INSTRUCOES_DO_CONECTOR,
     listar: () => [
       ...Object.values(toolsByName).map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema })),
       ...FERRAMENTAS_DO_CONECTOR.map((f) => ({ ...f, input_schema: f.input_schema as unknown as Record<string, unknown> })),
@@ -121,7 +128,7 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
       if (nome === "confirmar_pendencia") {
         // deps.todas só existe em teste; em produção a pendência executa pelo registro de sempre (toolsByName).
         const registro = deps.todas ? Object.fromEntries(deps.todas.map((t) => [t.name, t])) : undefined;
-        return { resultado: await confirmarPendencia({ ...base, toolCtx, agora, registro }, args) };
+        return { resultado: await confirmarPendencia({ ...base, toolCtx, agora, registro, semPin }, args) };
       }
       if (nome === "recusar_pendencia") return { resultado: await recusarPendencia({ ...base, agora }, args) };
       if (nome === "pendencias_abertas") return { resultado: await pendenciasAbertas({ ...base, agora }) };
@@ -135,11 +142,12 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
       }
       if (r.proposal) {
         // Risco alto: o cartão vai ao WhatsApp da HBR e só o "sim <PIN>" de lá executa (o PIN nunca passa pelo Claude).
-        const whatsapp = r.proposal.risk_level === "high"
+        // Confirmação pela origem ligada: nada vai ao WhatsApp; todo cartão daqui se confirma com a frase.
+        const whatsapp = r.proposal.risk_level === "high" && !semPin
           ? await levarAoWhatsApp(admin, usuario.id, settings,
             { id: r.proposal.pending_action_id, title: r.proposal.title, summary: r.proposal.summary_markdown }, new Date(agora), deps.pin)
           : undefined;
-        return { resultado: cartaoParaOClaude(r.proposal, whatsapp) };
+        return { resultado: cartaoParaOClaude(r.proposal, whatsapp, { semPin }) };
       }
       return { resultado: r.toolResult };
     },

@@ -76,7 +76,7 @@ function bancoFalso(tabelas: Record<string, Linha[]>, relogio: { agora: number }
   return { from, rpc: () => Promise.resolve({ data: null, error: null }) };
 }
 
-function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?: Linha[]; donoDoWhatsApp?: { id: string; phone: string } | null } = {}) {
+function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?: Linha[]; donoDoWhatsApp?: { id: string; phone: string } | null; extras?: Array<[string, string]> } = {}) {
   const relogio = { agora: T0 };
   const execucoes: Array<{ nome: string; args: unknown }> = [];
   const enviadosAoWhatsApp: Array<{ phone: string; texto: string; registro: any }> = [];
@@ -107,6 +107,7 @@ function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?:
       ferramenta("ler_coisa", "low"), ferramenta("mudar_coisa", "medium"), ferramenta("apagar_coisa", "high"), ferramenta("get_whatsapp_conversation", "low"),
       // com interruptor (ToolDef.ligadaPor, item cancelado F5): só aparece com teste_interruptor = on
       { ...ferramenta("so_com_interruptor", "medium"), ligadaPor: (s: Record<string, string>) => s.teste_interruptor === "on" },
+      ...(opcoes.extras ?? []).map(([nome, risco]) => ferramenta(nome, risco)),
     ] as never,
     pin: {
       dono: () => Promise.resolve(opcoes.donoDoWhatsApp === undefined ? { id: DONO, phone: "5547900000000" } : opcoes.donoDoWhatsApp),
@@ -303,4 +304,101 @@ Deno.test("conector: risco alto sem o dono no WhatsApp da HBR não manda nada e 
   assertEquals(r.resultado.confirma_pelo_whatsapp_da_hbr, true);
   assertStringIncludes(r.resultado.como_confirmar, "não está ligado para você");
   assertEquals(c.execucoes.length, 0);
+});
+
+// ─── Confirmação pela origem (decisão do dono, 08/12/2026: "se eu estou pedindo, eu já aprovei" / "pode tirar de tudo") ──
+// Com app_settings.ai_confirmacao_pela_origem = 'ligada', o pedido daqui é do dono: executa direto, com o registro em
+// ai_operator_audit; depois de ler texto de fora, cartão com a frase (também o de risco alto, que não vai ao WhatsApp).
+// Chave ausente ou com outro valor: tudo como nos testes acima (PIN no WhatsApp para o risco alto).
+const PELA_ORIGEM = [
+  { key: "ai_max_assinantes", value: DONO },
+  { key: "ai_confirmacao_pela_origem", value: "ligada" },
+];
+
+Deno.test("conector pela origem: o dono pede um pagamento (dinheiro) e ele roda direto, sem cartão, sem PIN, com o registro", async () => {
+  const c = montar({ settings: PELA_ORIGEM, extras: [["register_payment", "high"]] });
+  const ini = await c.chamar("initialize", { protocolVersion: "2025-06-18" });
+  assertStringIncludes(ini.corpo.result.instructions, "roda direto, sem confirmação");
+  assert(!ini.corpo.result.instructions.includes("confirma_pelo_whatsapp_da_hbr"), "as instruções não falam do PIN no WhatsApp");
+
+  const r = await c.ferramentaChamada("register_payment", { valor: "350,00" });
+  assertEquals(c.execucoes, [{ nome: "register_payment", args: { valor: "350,00" } }], "rodou uma vez, com os argumentos pedidos");
+  assertEquals(r.resultado.ok, true);
+  assertEquals(r.resultado.aguardando_o_dono, undefined, "sem cartão");
+  assertEquals(c.tabelas.ai_operator_pending_actions, [], "nenhuma pendência");
+  assertEquals(c.enviadosAoWhatsApp, [], "nada foi ao WhatsApp");
+  const registro = c.tabelas.ai_operator_audit.filter((a) => a.event_type === "confirmacao_pela_origem:register_payment");
+  assertEquals(registro.length, 1, "uma linha por execução sem confirmação");
+  assertEquals(registro[0].event_category, "security");
+  assertEquals(registro[0].actor_user_id, DONO);
+  assertEquals(registro[0].payload.pedido_por, { app_user_id: DONO, canal: "conector_claude", telefone: null });
+  assertEquals(registro[0].payload.ferramenta, "register_payment");
+  assertEquals(registro[0].payload.risco, "high");
+  assertEquals(registro[0].payload.args, { valor: "350,00" });
+  assertEquals(registro[0].payload.resultado, "ok");
+  assertEquals(registro[0].payload.quando, new Date(registro[0].payload.quando).toISOString());
+
+  // a escrita de risco médio também roda direto; a leitura, como sempre
+  await c.ferramentaChamada("mudar_coisa", { valor: "b" });
+  await c.ferramentaChamada("ler_coisa", { valor: "a" });
+  assertEquals(c.execucoes.map((e) => e.nome), ["register_payment", "mudar_coisa", "ler_coisa"]);
+  assertEquals(c.tabelas.ai_operator_audit.filter((a) => String(a.event_type).startsWith("confirmacao_pela_origem:")).length, 2,
+    "a leitura (que já rodava direto) não entra no registro da regra");
+});
+
+Deno.test("conector pela origem: depois de ler a conversa, o risco alto vira cartão com a frase — sem PIN e sem WhatsApp", async () => {
+  const c = montar({ settings: PELA_ORIGEM, extras: [["register_payment", "high"]] });
+  await c.ferramentaChamada("get_whatsapp_conversation", { valor: "cliente" });
+  const r = await c.ferramentaChamada("register_payment", { valor: "350,00" });
+  assertEquals(c.execucoes.map((e) => e.nome), ["get_whatsapp_conversation"], "o pagamento não rodou");
+  assertEquals(r.resultado.aguardando_o_dono, true);
+  assertEquals(r.resultado.confirma_pelo_whatsapp_da_hbr, undefined);
+  assertStringIncludes(r.resultado.como_confirmar, "confirmo explicitamente");
+  assert(!/PIN/.test(r.resultado.cartao), "o cartão não fala de PIN");
+  assertEquals(c.enviadosAoWhatsApp, [], "nada foi ao WhatsApp");
+  const pend = c.tabelas.ai_operator_pending_actions.find((p) => p.id === r.resultado.pendencia)!;
+  assertEquals(pend.risk_level, "medium", "o risco alto do dono é gravado como médio: nunca pede PIN");
+  assertStringIncludes(pend.risk_reason, "risco alto sem PIN (pedido do dono)");
+  assertEquals(c.tabelas.ai_operator_audit.filter((a) => String(a.event_type).startsWith("confirmacao_pela_origem:")), []);
+
+  // com a frase escrita do dono, roda uma vez
+  c.relogio.agora += 60_000;
+  const ok = await c.ferramentaChamada("confirmar_pendencia", { pendencia: pend.id, frase: "Eu confirmo explicitamente: registrar pagamento" });
+  assertEquals(ok.resultado.executado, true);
+  assertEquals(c.execucoes.map((e) => e.nome), ["get_whatsapp_conversation", "register_payment"]);
+});
+
+Deno.test("conector pela origem: com a chave ligada, até a pendência de risco alto já gravada se confirma com a frase", async () => {
+  const c = montar({ settings: PELA_ORIGEM });
+  // uma pendência de risco alto deste conector, de antes da chave (ia pedir o PIN no WhatsApp)
+  const sess = c.tabelas.ai_operator_sessions;
+  sess.push({ id: "sess-conector", channel: "system", owner_user_id: DONO, external_thread_key: `conector_claude:${DONO}`, metadata: {} });
+  const antiga = { id: crypto.randomUUID(), session_id: "sess-conector", requested_by_user_id: DONO, action_name: "apagar_coisa", title: "Apagar coisa",
+    summary: "cartão", risk_level: "high", payload: { valor: "z" }, status: "pending",
+    expires_at: new Date(T0 + 86_400_000).toISOString(), created_at: new Date(T0 - 60_000).toISOString() };
+  c.tabelas.ai_operator_pending_actions.push(antiga);
+  const ok = await c.ferramentaChamada("confirmar_pendencia", { pendencia: antiga.id, frase: "Eu confirmo explicitamente" });
+  assertEquals(ok.resultado.executado, true);
+  assertEquals(c.execucoes, [{ nome: "apagar_coisa", args: { valor: "z" } }]);
+});
+
+Deno.test("conector pela origem: chave desligada (ou com outro valor) = o comportamento antigo, com o PIN no WhatsApp", async () => {
+  for (const valor of ["desligada", "sim", ""]) {
+    const c = montar({ settings: [{ key: "ai_max_assinantes", value: DONO }, { key: "ai_confirmacao_pela_origem", value: valor }] });
+    const ini = await c.chamar("initialize", { protocolVersion: "2025-06-18" });
+    assertStringIncludes(ini.corpo.result.instructions, "PIN nunca passa por aqui", valor);
+    const r = await c.ferramentaChamada("apagar_coisa", { valor: "z" });
+    assertEquals(c.execucoes.length, 0, valor);
+    assertEquals(r.resultado.confirma_pelo_whatsapp_da_hbr, true, valor);
+    assertEquals(c.enviadosAoWhatsApp.length, 1, valor);
+    assertStringIncludes(c.enviadosAoWhatsApp[0].texto, "sim <SEU PIN>");
+    assertEquals(c.tabelas.ai_operator_pending_actions[0].risk_level, "high", valor);
+    const m = await c.ferramentaChamada("mudar_coisa", { valor: "b" });
+    assertEquals(m.resultado.aguardando_o_dono, true, valor);
+    assertEquals(c.execucoes.length, 0, valor);
+    c.relogio.agora += 60_000;
+    const aqui = await c.ferramentaChamada("confirmar_pendencia", { pendencia: r.resultado.pendencia, frase: "Eu confirmo explicitamente" });
+    assertStringIncludes(aqui.resultado.error, "Risco alto", valor);
+    assertEquals(c.tabelas.ai_operator_audit.filter((a) => String(a.event_type).startsWith("confirmacao_pela_origem:")), [], valor);
+  }
 });

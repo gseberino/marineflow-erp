@@ -69,3 +69,17 @@ Deno.test("S6: a marca do texto de fora sai da linha do job relida, antes de cad
   assertStringIncludes(chamar, "p_job_id: jobId, p_nome: nomeReal(nome, argumentos), p_interrupcao: interrupcao,");
   assertStringIncludes(fonte, 'import { leuTextoDeForaNoJob } from "../_shared/ai/texto-de-fora.ts";');
 });
+
+// Confirmação pela origem (decisão do dono, 08/12/2026): o job do Claude Max marca o pedido do dono só pelo que o JOB diz
+// (quem pediu, o canal, o telefone do job e o texto do pedido, cujo 🤖 é o vigia) e pelas settings lidas do banco — nunca
+// pelo corpo da requisição. A regra está provada em _shared/ai/confirmacao-pela-origem_test.ts.
+Deno.test("pela origem: o erp-mcp marca o pedido do dono pelo job, depois do assinante, e antes de montar o contexto", () => {
+  const marca = handler.indexOf(
+    "const pedidoDoDono = await pedidoDoDonoNoJob(admin, settings, { userId: usuario.id, canal, telefone: meta.phone, texto: input.texto });",
+  );
+  assert(marca > 0, "falta a marca do pedido do dono");
+  assert(handler.indexOf('if (!assinanteDoMax(settings, usuario.id, String(usuario.role ?? ""))) return naoAutorizado();') < marca, "depois do assinante");
+  assert(marca < handler.indexOf("const toolCtx ="), "antes do contexto");
+  assertStringIncludes(handler, "...(pedidoDoDono ? { pedidoDoDono } : {}),");
+  assert(!/pedidoDoDono[^;\n]*(corpo|argumentos|req\.)/.test(handler), "nunca da requisição nem dos argumentos");
+});

@@ -80,6 +80,13 @@ import { resumirNotaGlobal } from "./tools/memory.ts";
 // pacote 1, S6 (24/11/2026): o turno que leu texto de fora (conversa, e-mail, fornecedor) e depois grava cadastro, contato,
 // preço ou memória.
 import { leuTextoDeFora, LEITURAS_DE_TEXTO_DE_FORA, LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA, riscoDepoisDeTextoDeFora } from "./texto-de-fora.ts";
+// Confirmação pela origem (decisão do dono, 08/12/2026: "se eu estou pedindo, eu já aprovei"; "pode tirar de tudo"): o
+// pedido do dono, dos canais dele, executa direto; depois de ler texto de fora, cartão só com o "sim". Chave para religar
+// o PIN: app_settings.ai_confirmacao_pela_origem (ver confirmacao-pela-origem.ts).
+import {
+  decisaoPelaOrigem, linhaDoRiscoAltoSemPin, linhaDoSimDoDono, motivoDoCartaoSemPin, registrarExecucaoSemConfirmacao,
+  riscoDoCartaoSemPin,
+} from "./confirmacao-pela-origem.ts";
 import { resolverCobrancasDoLote } from "./tools/flow-macros.ts";
 import { comFusoDeBrasilia, FUSO_DE_BRASILIA } from "./fuso.ts";
 
@@ -1469,6 +1476,13 @@ export async function executarChamadaDeTool(
   const autonomo = toolDef && !foraDoPerfil && motivosDoRisco.length === 0
     ? isAutonomyGranted(tc.name, effectiveRisk, amb.toolCtx.settings, tc.input as Record<string, unknown>)
     : false;
+  // Confirmação pela origem (decisão do dono, 08/12/2026, confirmacao-pela-origem.ts). Só vale para o que pediria
+  // confirmação (o bloco logo abaixo). "antiga" = nada muda (chave desligada ou pedido que não é do dono). "direto" = o
+  // pedido do dono executa sem cartão, depois das mesmas recusas de antes do cartão. "cartao_sem_pin" = o dono leu texto
+  // de fora neste turno (ou o turno é da automação dele): cartão normal, com o risco alto gravado como médio (só o "sim").
+  const pelaOrigem = decisaoPelaOrigem(amb.toolCtx.settings, amb.toolCtx.pedidoDoDono, amb.toolCtx.leuTextoDeFora === true);
+  // A chamada que roda agora: a de sempre (risco baixo ou autonomia) ou a do dono pela origem (com os argumentos limpos).
+  let rodarAgora: { input: unknown; peloDono: boolean } | null = null;
 
   if (!toolDef) {
     toolResult = { error: `Tool desconhecida: ${tc.name}` };
@@ -1539,10 +1553,20 @@ export async function executarChamadaDeTool(
       // Pacote 1, S1: o porquê do PIN, na última linha do cartão (o mesmo resumo aparece no chat do app, onde a
       // aprovação é por botão: por isso "No WhatsApp"). Só quando o risco final é alto e o servidor deu o motivo.
       const motivoDoRisco = motivosDoRisco.join("; ");
-      if (effectiveRisk === "high" && motivoDoRisco) resumo += `\n${linhaDoPin(motivosDoRisco)}`;
-      // Pacote 1, S6: no risco médio (cadastro, contato, preço) a última linha diz por que este cartão pede o "sim". No
-      // risco alto o motivo do texto de fora já está na linha do PIN, acima, junto dos outros.
-      if (effectiveRisk === "medium" && depoisDeTextoDeFora.motivo) resumo += `\n${LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA}`;
+      // Confirmação pela origem (08/12/2026): o cartão do dono não fala de PIN. No risco alto, o porquê do risco; e a
+      // última linha diz por que este pede o "sim" (leu texto de fora, ou o turno é da automação).
+      if (pelaOrigem === "cartao_sem_pin") {
+        if (effectiveRisk === "high" && motivoDoRisco) resumo += `\n${linhaDoRiscoAltoSemPin(motivosDoRisco)}`;
+        resumo += `\n${linhaDoSimDoDono(amb.toolCtx.leuTextoDeFora === true)}`;
+      } else {
+        if (effectiveRisk === "high" && motivoDoRisco) resumo += `\n${linhaDoPin(motivosDoRisco)}`;
+        // Pacote 1, S6: no risco médio (cadastro, contato, preço) a última linha diz por que este cartão pede o "sim". No
+        // risco alto o motivo do texto de fora já está na linha do PIN, acima, junto dos outros.
+        if (effectiveRisk === "medium" && depoisDeTextoDeFora.motivo) resumo += `\n${LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA}`;
+      }
+      // O cartão do dono nunca pede PIN: o risco alto é gravado como médio, e o risk_reason guarda que era alto.
+      const riscoDoCartao = pelaOrigem === "cartao_sem_pin" ? riscoDoCartaoSemPin(effectiveRisk) : effectiveRisk;
+      const motivoGravado = riscoDoCartao !== effectiveRisk ? motivoDoCartaoSemPin(motivoDoRisco) : motivoDoRisco;
       const payloadDaPendencia = limpa
         ? {
           ...entrada,
@@ -1553,6 +1577,11 @@ export async function executarChamadaDeTool(
       if (recusaDoResumo) {
         toolResult = recusaDoResumo;
         await writeAudit(amb, { eventType: `pre_validacao_recusada:${tc.name}`, risk: effectiveRisk, args: tc.input, result: toolResult });
+      } else if (pelaOrigem === "direto") {
+        // Confirmação pela origem (decisão do dono, 08/12/2026: "se eu estou pedindo, eu já aprovei"): passou pelas mesmas
+        // recusas de antes do cartão e roda agora, sem pendência. Os argumentos são os que iriam para a pendência (sem o
+        // `_solicitante`/`_retrato` que o modelo tenha posto): quem executa é quem pediu, e a execução é agora.
+        rodarAgora = { input: limpa ? entrada : tc.input, peloDono: true };
       } else {
         const { data: pending, error: pendingErr } = await amb.toolCtx.admin
           .from("ai_operator_pending_actions")
@@ -1560,10 +1589,10 @@ export async function executarChamadaDeTool(
             session_id: amb.sessionId,
             requested_by_user_id: amb.toolCtx.userId,
             action_name: tc.name,
-            risk_level: effectiveRisk,
+            risk_level: riscoDoCartao,
             // Pacote 1, S1: o motivo que o servidor deu para o risco, para medir depois. Sem motivo, a coluna fica como
             // sempre ficou (nula): a linha gravada das outras ferramentas não muda.
-            ...(motivoDoRisco ? { risk_reason: motivoDoRisco } : {}),
+            ...(motivoGravado ? { risk_reason: motivoGravado } : {}),
             title: tituloDaPendencia(toolDef, tc.name, entrada),
             summary: resumo,
             payload: payloadDaPendencia,
@@ -1579,13 +1608,16 @@ export async function executarChamadaDeTool(
           toolResult = { pending: true, pending_action_id: pending.id, instruction: "Ação registrada para aprovação. Aguardando decisão do usuário — não repita a chamada." };
           createdPendingProposal = { pending_action_id: pending.id, title: pending.title, summary_markdown: pending.summary, risk_level: pending.risk_level };
         }
-        await writeAudit(amb, { eventType: `pending_action:${tc.name}`, risk: effectiveRisk, args: tc.input, result: toolResult });
+        await writeAudit(amb, { eventType: `pending_action:${tc.name}`, risk: riscoDoCartao, args: tc.input, result: toolResult });
       }
     }
   } else {
+    rodarAgora = { input: tc.input, peloDono: false };
+  }
+  if (rodarAgora && toolDef) {
     executou = true;
     try {
-      toolResult = await toolDef.execute(tc.input, amb.toolCtx);
+      toolResult = await toolDef.execute(rodarAgora.input, amb.toolCtx);
     } catch (e: any) {
       toolResult = { error: e?.message || "Falha na execução da tool" };
     }
@@ -1603,6 +1635,14 @@ export async function executarChamadaDeTool(
       // entrega do Claude Max lê para o "Conferido pelo sistema".
       ...(temErro(toolResult) ? { detalhe: { erro: String((toolResult as { error: unknown }).error).slice(0, 300) } } : {}),
     });
+    // Confirmação pela origem (08/12/2026): a linha própria de cada ação do dono executada sem confirmação — quem pediu
+    // (app_user, canal, telefone), a ferramenta, os argumentos sem segredo, quando e se deu certo.
+    if (rodarAgora.peloDono && amb.toolCtx.pedidoDoDono) {
+      await registrarExecucaoSemConfirmacao(amb.toolCtx.admin, {
+        sessionId: amb.sessionId, userId: amb.toolCtx.userId, pedido: amb.toolCtx.pedidoDoDono, ferramenta: tc.name,
+        risco: effectiveRisk, args: rodarAgora.input, resultado: toolResult, turno: amb.turno?.id,
+      });
+    }
   }
   // 11/10/2026: o fluxo de comprovantes já mandou a pergunta do CMP ao WhatsApp do dono — no
   // WhatsApp o turno termina nela (sem uma segunda mensagem do assistente). No painel, o modelo

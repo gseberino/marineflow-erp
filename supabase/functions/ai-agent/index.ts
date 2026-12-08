@@ -114,6 +114,10 @@ import { executarComandoDoSecretario } from "../_shared/secretario/executar.ts";
 import { abrirConfirmacaoDoSecretario } from "../_shared/secretario/confirmar.ts";
 import { lerFormatoDoResumo } from "../_shared/secretario/formato.ts";
 import { type Dono, donoDoWhatsApp } from "../_shared/whatsapp/dono.ts";
+// Confirmação pela origem (decisão do dono, 08/12/2026): o PIN sai de tudo; o pedido do dono, do número dele ou do app
+// logado como ele, executa direto. Chave para religar: app_settings.ai_confirmacao_pela_origem (confirmacao-pela-origem.ts).
+import { dispensaPinDoDono, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp, type PedidoDoDono } from "../_shared/ai/confirmacao-pela-origem.ts";
+import { MARCA_DO_VIGIA } from "../_shared/ai/texto-de-fora.ts";
 import {
   camadaDaAgenda,
   executarComandoDaAgenda,
@@ -384,7 +388,7 @@ async function resolveWhatsAppConfirmation(
   admin: any,
   metadata: Record<string, any>,
   appUser: { id: string; role: string; full_name: string | null; ai_whatsapp_pin_hash: string | null },
-  toolCtx: { sb: any; admin: any; userId: string; userRole: Role; jwt: string; appOrigin: string; settings: Record<string, string>; canal?: "panel" | "whatsapp" },
+  toolCtx: { sb: any; admin: any; userId: string; userRole: Role; jwt: string; appOrigin: string; settings: Record<string, string>; canal?: "panel" | "whatsapp"; pedidoDoDono?: PedidoDoDono },
   confirmation: { decision: "approve"; pin?: string } | { decision: "reject" },
 ): Promise<{ message: string; metadata: Record<string, any>; titulo?: string | null }> {
   const pendingActionId = metadata.pending_confirm_action_id as string;
@@ -416,7 +420,11 @@ async function resolveWhatsAppConfirmation(
   }
 
   // approve — ações high exigem PIN (telefone sozinho é autenticação fraca)
-  if (pending.risk_level === "high") {
+  // Confirmação pela origem (decisão do dono, 08/12/2026: "o que deve ser verificado é se o envio está sendo feito dos meus
+  // dispositivos ... ou do meu número pessoal do WhatsApp"): o dono, do número dele, aprova com o "sim" só — em qualquer
+  // pendência. toolCtx.pedidoDoDono só existe com a chave ligada e com o id E o telefone do dono (handleWhatsAppTurn).
+  const semPinPeloDono = dispensaPinDoDono(toolCtx.settings, toolCtx.pedidoDoDono);
+  if (pending.risk_level === "high" && !semPinPeloDono) {
     if (!confirmation.pin) {
       return { message: "Ação de alto risco — para confirmar, responda: *sim <SEU PIN>*.", metadata };
     }
@@ -455,7 +463,10 @@ async function resolveWhatsAppConfirmation(
     actor_kind: "user",
     event_type: `approve_execute:${pending.action_name}`,
     event_category: "data",
-    payload: { channel: "whatsapp", args: pending.payload, risk: pending.risk_level, result_summary: JSON.stringify(execResult ?? null).slice(0, 500) },
+    payload: {
+      channel: "whatsapp", args: pending.payload, risk: pending.risk_level, result_summary: JSON.stringify(execResult ?? null).slice(0, 500),
+      ...(semPinPeloDono && pending.risk_level === "high" ? { sem_pin: "confirmacao_pela_origem" } : {}),
+    },
   });
   // Erro técnico cru não vai ao dono (15/10/2026): fica no log e em ai_operator_pending_actions.result.
   if (execError && erroParaODono(execError) !== execError) console.warn(`[ai-agent][whatsapp] ${pending.action_name} falhou (cru):`, execError);
@@ -677,7 +688,10 @@ async function handleWhatsAppTurn(req: Request, internalSecret: string): Promise
     // Sem JWT de usuário neste canal — sb e admin são o mesmo client service-role, que leva quem pediu ao histórico
     // de documentos (o gatilho do banco não tem auth.uid() aqui).
     const adminDoTurno = clienteServicoComAtor(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, appUserId, "assistente_whatsapp");
-    const toolCtx = { sb: adminDoTurno, admin: adminDoTurno, userId: appUserId, userRole: (appUser.role as Role) || "unknown", jwt: "", appOrigin: settings.app_public_url || "", settings, sessaoId: sessionId, sessaoAmarrada: metadata.retorno_amarrada === true, casoAmarrado: casoAmarradoDaSessao(sessionRow) };
+    // Confirmação pela origem (08/12/2026): o pedido é do dono (o mesmo id E o mesmo telefone)? Só com a chave ligada; o
+    // turno do vigia é automação (cartão só com o "sim", nunca execução direta).
+    const pedidoDoDono = await pedidoDoDonoNoWhatsApp(admin, settings, { userId: appUserId, telefone: phoneNormalized, automacao: doVigia });
+    const toolCtx = { sb: adminDoTurno, admin: adminDoTurno, userId: appUserId, userRole: (appUser.role as Role) || "unknown", jwt: "", appOrigin: settings.app_public_url || "", settings, sessaoId: sessionId, sessaoAmarrada: metadata.retorno_amarrada === true, casoAmarrado: casoAmarradoDaSessao(sessionRow), ...(pedidoDoDono ? { pedidoDoDono } : {}) };
 
     return comRota(await tratarMensagemDoWhatsApp({
       admin, text, phoneNormalized, appUser, sessionId, metadata, settings, toolCtx, messageId, citado, doVigia,
@@ -1370,7 +1384,11 @@ async function handleEntregaDoMax(body: Record<string, any>): Promise<Response> 
   // Só aviso: a reserva ainda pode responder. Se ela falhar também, o turno abaixo registra a falha.
   await logEdgeError(admin, { context: "ai-agent", action: "max_falhou", level: "warn", message: `Turno do Claude Max falhou (${job.error_code ?? job.status}); refazendo pelo OpenRouter` });
   const adminDoTurno = clienteServicoComAtor(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, appUser.id, "assistente_whatsapp");
-  const toolCtx = { sb: adminDoTurno, admin: adminDoTurno, userId: appUser.id, userRole: (appUser.role as Role) || "unknown", jwt: "", appOrigin: settings.app_public_url || "", settings, sessaoId: sessionId, sessaoAmarrada: metadata.retorno_amarrada === true, casoAmarrado: casoAmarradoDaSessao(sessionRow) };
+  // Confirmação pela origem (08/12/2026): o turno refeito é o mesmo pedido; o do vigia (🤖) é automação.
+  const pedidoDoDono = await pedidoDoDonoNoWhatsApp(admin, settings, {
+    userId: appUser.id, telefone: phoneNormalized, automacao: texto.trimStart().startsWith(MARCA_DO_VIGIA),
+  });
+  const toolCtx = { sb: adminDoTurno, admin: adminDoTurno, userId: appUser.id, userRole: (appUser.role as Role) || "unknown", jwt: "", appOrigin: settings.app_public_url || "", settings, sessaoId: sessionId, sessaoAmarrada: metadata.retorno_amarrada === true, casoAmarrado: casoAmarradoDaSessao(sessionRow), ...(pedidoDoDono ? { pedidoDoDono } : {}) };
   const daReserva = await turnoDoModeloNoWhatsApp({
     admin, sessionId, phoneNormalized, appUser, settings, toolCtx, metadata, effectiveText: texto, permitirMax: false,
     causaDoMax: causa,
@@ -1947,11 +1965,16 @@ servirComCors(async (req) => {
       settings,
     );
 
+    // Confirmação pela origem (08/12/2026): logado como o dono (só com a chave ligada).
+    const pedidoDoDonoNoApp = await pedidoDoDonoNoPainel(admin, settings, userId);
     const loopParams = {
       system,
       messages: toAnthropicMessages(podarHistoricoParaLLM(historyMessages)),
       tools: toolsForRole,
-      toolCtx: { sb, admin, userId, userRole: userRole as Role, jwt, appOrigin, settings, canal: "panel" as const, sessaoId: resolvedSessionId },
+      toolCtx: {
+        sb, admin, userId, userRole: userRole as Role, jwt, appOrigin, settings, canal: "panel" as const, sessaoId: resolvedSessionId,
+        ...(pedidoDoDonoNoApp ? { pedidoDoDono: pedidoDoDonoNoApp } : {}),
+      },
       sessionId: resolvedSessionId,
       channel: "panel" as const,
       effort: "medium" as const, // painel: trabalho complexo de ERP, tolera mais latência

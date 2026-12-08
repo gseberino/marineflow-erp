@@ -49,6 +49,20 @@ export interface ToolCtx {
    * gravada na sessão.
    */
   leuTextoDeFora?: boolean;
+  /**
+   * Confirmação pela origem (decisão do dono, 08/12/2026; ai/confirmacao-pela-origem.ts): o pedido deste turno veio do
+   * DONO, por um canal dele — o número pessoal de WhatsApp dele no assistente, o conector da HBR no Claude ou o chat do
+   * app logado como ele. Só existe com a chave app_settings.ai_confirmacao_pela_origem = 'ligada'. Nunca vem do modelo:
+   * quem preenche é a porta de entrada (ai-agent, erp-mcp), depois de conferir quem fala.
+   */
+  pedidoDoDono?: PedidoDoDono;
+}
+
+/** De onde veio o pedido do dono (ToolCtx.pedidoDoDono). `automacao` = turno aberto por automação (o vigia) na conversa dele. */
+export interface PedidoDoDono {
+  canal: "whatsapp" | "panel" | "conector_claude";
+  telefone?: string | null;
+  automacao?: boolean;
 }
 
 /** Cargos que podem ver/chamar tools financeiras/compras/preço (todos menos technician —

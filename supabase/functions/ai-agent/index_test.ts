@@ -890,3 +890,28 @@ Deno.test("sinal de trabalho: só depois de enfileirar no Claude, só com a mens
   assert(/doVigia: entrada\.doVigia,\r?\n\s+mensagemId: messageId,/.test(turno), "o tratador passa a mensagem ao turno do modelo");
   assert(!/permitirMax: false[^}]*mensagemId/.test(fonte), "a reserva não leva a mensagem");
 });
+
+// ─── Confirmação pela origem (decisão do dono, 08/12/2026: "se eu estou pedindo, eu já aprovei" / "pode tirar de tudo") ──
+// A regra e o executor estão em _shared/ai/confirmacao-pela-origem_test.ts; aqui, pelo texto da fonte, que as portas de
+// entrada do ai-agent marcam o pedido do dono SÓ pelo que conferiram (id e telefone, ou o id logado no app), e que o PIN do
+// "sim" no WhatsApp só sai para o dono com a chave ligada.
+Deno.test("pela origem: o WhatsApp marca o pedido do dono pelo id e pelo telefone, e o vigia como automação", () => {
+  assertStringIncludes(envoltorio,
+    "const pedidoDoDono = await pedidoDoDonoNoWhatsApp(admin, settings, { userId: appUserId, telefone: phoneNormalized, automacao: doVigia });");
+  assert(envoltorio.indexOf('await admin.from("app_settings").select("key, value")') < envoltorio.indexOf("pedidoDoDonoNoWhatsApp("), "depois de ler a chave");
+  assertStringIncludes(envoltorio, "...(pedidoDoDono ? { pedidoDoDono } : {}) };");
+  assert(!/pedidoDoDono[^;\n]*body\./.test(fonte), "nunca do corpo do pedido");
+  // o turno refeito pela reserva também (o do vigia, pelo 🤖 do texto, é automação)
+  assertStringIncludes(entregaDoMax, "automacao: texto.trimStart().startsWith(MARCA_DO_VIGIA)");
+  // o app: logado como o dono
+  assertStringIncludes(fonte, "const pedidoDoDonoNoApp = await pedidoDoDonoNoPainel(admin, settings, userId);");
+});
+
+Deno.test("pela origem: o sim do WhatsApp dispensa o PIN só para o dono com a chave ligada; o resto segue pedindo", () => {
+  const resolver = fonte.slice(fonte.indexOf("async function resolveWhatsAppConfirmation("), fonte.indexOf("async function comAProximaPendencia("));
+  assertStringIncludes(resolver, "const semPinPeloDono = dispensaPinDoDono(toolCtx.settings, toolCtx.pedidoDoDono);");
+  assertStringIncludes(resolver, 'if (pending.risk_level === "high" && !semPinPeloDono) {');
+  // o caminho do PIN (tentativas, 3 erros rejeitam) continua inteiro para quem não é o dono
+  assertStringIncludes(resolver, "const pinOk = await verifyPin(confirmation.pin, appUser.ai_whatsapp_pin_hash);");
+  assertStringIncludes(resolver, 'sem_pin: "confirmacao_pela_origem"');
+});
