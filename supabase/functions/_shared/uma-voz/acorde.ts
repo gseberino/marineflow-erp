@@ -228,6 +228,8 @@ export function textoDoAcordeDeCliente(p: {
   agora: Date;
   /** Retorno F5 (P11.5): a validade do envio da proposta pronta (a O21); ausente = a legenda de antes */
   validade?: { legenda: string | null } | null;
+  /** Confirmação pela origem (seguimento de 081e31dd): o dono, com a chave ligada, aprova o PDF só com o *sim*. Ausente = o texto de antes. */
+  semPin?: boolean;
 }): AcordeDeCliente {
   const { disparo: d } = p;
   const nome = umaLinha(p.nome, 40);
@@ -261,7 +263,7 @@ export function textoDoAcordeDeCliente(p: {
     const legenda = legendaDoPdf(p.nome, pronta!.numero, p.validade);
     // (20/10/2026) o PDF ao cliente é de alto risco: a aprovação pelo WhatsApp é "sim <PIN>" (ai-agent,
     // resolveWhatsAppConfirmation) — o cartão diz isso, senão o "sim" sozinho voltaria pedindo o PIN
-    linhas.push(`*sim <seu PIN>* = mando o PDF do ${pronta!.numero} com: "${legenda}" · *não* = deixo com você`);
+    linhas.push(`${p.semPin === true ? "*sim*" : "*sim <seu PIN>*"} = mando o PDF do ${pronta!.numero} com: "${legenda}" · *não* = deixo com você`);
     return { texto: linhas.join("\n"), cartao: { service_order_id: pronta!.id, numero: pronta!.numero, legenda } };
   }
   return { texto: linhas.join("\n"), cartao: null };

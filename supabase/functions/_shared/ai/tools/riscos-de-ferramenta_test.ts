@@ -10,7 +10,9 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { bancoFalso, ctxDe, type Linha } from "./banco-falso-fakes_test.ts";
 import { FALHA_AO_CONFERIR_A_COTACAO, precoDeVendaComMargem, quoteTools, resumirAplicacaoDoPreco } from "./quotes.ts";
-import { AVISO_DO_DESTINO_DO_DINHEIRO, favorecidoTools, resumirFavorecido, riscoDeAlterarFavorecido } from "./favorecidos.ts";
+import {
+  AVISO_DO_DESTINO_DO_DINHEIRO, AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN, favorecidoTools, resumirFavorecido, riscoDeAlterarFavorecido,
+} from "./favorecidos.ts";
 import { clientTools, FALHA_AO_CONFERIR_O_CLIENTE, RECUSA_DE_APAGAR_CONTATO, resumirTrocaDeContato, riscoDeAtualizarCliente } from "./clients.ts";
 import { buildPendingSummary, executarChamadaDeTool, resumoQueRecusa, rotuloDoCampo, tituloDaAcao } from "../agent.ts";
 import type { ToolDef } from "./registry.ts";
@@ -564,4 +566,33 @@ Deno.test("S3 cliente: pelo agente, o que não mexe em contato roda direto como 
     assert((x.toolResult as any).error, String(estranha));
   }
   assertEquals(pendencias(b), []);
+});
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): o cartão do dono não fala de PIN ──────────────────────────────────
+// Com a chave ligada, o dono que leu texto de fora no turno recebe o cartão só com o "sim" (o risco alto gravado como médio,
+// decidido em 081e31dd); aqui, que o aviso do destino do dinheiro deixa de dizer "pede PIN". Sem a chave, o de antes.
+Deno.test("pela origem: o aviso do destino do dinheiro sem PIN no resumo com semPin; sem ele, o de antes", async () => {
+  const args = { favorecido: "Eliane", chave_pix: "11987654321", tipo_chave_pix: "telefone" };
+  const antes = String(await resumirFavorecido(ctxDe(bancoFalso(favorecidos()).db), args));
+  const agora = String(await resumirFavorecido(ctxDe(bancoFalso(favorecidos()).db), args, true));
+  assertEquals(antes.split("\n")[1], AVISO_DO_DESTINO_DO_DINHEIRO);
+  assertEquals(agora.split("\n")[1], AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN);
+  assertEquals(agora, antes.replace(AVISO_DO_DESTINO_DO_DINHEIRO, AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN));
+  assertEquals(agora.includes("PIN"), false);
+});
+
+Deno.test("pela origem: pelo agente, o cartão do dono (chave ligada, leu texto de fora) não fala de PIN; o de quem não é o dono, sim", async () => {
+  const input = { favorecido: "Eliane", chave_pix: "11987654321", tipo_chave_pix: "telefone" };
+  const ligada = { settings: { ai_confirmacao_pela_origem: "ligada" }, leuTextoDeFora: true };
+  const b = bancoFalso(favorecidos());
+  await executarChamadaDeTool({ name: "alterar_favorecido", input }, aVista(favorecido, b.db, { ...ligada, pedidoDoDono: { canal: "whatsapp", telefone: "5547999990000" } }));
+  const [doDono] = pendencias(b);
+  assertStringIncludes(doDono.summary, AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN);
+  assertEquals(String(doDono.summary).includes("PIN"), false, String(doDono.summary));
+  // a mesma chamada sem pedido do dono (outro usuário, com a chave ligada): o cartão de antes, com o PIN
+  const b2 = bancoFalso(favorecidos());
+  await executarChamadaDeTool({ name: "alterar_favorecido", input }, aVista(favorecido, b2.db, ligada));
+  const [deOutro] = pendencias(b2);
+  assertStringIncludes(deOutro.summary, AVISO_DO_DESTINO_DO_DINHEIRO);
+  assertEquals(deOutro.risk_level, "high");
 });

@@ -36,6 +36,8 @@ import { horaDeAvisar } from "../_shared/ai/acompanhar.ts";
 import type { PortaoDaRodada } from "../_shared/uma-voz/registrar.ts";
 import { acordesDeHojeDoAssunto, enfileirarAcorde, reabrirNoPortao, registrarNoPortao } from "../_shared/uma-voz/registrar.ts";
 import type { Dono } from "../_shared/whatsapp/dono.ts";
+// Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o PDF do cartão só com o *sim*.
+import { confirmacaoPelaOrigemLigada } from "../_shared/ai/confirmacao-pela-origem.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -383,6 +385,7 @@ export async function vigiarAcordes(admin: Db, p: {
           telefone: p.portao.regras.telefone_no_aviso ? telefoneLegivel(c.phone) : null,
           podeCartao: podeCartao && !semPrever, agora,
           ...(comValidade ? { validade: { legenda: comValidade.legenda } } : {}),
+          ...(confirmacaoPelaOrigemLigada(p.settings) ? { semPin: true } : {}),
         });
         const acorde = montar(donoLivre === true);
         const resp = await registrarNoPortao(admin, modo, p.dono.phone,

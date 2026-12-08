@@ -15,12 +15,15 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { bancoFalso, ctxDe, type Linha } from "./tools/banco-falso-fakes_test.ts";
 import { whatsappTools } from "./tools/whatsapp.ts";
-import { allTools } from "./tools/index.ts";
+import { allTools, toolsByName } from "./tools/index.ts";
+import { FERRAMENTAS_DO_CONECTOR } from "./conector/conector-claude.ts";
+import { buildSystemBlocks } from "./prompt.ts";
 import { executarChamadaDeTool } from "./agent.ts";
 import { LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA } from "./texto-de-fora.ts";
 import {
-  argumentosParaORegistro, CHAVE_DA_CONFIRMACAO_PELA_ORIGEM, confirmacaoPelaOrigemLigada, decisaoPelaOrigem, dispensaPinDoDono,
-  pedidoDoDonoNoConector, pedidoDoDonoNoJob, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp, type PedidoDoDono,
+  argumentosParaORegistro, CHAVE_DA_CONFIRMACAO_PELA_ORIGEM, confirmacaoPelaOrigemLigada, decisaoPelaOrigem, DESCRICOES_SEM_PIN,
+  descricaoParaOModelo, dispensaPinDoDono, pedidoDoDonoNoConector, pedidoDoDonoNoJob, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp,
+  type PedidoDoDono, textoSemPinParaODono,
 } from "./confirmacao-pela-origem.ts";
 import type { ToolDef } from "./tools/registry.ts";
 
@@ -303,4 +306,75 @@ Deno.test("pela origem: os argumentos do registro saem sem segredo e com teto", 
   assertEquals((r.lista as unknown[]).length, 21);
   const enorme = argumentosParaORegistro({ itens: Array.from({ length: 20 }, () => ({ d: "x".repeat(199) })) }) as Record<string, unknown>;
   assert(typeof enorme.resumo === "string" && (enorme.resumo as string).length <= 2001);
+});
+
+// ─── Os textos que falavam de PIN (seguimento de 081e31dd) ──────────────────────────────────────────────────────────────
+// Só texto: com a chave ligada (e, onde depende de quem fala, o pedido do dono) nada fala de PIN; com a chave desligada,
+// ausente ou com outro valor, cada texto é o de antes, byte a byte. Os textos de cada camada têm o teste ao lado da fonte
+// (whatsapp-channel, whatsapp-resposta, retorno, quote-builder, favorecidos, papelada, acorde, lembretes, conector).
+
+const CHAVE_LIGADA = { ai_confirmacao_pela_origem: "ligada" };
+const OUTROS_VALORES: Array<Record<string, string>> = [{}, { ai_confirmacao_pela_origem: "desligada" }, { ai_confirmacao_pela_origem: "sim" }];
+
+Deno.test("textos sem PIN: textoSemPinParaODono = chave ligada E pedido do dono (a automação dele também)", () => {
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, { canal: "whatsapp", telefone: "5547" }), true);
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, { canal: "whatsapp", telefone: "5547", automacao: true }), true);
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, { canal: "panel" }), true);
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, { canal: "conector_claude" }), true);
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, undefined), false, "quem não é o dono: o texto de antes");
+  assertEquals(textoSemPinParaODono(CHAVE_LIGADA, { canal: "outro" } as never), false);
+  for (const s of OUTROS_VALORES) assertEquals(textoSemPinParaODono(s, { canal: "whatsapp" }), false, JSON.stringify(s));
+  assertEquals(textoSemPinParaODono(null, { canal: "whatsapp" }), false);
+});
+
+Deno.test("textos sem PIN: nenhuma descrição de ferramenta fala de PIN com a chave ligada; desligada, todas como antes", () => {
+  const descricoes = [
+    ...Object.values(toolsByName).map((t) => ({ nome: t.name, d: t.description })),
+    ...FERRAMENTAS_DO_CONECTOR.map((f) => ({ nome: f.name, d: f.description as string })),
+  ];
+  for (const { nome, d } of descricoes) {
+    assert(!descricaoParaOModelo(d, CHAVE_LIGADA).includes("PIN"), `${nome}: ${descricaoParaOModelo(d, CHAVE_LIGADA)}`);
+    for (const s of OUTROS_VALORES) assertEquals(descricaoParaOModelo(d, s), d, `${nome} com ${JSON.stringify(s)}`);
+  }
+  // cada trecho trocado ainda existe numa descrição (senão a troca deixou de valer calada)
+  for (const [antes] of DESCRICOES_SEM_PIN) assert(descricoes.some(({ d }) => d.includes(antes)), `trecho sumiu: ${antes}`);
+  // a troca é só do trecho: o resto da descrição fica igual
+  const fiscal = toolsByName.emit_fiscal_note.description;
+  assertEquals(descricaoParaOModelo(fiscal, CHAVE_LIGADA), fiscal.replace("Só admin, exige confirmação e PIN.", "Só admin, exige confirmação."));
+});
+
+Deno.test("textos sem PIN: o prompt (os dois blocos, os dois canais) não fala de PIN com a chave ligada; desligada, o de antes", () => {
+  for (const channel of ["panel", "whatsapp"] as const) {
+    const ctx = { userName: "Teste", userRole: "admin", channel, agora: new Date("2026-12-08T15:00:00Z") };
+    const ligado = buildSystemBlocks(CHAVE_LIGADA, ctx);
+    for (const b of ligado) assert(!b.text.includes("PIN"), b.text.split("\n").filter((l) => l.includes("PIN")).join("\n"));
+    const antes = buildSystemBlocks({}, ctx);
+    for (const s of OUTROS_VALORES) assertEquals(buildSystemBlocks(s, ctx), antes, `${channel} ${JSON.stringify(s)}`);
+    const texto = antes.map((b) => b.text).join("\n");
+    for (const velho of [
+      "WhatsApp: o usuário responde *sim*/*não*, ou *sim <PIN>* em alto risco).",
+      "É risco alto (confirmação + PIN) e a confirmação mostra o resumo.",
+      "Ação sensível → confirmação/PIN.",
+      "register_payment (pede sim com PIN)",
+      "o sistema vai exigir confirmação + PIN.",
+      "*sim* (ou *sim <PIN>* para cliente) ou \"não, muda X\"",
+      "É ação forte (confirmação + PIN, só admin)",
+      "as linhas; o PIN só manda o PDF.",
+      "e o dono confirma com PIN.",
+      "não peça confirmação nem PIN.",
+    ]) assertStringIncludes(texto, velho);
+    if (channel === "whatsapp") assertStringIncludes(antes[1].text, 'rejeitar" (ou *sim <PIN>* em alto risco). Você não escreve essa instrução.');
+    // o estável continua o mesmo nos dois canais com a chave ligada (o cache compartilhado)
+    assertEquals(ligado[0].text, buildSystemBlocks(CHAVE_LIGADA, { ...ctx, channel: channel === "panel" ? "whatsapp" : "panel" })[0].text);
+  }
+});
+
+Deno.test("textos sem PIN: as três listas que o modelo lê passam por descricaoParaOModelo (ai-agent, Claude Max, ferramenta_extra)", async () => {
+  const agente = await Deno.readTextFile(new URL("./agent.ts", import.meta.url));
+  assertStringIncludes(agente, "name: t.name, description: descricaoParaOModelo(t.description, params.toolCtx?.settings), input_schema: t.input_schema,");
+  assertStringIncludes(agente, "description: descricaoParaOModelo(alvo.description, amb.toolCtx.settings),");
+  // o resumo do cartão recebe semPin só quando a regra nova vale para o pedido (a decisão é a de 081e31dd)
+  assertStringIncludes(agente, '...(pelaOrigem !== "antiga" ? { semPin: true } : {}),');
+  const max = await Deno.readTextFile(new URL("../../erp-mcp/index.ts", import.meta.url));
+  assertStringIncludes(max, "name: t.name, description: descricaoParaOModelo(t.description, settings), input_schema: t.input_schema,");
 });

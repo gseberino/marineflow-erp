@@ -1045,11 +1045,14 @@ export function resumirPropostaDoCaso(
   args: Record<string, any>,
   _userId: string,
   retrato?: Record<string, unknown> | null,
+  /** Confirmação pela origem (seguimento de 081e31dd): o pedido é do dono com a chave ligada; o texto sem PIN. */
+  semPin = false,
 ): Promise<string> {
-  return Promise.resolve(textoDoResumo(args, retrato as RetratoDoAudio | null | undefined));
+  return Promise.resolve(textoDoResumo(args, retrato as RetratoDoAudio | null | undefined, semPin));
 }
 
-function textoDoResumo(args: Record<string, any>, r: RetratoDoAudio | null | undefined): string {
+function textoDoResumo(args: Record<string, any>, r: RetratoDoAudio | null | undefined, semPin = false): string {
+  const sim = semPin ? "*sim*" : "*sim <PIN>*";
   if (!nValido(args?.n)) return naoHaCaso(args?.n);
   if (!r) return NAO_TERMINOU;
   if (typeof r.recusa === "string") return r.recusa;
@@ -1057,15 +1060,15 @@ function textoDoResumo(args: Record<string, any>, r: RetratoDoAudio | null | und
   const numero = r.numero;
   // Sem envio agora (o dono pediu, ou fora do horário): sem pendência. O ORÇ fica em rascunho, e o caso volta no cartão.
   if (args.sem_enviar === true) {
-    return `⚠️ ${r.ja_existia ? "O" : "Criei o"} ${numero} em rascunho, e nada foi ao cliente. Para mandar depois: *retorno* e o *sim <PIN>* do caso.`;
+    return `⚠️ ${r.ja_existia ? "O" : "Criei o"} ${numero} em rascunho, e nada foi ao cliente. Para mandar depois: *retorno* e o ${sim} do caso.`;
   }
   if (foraDoHorario()) {
-    return `⚠️ ${r.ja_existia ? "O" : "Criei o"} ${numero} em rascunho, e nada foi ao cliente: fora do horário de envio (8h às 20h). A partir das 8h, mande *retorno*: o *sim <PIN>* do caso manda o PDF.`;
+    return `⚠️ ${r.ja_existia ? "O" : "Criei o"} ${numero} em rascunho, e nada foi ao cliente: fora do horário de envio (8h às 20h). A partir das 8h, mande *retorno*: o ${sim} do caso manda o PDF.`;
   }
   const quem = `para *${r.rotulo}*${r.unidade_nome ? ` · ${r.unidade_nome}` : ""} (WhatsApp ••${r.phone.slice(-4)}, o contato do caso)`;
   const rodape = [
-    `*sim <PIN>* manda o PDF do ${numero} a ${r.rotulo}`,
-    `*não* não manda nada: o ${numero} fica em rascunho na lista. Para mudar algo, ajuste na tela antes do *sim <PIN>*.`,
+    `${sim} manda o PDF do ${numero} a ${r.rotulo}`,
+    `*não* não manda nada: o ${numero} fica em rascunho na lista. Para mudar algo, ajuste na tela antes do ${sim}.`,
   ];
   if (r.ja_existia) {
     const linhas = r.linhas ?? [];

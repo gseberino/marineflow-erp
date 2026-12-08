@@ -50,7 +50,15 @@ from ai_operator_audit where event_type like 'confirmacao_pela_origem:%' order b
 ## Limites conhecidos
 
 - A exceção vale para o **turno** (como a marca `leuTextoDeFora`): o texto lido num turno anterior não segura o turno seguinte. É o que a decisão pediu ("no mesmo turno/pedido").
-- Os textos de alguns cartões montados fora do executor ainda dizem "*sim <PIN>*" (cartão do retorno e do parceiro, o lote da papelada do secretário, o PDF do acorde da uma-voz, `notaDeConfirmacao` para pendência de risco alto antiga). Com a chave ligada, a aprovação do dono pelo WhatsApp já não pede o PIN nessas pendências; só o texto ficou.
-- O prompt do assistente (`prompt.ts`) ainda descreve "confirmação + PIN" em algumas ações. Não foi mexido (cache e testes do prompt): quando a ferramenta roda direto, o modelo recebe o resultado da execução, e não `pending: true`.
+- ~~Os textos de alguns cartões montados fora do executor ainda dizem "*sim <PIN>*"~~ e ~~o prompt ainda descreve "confirmação + PIN"~~: resolvido no seguimento (textos sem PIN, abaixo).
+- Os textos que vêm prontos do banco (funções SQL do retorno e do parceiro: o cartão, `retorno_dito`/`retorno_decidir_dito`, a C13 do SQL) ainda dizem "*sim <PIN>*": trocar exige migration. Com a chave ligada, o "sim" sozinho do dono já aprova essas pendências; só o texto ficou. A tela de usuários do app (`AppUserEditDialog`) ainda explica o PIN de aprovação no formato "sim <PIN>" (vale para quem não é o dono).
+
+## Seguimento: os textos sem PIN (08/12/2026)
+
+Só texto, nenhuma decisão mudou (quem aprova, o risco gravado, o que executa, a validação do PIN e as guardas continuam as de cima). Com a chave ligada, o que o dono e o modelo leem não fala de PIN; desligada (ausente, outro valor), cada texto é o de antes, byte a byte.
+
+- Pelo canal (o turno é do dono conferido: `textoSemPinParaODono(settings, pedidoDoDono)`): o rodapé do cartão e da pendência reapresentada/próxima (`notaDeConfirmacao`), a trava do "1" da agenda, o "veio um ajuste junto", a guarda do PIN solto na frase, a C13/P13 e o "PIN não vale junto da letra" das camadas do retorno e do parceiro, o detalhe do *lote* da papelada.
+- Pelo executor (`decisaoPelaOrigem !== "antiga"`): o resumo do orçamento livre, o do ORÇ do caso do retorno e o aviso do destino do dinheiro do favorecido; a recusa do nome com caso amarrado.
+- Pela chave só (o texto vai ao dono, que aprova do número dele): o prompt (`prompt.ts`), as descrições de ferramenta que o modelo lê (`descricaoParaOModelo`: ai-agent, Claude Max, conector), o cartão do acorde (acompanhar-conversas) e a pergunta dos lembretes (receivable-reminders).
 - Pendência que veio da conversa anterior (`pendencia_herdada`): o "sim" sem PIN a reapresenta uma vez antes de executar (proteção contra o "ok" que respondia outra coisa). Ficou como estava.
 - As guardas que impedem o PIN digitado de ir ao modelo (PIN solto na frase, "sim <PIN>" sem nada esperando) continuam ligadas: se o dono ainda digitar o PIN por hábito, ele não vai ao modelo.

@@ -26,7 +26,7 @@ import {
 import { type DepsDoPin, levarAoWhatsApp } from "../_shared/ai/conector/pin-no-whatsapp.ts";
 // Confirmação pela origem (decisão do dono, 08/12/2026: "pode tirar de tudo"): com a chave ligada, o pedido daqui é do dono
 // e executa direto; depois de ler texto de fora, cartão com a frase — nunca o PIN no WhatsApp.
-import { confirmacaoPelaOrigemLigada, pedidoDoDonoNoConector } from "../_shared/ai/confirmacao-pela-origem.ts";
+import { confirmacaoPelaOrigemLigada, descricaoParaOModelo, pedidoDoDonoNoConector } from "../_shared/ai/confirmacao-pela-origem.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -118,9 +118,12 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
   const servidor: ServidorDoTurno = {
     nome: "hbr-erp",
     instrucoes: semPin ? INSTRUCOES_DO_CONECTOR_SEM_PIN : INSTRUCOES_DO_CONECTOR,
+    // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada, as descrições não falam de PIN.
     listar: () => [
-      ...Object.values(toolsByName).map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema })),
-      ...FERRAMENTAS_DO_CONECTOR.map((f) => ({ ...f, input_schema: f.input_schema as unknown as Record<string, unknown> })),
+      ...Object.values(toolsByName).map((t) => ({ name: t.name, description: descricaoParaOModelo(t.description, settings), input_schema: t.input_schema })),
+      ...FERRAMENTAS_DO_CONECTOR.map((f) => ({
+        ...f, description: descricaoParaOModelo(f.description, settings), input_schema: f.input_schema as unknown as Record<string, unknown>,
+      })),
     ],
     async chamar(nome, argumentos) {
       const args = (argumentos ?? {}) as Record<string, unknown>;

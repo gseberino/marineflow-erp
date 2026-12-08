@@ -1410,3 +1410,28 @@ Deno.test("F5 P11.9: o PDF do cartão sai com ctx.envioPeloCartao, que volta a u
     assertEquals(g.c.envioPeloCartao, undefined);
   });
 });
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): o cartão do ORÇ do caso, sem PIN para o dono ─────────────────────
+// semPin chega do executor (agent.ts) quando a regra nova vale para o pedido; ausente = o texto de antes, byte a byte.
+Deno.test("pela origem: o resumo do ORÇ do caso fala do *sim* com semPin; sem ele, do *sim <PIN>* de antes", async () => {
+  const args = { n: 1, titulo: "Troca do controlador", trocas: [{ linha: 1, preco: 1320 }] };
+  const f = fluxo(rotasDoDitado());
+  const retrato = await comRelogio(MEIO_DIA, () => criarOrcamentoDoAudio(args, f.c, depsFalsos(f).deps)) as Record<string, unknown>;
+  const [antes, agora] = await comRelogio(MEIO_DIA, async () => [
+    await resumirPropostaDoCaso(null, args, "dono", retrato),
+    await resumirPropostaDoCaso(null, args, "dono", retrato, true),
+  ]);
+  assertStringIncludes(antes, "*sim <PIN>* manda o PDF do ORÇ-00151 a Ana");
+  assertStringIncludes(antes, "ajuste na tela antes do *sim <PIN>*.");
+  assertEquals(agora, antes.split("*sim <PIN>*").join("*sim*"));
+  assertEquals(agora.includes("PIN"), false);
+  // as recusas de uma linha também: sem_enviar e fora do horário
+  const semEnviar = await comRelogio(MEIO_DIA, () => resumirPropostaDoCaso(null, { ...args, sem_enviar: true }, "dono", retrato, true));
+  assertEquals(semEnviar, "⚠️ Criei o ORÇ-00151 em rascunho, e nada foi ao cliente. Para mandar depois: *retorno* e o *sim* do caso.");
+  const noite = await comRelogio(NOITE, async () => [
+    await resumirPropostaDoCaso(null, args, "dono", retrato),
+    await resumirPropostaDoCaso(null, args, "dono", retrato, true),
+  ]);
+  assertStringIncludes(noite[0], "o *sim <PIN>* do caso manda o PDF.");
+  assertEquals(noite[1], noite[0].replace("*sim <PIN>*", "*sim*"));
+});

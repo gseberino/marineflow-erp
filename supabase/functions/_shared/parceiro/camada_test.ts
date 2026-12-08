@@ -272,3 +272,13 @@ Deno.test("webhook: a marca da palavra do parceiro entra ao lado da do retorno",
   const fonte = await Deno.readTextFile(new URL("../../whatsapp-webhook/index.ts", import.meta.url));
   assert(/\(await ehPalavraDoRetornoLigada\(admin, t\)\) \|\|(?:\s*\/\/[^\n]*)*\s*\(await ehPalavraDoParceiroLigada\(admin, t\)\)/.test(fonte));
 });
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): P13 sem PIN para o dono com a chave ligada ───────────────────────
+Deno.test("pela origem: P13 pede o *sim* com semPin; sem ele, o *sim <PIN>* de antes, e nada é confirmado nos dois", async () => {
+  assertEquals(P13("Enviar lembrete"), "Antes deste cartão há outro pedido aberto: *Enviar lembrete*. Responda a ele (*sim <PIN>* ou *não*) e mande *parceiro*.");
+  assertEquals(P13("Enviar lembrete", true), P13("Enviar lembrete").replace("*sim <PIN>*", "*sim*"));
+  const outro = deps({ ponteiroAtual: "outra", resposta: { ok: true, precisa_pin: true, texto: "Anotei", cartao_id: "cp-1" } });
+  outro.d.semPin = true;
+  assertEquals((await camadaDoParceiro("3 r sim 7391", outro.d))?.texto, P13("Enviar lembrete", true));
+  assertEquals(outro.reg.confirmados, []);
+});

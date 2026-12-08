@@ -102,6 +102,48 @@ export function motivoDoCartaoSemPin(motivo: string): string {
   return motivo ? `${motivo}; risco alto sem PIN (pedido do dono)` : "risco alto sem PIN (pedido do dono)";
 }
 
+// ─── Os textos que falavam de PIN (seguimento de 081e31dd, 08/12/2026) ──────────────────────────────────────────────
+// Só escolhem a frase. Quem decide se o PIN é pedido continua sendo decisaoPelaOrigem e dispensaPinDoDono; com a chave
+// desligada (ou no turno de quem não é o dono) cada texto é o de antes, byte a byte.
+
+/**
+ * Os textos deste turno ao dono deixam de falar em PIN? Chave ligada e o turno é do dono (pedidoDoDono). O turno da
+ * automação dele (o vigia) também: quem responde ao cartão é ele, do número dele, e ali o "sim" não pede PIN
+ * (dispensaPinDoDono). O mesmo que `decisaoPelaOrigem(...) !== "antiga"`.
+ */
+export function textoSemPinParaODono(settings: Record<string, string> | null | undefined, pedido: PedidoDoDono | null | undefined): boolean {
+  return confirmacaoPelaOrigemLigada(settings) && pedidoValido(pedido);
+}
+
+/**
+ * As descrições de ferramenta que falavam de PIN, com a chave ligada (o que o modelo lê: ai-agent, Claude Max e conector).
+ * Cada par é [o trecho de antes, o de agora]. O teste confere que todo trecho de antes ainda existe numa descrição (senão a
+ * troca deixou de valer calada) e que, com a chave ligada, nenhuma descrição fala de PIN.
+ */
+export const DESCRICOES_SEM_PIN: ReadonlyArray<readonly [string, string]> = [
+  // set_tool_autonomy
+  ["Só admin, e é ação forte: pede confirmação e PIN.", "Só admin, e é ação forte: pede confirmação."],
+  // emit_fiscal_note e emit_fiscal_service_note
+  ["Só admin, exige confirmação e PIN.", "Só admin, exige confirmação."],
+  // approve_quote_full
+  ["Ação de dinheiro: confirmação + PIN.", "Ação de dinheiro: pede confirmação."],
+  // retorno_orcar_caso
+  ["; o PIN só manda o PDF.", "; o *sim* só manda o PDF."],
+  // as que só rodam pela confirmação do cartão (fora da lista do modelo no ai-agent; o erp-mcp lista o registro inteiro)
+  ["que o dono confirmou com \"sim <PIN>\"", "que o dono confirmou com \"sim\""],
+  ["que o dono aprovou com \"sim <PIN>\"", "que o dono aprovou com \"sim\""],
+  // confirmar_pendencia (conector)
+  ["; risco alto não: esse confirma no WhatsApp da HBR com PIN)", ")"],
+];
+
+/** A descrição da ferramenta como o modelo a lê: com a chave ligada, sem a fala do PIN; desligada, a de sempre. */
+export function descricaoParaOModelo(descricao: string, settings: Record<string, string> | null | undefined): string {
+  if (!confirmacaoPelaOrigemLigada(settings)) return descricao;
+  let d = descricao;
+  for (const [antes, agora] of DESCRICOES_SEM_PIN) d = d.split(antes).join(agora);
+  return d;
+}
+
 // ─── Quem é o dono, por canal ───────────────────────────────────────────────────────────────────────────────────────
 // Só com a chave ligada: desligada, nada é lido (o turno fica exatamente como era). Erro ao ler o dono = sem pedido do
 // dono (a regra antiga, o lado seguro).

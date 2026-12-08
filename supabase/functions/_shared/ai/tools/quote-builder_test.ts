@@ -726,3 +726,29 @@ Deno.test("fakes 1e. imposto que não gravou é dito, e encargos não finge o va
   assertEquals(r.encargos, null);
   assert(r.problemas.some((p: string) => p.includes("imposto/comissão")));
 });
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): os textos que falavam de PIN ─────────────────────────────────────
+// Chave ligada e pedido do dono: o cartão e a recusa não falam de PIN. Desligada (ou quem não é o dono): o texto de antes.
+const LIGADA = { ai_confirmacao_pela_origem: "ligada" };
+
+Deno.test("pela origem: o resumo do orçamento livre termina no *sim* com semPin; sem ele, no *sim <PIN>* de antes", async () => {
+  const antes = await resumirOrcamentoLivre(bancoFalso({ historico: 9999 }).db, ARGS_LIVRES, {});
+  const agora = await resumirOrcamentoLivre(bancoFalso({ historico: 9999 }).db, ARGS_LIVRES, { semPin: true });
+  assertStringIncludes(antes, "Total: R$ 5.400 · *sim <PIN>* cria o rascunho, e nada vai ao cliente");
+  assertEquals(agora, antes.replace("*sim <PIN>*", "*sim*"));
+  assertEquals(agora.includes("PIN"), false);
+});
+
+Deno.test("pela origem: a recusa do nome com caso amarrado não fala de PIN para o dono com a chave ligada", () => {
+  const b = bancoFalso();
+  const args = { client_name: "João", vessel_id: "v-1", title: "x", items: [{ keyword: "Bateria" }] };
+  const antiga = tool.preValidar!(args, ctxDe(b.db, { sessaoAmarrada: true }))!;
+  assertStringIncludes(antiga.error, "o dono confere antes do PIN.");
+  // chave ligada, mas sem pedido do dono (técnico, outro número): o texto de antes
+  assertEquals(tool.preValidar!(args, ctxDe(b.db, { sessaoAmarrada: true, settings: LIGADA }))!.error, antiga.error);
+  // pedido do dono com a chave desligada: o texto de antes
+  assertEquals(tool.preValidar!(args, ctxDe(b.db, { sessaoAmarrada: true, pedidoDoDono: { canal: "whatsapp" } }))!.error, antiga.error);
+  const nova = tool.preValidar!(args, ctxDe(b.db, { sessaoAmarrada: true, settings: LIGADA, pedidoDoDono: { canal: "whatsapp" } }))!;
+  assertEquals(nova.error, antiga.error.replace("antes do PIN.", "antes de aprovar."));
+  assertEquals(String(nova.error).includes("PIN"), false);
+});

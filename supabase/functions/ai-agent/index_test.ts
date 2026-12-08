@@ -295,7 +295,7 @@ Deno.test("lote F1: toda resposta da camada de confirmação do WhatsApp entra n
 
 Deno.test("lote F1: 'já decidida' diz o desfecho real e segue a fila; o painel responde 409 em português com o resultado", () => {
   const resolver = fonte.slice(fonte.indexOf("async function resolveWhatsAppConfirmation("), fonte.indexOf("async function comAProximaPendencia("));
-  assertStringIncludes(resolver, "return await comAProximaPendencia(admin, pending, textoDoDesfecho(pending), clearedMetadata);");
+  assertStringIncludes(resolver, "return await comAProximaPendencia(admin, pending, textoDoDesfecho(pending), clearedMetadata, textoSemPin);");
   assert(!fonte.includes("Essa pendência não existe mais ou já foi decidida"), "a frase vaga saiu");
   assertStringIncludes(fonte, "return jr({ error: textoDoDesfecho(pending), resultado: pending.status }, 409);");
   assert(!fonte.includes('"processada" : pending.status'), "nada de 'já foi rejected'");
@@ -659,7 +659,8 @@ Deno.test("guarda do PIN: depois da confirmação, antes do modelo e sem gravar 
   assert(fonte.indexOf("const confirmation = parseConfirmationReply(text") < guarda, "depois da confirmação");
   assert(guarda < fonte.indexOf("let effectiveText = text;"), "antes de o texto seguir adiante");
   const bloco = fonte.slice(guarda, fonte.indexOf("let effectiveText = text;"));
-  assertStringIncludes(bloco, "queueWhatsAppReply(admin, phoneNormalized, PIN_NA_MENSAGEM)");
+  // a frase saiu para whatsapp-channel.ts (textoDoPinNaMensagem, com a versão da confirmação pela origem)
+  assertStringIncludes(bloco, "queueWhatsAppReply(admin, phoneNormalized, textoDoPinNaMensagem(textoSemPin))");
   assert(!bloco.includes("gravarDecisaoNaConversa"), "o texto não entra na conversa");
   assert(!bloco.includes("ai_operator_messages"), "o texto não entra na conversa");
   assert(!bloco.includes("pin_attempts"), "não conta como tentativa errada");
@@ -668,8 +669,10 @@ Deno.test("guarda do PIN: depois da confirmação, antes do modelo e sem gravar 
 // Fase 7d, correção R1 (06/11/2026): a trava do "1" da agenda. O que se protege: ela vem depois da trava do comprovante e antes da confirmação (senão o "1" aprova o
 // pedido sem PIN e o "2" o rejeita); responde e volta sem mexer na pendência nem na sessão.
 Deno.test("trava do 1 da agenda: depois da trava do comprovante, antes da confirmação; responde e volta sem tocar na pendência", () => {
-  const chamada = turno.indexOf("await textoDaTravaDaAgenda(admin, { sessionId, phone: phoneNormalized, texto: text, citado, metadata });");
+  const chamada = turno.indexOf("await textoDaTravaDaAgenda(admin, {");
   assert(chamada > 0, "falta a trava");
+  // confirmação pela origem (seguimento de 081e31dd): o semPin só escolhe a frase
+  assertStringIncludes(turno.slice(chamada), "sessionId, phone: phoneNormalized, texto: text, citado, metadata, ...(textoSemPin ? { semPin: true } : {}),");
   assert(turno.indexOf("textoDaTravaDoComprovante(") < chamada, "depois da trava do comprovante");
   assert(chamada < turno.indexOf("const confirmation = parseConfirmationReply(text"), "antes da confirmação");
   const bloco = turno.slice(chamada, turno.indexOf("const confirmation = parseConfirmationReply(text"));
@@ -687,7 +690,7 @@ Deno.test("trava do 1 da agenda: depois da trava do comprovante, antes da confir
 // Retorno F3 (P8.2): o sim do ditado passa pela mesma saída de toda pendência, e o cartão guardado volta para o ponteiro.
 Deno.test("Retorno F3: depois do sim do ditado, comAProximaPendencia devolve o ponteiro do cartão", () => {
   const resolver = fonte.slice(fonte.indexOf("async function resolveWhatsAppConfirmation("), fonte.indexOf("async function comAProximaPendencia("));
-  assertStringIncludes(resolver, "return await comAProximaPendencia(admin, pending, message, clearedMetadata);");
+  assertStringIncludes(resolver, "return await comAProximaPendencia(admin, pending, message, clearedMetadata, textoSemPin);");
   const proxima = fonte.slice(fonte.indexOf("async function comAProximaPendencia("));
   assertStringIncludes(proxima, "proximaPendenciaGuardada(admin, metadataLimpa)");
   assertStringIncludes(proxima, "pending_confirm_action_id: guardada.pendencia.id");
@@ -914,4 +917,29 @@ Deno.test("pela origem: o sim do WhatsApp dispensa o PIN só para o dono com a c
   // o caminho do PIN (tentativas, 3 erros rejeitam) continua inteiro para quem não é o dono
   assertStringIncludes(resolver, "const pinOk = await verifyPin(confirmation.pin, appUser.ai_whatsapp_pin_hash);");
   assertStringIncludes(resolver, 'sem_pin: "confirmacao_pela_origem"');
+});
+
+// Confirmação pela origem, os textos (seguimento de 081e31dd): o ai-agent escolhe a frase sem PIN só pelo pedido do dono
+// que a porta de entrada conferiu (textoSemPinParaODono: chave ligada E toolCtx.pedidoDoDono). As frases têm teste ao lado
+// da fonte (whatsapp-channel_test, whatsapp-resposta_test, retorno-camada_test, camada_test do parceiro, papelada).
+Deno.test("pela origem, textos: o tratador e as respostas do WhatsApp escolhem a frase pelo pedido do dono conferido", () => {
+  const tratador = fonte.slice(fonte.indexOf("async function tratarMensagemDoWhatsApp("), fonte.indexOf("async function handleWhatsAppTurn("));
+  const tratadorOuTurno = tratador || fonte;
+  assertStringIncludes(tratadorOuTurno, "const textoSemPin = textoSemPinParaODono(settings, toolCtx?.pedidoDoDono);");
+  assertStringIncludes(fonte, "const naoExecutei = textoDoAjusteJuntoDoSim(textoSemPin);");
+  assertStringIncludes(fonte, "const reapresentada = textoDaPendenciaReapresentada(herdada, textoSemPin);");
+  assertStringIncludes(fonte, "...(textoSemPin ? { semPin: true } : {}),\n  });".replace(/\n/g, fonte.includes("\r\n") ? "\r\n" : "\n"));
+  assertStringIncludes(fonte, "executarComandoDoSecretario(admin, comandoDoResumo, { phone: phoneNormalized, ...(textoSemPin ? { semPin: true } : {}) })");
+  // as camadas do retorno e do parceiro: o mesmo flag, pelo toolCtx do turno
+  assertStringIncludes(fonte, "semPin: textoSemPinParaODono(c.settings, c.toolCtx?.pedidoDoDono),");
+  assertStringIncludes(fonte, "semPin: depsRetorno.semPin,");
+  // a confirmação: o próximo pedido mostrado depois do sim/não
+  const resolver = fonte.slice(fonte.indexOf("async function resolveWhatsAppConfirmation("), fonte.indexOf("async function notifyAdminsPinFailure("));
+  assertStringIncludes(resolver, "const textoSemPin = textoSemPinParaODono(toolCtx.settings, toolCtx.pedidoDoDono);");
+  assertEquals(resolver.split("clearedMetadata, textoSemPin);").length - 1, 3, "o desfecho, a rejeição e a aprovação");
+  // o cartão do turno do modelo e o da entrega do Max
+  assertStringIncludes(modeloWa, "textoSemPinParaODono(settings, toolCtx?.pedidoDoDono),");
+  assertStringIncludes(entregaMax, "textoSemPinParaODono(settings, await pedidoDoDonoNoWhatsApp(admin, settings, { userId: appUser.id, telefone: phoneNormalized })),");
+  // e a decisão do PIN continua a de 081e31dd, intocada
+  assertStringIncludes(resolver, 'if (pending.risk_level === "high" && !semPinPeloDono) {');
 });

@@ -120,9 +120,13 @@ export function resolveOptionAsUserText(option: { label: string; value: string }
   return option.label;
 }
 
-/** O rodapé que diz como responder a uma pendência — na proposta e na reapresentação. */
-export function notaDeConfirmacao(risco: string | null | undefined): string {
-  return risco === "high"
+/**
+ * O rodapé que diz como responder a uma pendência — na proposta e na reapresentação. `semPin` (confirmação pela origem,
+ * seguimento de 081e31dd): quem responde é o dono, do número dele, com a chave ligada — ali o "sim" não pede PIN em
+ * pendência nenhuma (dispensaPinDoDono), e o rodapé é o do "sim" também no risco alto. Ausente = o texto de antes.
+ */
+export function notaDeConfirmacao(risco: string | null | undefined, semPin = false): string {
+  return risco === "high" && !semPin
     ? "\n\nPara aprovar, responda: *sim <SEU PIN>*. Para rejeitar: *não*."
     : "\n\nResponda *sim* para aprovar ou *não* para rejeitar.";
 }
@@ -239,13 +243,33 @@ export function decidirPendenciaHerdada(resposta: ConfirmationReply): "resolver"
   return resposta.decision === "approve" && !resposta.pin ? "reapresentar" : "resolver";
 }
 
+/**
+ * A guarda do PIN solto na frase (ai-agent): o PIN digitado não vai ao modelo, e o dono lê como aprovar. Saiu de
+ * ai-agent/index.ts (era a constante de lá) para o texto ter teste. `semPin` (confirmação pela origem, seguimento de
+ * 081e31dd): o turno é do dono com a chave ligada, e aprovar é só o *sim*. A guarda continua a mesma.
+ */
+export const PIN_NA_MENSAGEM =
+  "Parece que o seu PIN foi junto na mensagem, então não li o resto e nada foi executado. Para aprovar um pedido, mande *sim <PIN>* sozinho. Apague essa mensagem do chat.";
+export const PIN_NA_MENSAGEM_SEM_PIN =
+  "Parece que o seu PIN foi junto na mensagem, então não li o resto e nada foi executado. Para aprovar um pedido, mande só *sim*. Apague essa mensagem do chat.";
+export function textoDoPinNaMensagem(semPin = false): string {
+  return semPin ? PIN_NA_MENSAGEM_SEM_PIN : PIN_NA_MENSAGEM;
+}
+
+/** "sim <PIN> mas manda amanhã" (ai-agent): nada executado. `semPin` como em textoDoPinNaMensagem. */
+export function textoDoAjusteJuntoDoSim(semPin = false): string {
+  return semPin
+    ? "Não executei: veio um ajuste junto da confirmação. Para aprovar como está, mande só *sim*. Para ajustar, escreva o ajuste sem começar por sim/ok, que eu refaço o pedido."
+    : "Não executei: veio um ajuste junto da confirmação. Para aprovar como está, mande só *sim* (ou *sim <SEU PIN>*, se o pedido for de alto risco). Para ajustar, escreva o ajuste sem começar por sim/ok, que eu refaço o pedido.";
+}
+
 /** O texto da pendência mostrada de novo na conversa nova. */
 export function textoDaPendenciaReapresentada(pendencia: {
   title: string;
   summary?: string | null;
   risk_level?: string | null;
   created_at?: string | null;
-}): string {
+}, semPin = false): string {
   const quando = pendencia.created_at
     ? new Date(pendencia.created_at).toLocaleString("pt-BR", {
       timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
@@ -253,7 +277,7 @@ export function textoDaPendenciaReapresentada(pendencia: {
     : null;
   const cabecalho = quando ? `Este pedido de ${quando} ainda espera a sua resposta:` : "Este pedido ainda espera a sua resposta:";
   // Sem ⚠️ (15/10/2026): o ícone fica para erro e risco, não para toda confirmação.
-  return `${cabecalho}\n*${pendencia.title}*\n${pendencia.summary ?? ""}${notaDeConfirmacao(pendencia.risk_level)}`;
+  return `${cabecalho}\n*${pendencia.title}*\n${pendencia.summary ?? ""}${notaDeConfirmacao(pendencia.risk_level, semPin)}`;
 }
 
 /**
@@ -266,9 +290,10 @@ export function textoDaPendenciaReapresentada(pendencia: {
 export function textoDaProximaPendencia(
   pendencia: { title: string; summary?: string | null; risk_level?: string | null },
   restantes: number,
+  semPin = false,
 ): string {
   const cabecalho = restantes > 1 ? `Próximo pedido (faltam ${restantes}):` : "Último pedido que falta:";
-  return `${cabecalho}\n*${pendencia.title}*\n${pendencia.summary ?? ""}${notaDeConfirmacao(pendencia.risk_level)}`;
+  return `${cabecalho}\n*${pendencia.title}*\n${pendencia.summary ?? ""}${notaDeConfirmacao(pendencia.risk_level, semPin)}`;
 }
 
 /** Sessão de WhatsApp: reusa se ativa há menos de 4h, senão cria uma nova (levando a pendência viva). */
@@ -672,18 +697,18 @@ export function exemploDaOpcao(opcoes: unknown): string | null {
 }
 
 /** A pergunta de volta: nada foi executado nem rejeitado. No "2", o caminho do pedido é recusar; com risco alto, o sim leva o PIN. */
-export function textoDaDuvidaDaAgenda(p: { numero: "1" | "2"; titulo: string; risco?: string | null; exemplo: string | null }): string {
+export function textoDaDuvidaDaAgenda(p: { numero: "1" | "2"; titulo: string; risco?: string | null; exemplo: string | null; semPin?: boolean }): string {
   const pedido = p.numero === "2"
     ? "Para recusar o pedido, mande *não*."
-    : `Para aprovar o pedido, mande ${p.risco === "high" ? "*sim <SEU PIN>*" : "*sim*"}.`;
+    : `Para aprovar o pedido, mande ${p.risco === "high" && p.semPin !== true ? "*sim <SEU PIN>*" : "*sim*"}.`;
   const agenda = p.exemplo ? `Para a agenda, diga com as palavras (por exemplo, "${p.exemplo}").` : "Para a agenda, diga com as palavras.";
   return `Fiquei em dúvida: esse "${p.numero}" é para o pedido "${p.titulo}", que espera o seu sim, ou para a agenda? ${pedido} ${agenda}`;
 }
 
 /** Citou a mensagem da agenda (correção T1): não há dúvida, é para a agenda; o número sozinho é que não diz a qual pergunta. O pedido segue esperando. */
-export function textoDoNumeroNaAgenda(p: { numero: "1" | "2"; titulo: string; risco?: string | null; exemplo: string | null }): string {
+export function textoDoNumeroNaAgenda(p: { numero: "1" | "2"; titulo: string; risco?: string | null; exemplo: string | null; semPin?: boolean }): string {
   const agenda = p.exemplo ? `diga com as palavras (por exemplo, "${p.exemplo}").` : "diga com as palavras.";
-  return `Esse "${p.numero}" é para a agenda: ${agenda} O pedido "${p.titulo}" continua esperando o seu ${p.risco === "high" ? "*sim <SEU PIN>*" : "*sim*"}.`;
+  return `Esse "${p.numero}" é para a agenda: ${agenda} O pedido "${p.titulo}" continua esperando o seu ${p.risco === "high" && p.semPin !== true ? "*sim <SEU PIN>*" : "*sim*"}.`;
 }
 
 /**
@@ -699,7 +724,11 @@ export function textoDoNumeroNaAgenda(p: { numero: "1" | "2"; titulo: string; ri
 export async function textoDaTravaDaAgenda(
   // deno-lint-ignore no-explicit-any
   admin: any,
-  p: { sessionId: string; phone: string; texto: string; citado: string | null; metadata: Record<string, unknown> },
+  p: {
+    sessionId: string; phone: string; texto: string; citado: string | null; metadata: Record<string, unknown>;
+    /** Confirmação pela origem (seguimento de 081e31dd): o dono, com a chave ligada, aprova sem PIN; só muda o texto. */
+    semPin?: boolean;
+  },
 ): Promise<string | null> {
   const numero = numeroSozinho(p.texto);
   const pendenciaId = p.metadata.pending_confirm_action_id;
@@ -737,7 +766,10 @@ export async function textoDaTravaDaAgenda(
     const dono = await donoDoWhatsApp(admin);
     if (dono?.phone !== p.phone) return null;
     const texto = citouAgenda ? textoDoNumeroNaAgenda : textoDaDuvidaDaAgenda;
-    return texto({ numero, titulo: String(pend.data.title ?? ""), risco: pend.data.risk_level, exemplo: exemploDaOpcao(numeradas[0]?.opcoes) });
+    return texto({
+      numero, titulo: String(pend.data.title ?? ""), risco: pend.data.risk_level, exemplo: exemploDaOpcao(numeradas[0]?.opcoes),
+      ...(p.semPin === true ? { semPin: true } : {}),
+    });
   } catch (e) {
     console.error("[ai-agent][whatsapp] trava do 1 da agenda: leitura falhou, sigo sem travar:", e);
     return null;

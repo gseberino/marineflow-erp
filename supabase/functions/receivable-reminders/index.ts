@@ -46,6 +46,8 @@ import { depoisDaJanelaDaManha } from "../_shared/uma-voz/janela.ts";
 import { avisoDosLembretesDeVencimento } from "../_shared/uma-voz/fontes.ts";
 import { portaoDasConfiguracoes, registrarNoPortao } from "../_shared/uma-voz/registrar.ts";
 import { pedirSimAoDono, proporLembretesDePromessa, proporLembretesDeVencimento, proporLembretesDoSinal } from "./propor.ts";
+// Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o lembrete só com o *sim*.
+import { confirmacaoPelaOrigemLigada } from "../_shared/ai/confirmacao-pela-origem.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -184,7 +186,9 @@ servirComCors(async (req) => {
       return jr({ ok: true, regua: reguaResumo, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
     }
 
-    const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, { teste, conversaLigada, agora });
+    const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, {
+      teste, conversaLigada, agora, ...(confirmacaoPelaOrigemLigada(settings) ? { semPin: true } : {}),
+    });
     // Voz única: a rodada que perguntou fica registrada como "fica como está". Nunca lança.
     await registrarNoPortao(admin, portaoDasConfiguracoes(settings).modo, dono.phone,
       avisoDosLembretesDeVencimento(hoje, agora, ids.length, promessas.propostas.length || sinais.propostas.length

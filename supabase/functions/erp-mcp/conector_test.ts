@@ -402,3 +402,21 @@ Deno.test("conector pela origem: chave desligada (ou com outro valor) = o compor
     assertEquals(c.tabelas.ai_operator_audit.filter((a) => String(a.event_type).startsWith("confirmacao_pela_origem:")), [], valor);
   }
 });
+
+// Confirmação pela origem (seguimento de 081e31dd): a lista que o Claude lê. Com a chave ligada, a descrição de
+// confirmar_pendencia não manda o risco alto ao WhatsApp com PIN (ele se confirma com a frase aqui); desligada, a de antes.
+Deno.test("conector pela origem: na lista de ferramentas, nenhuma descrição fala de PIN com a chave ligada; desligada, a de antes", async () => {
+  const descricoes = async (settings?: Array<{ key: string; value: string }>) => {
+    const c = montar(settings ? { settings } : {});
+    return (await c.chamar("tools/list")).corpo.result.tools as Array<{ name: string; description: string }>;
+  };
+  const antes = await descricoes();
+  const confirmarAntes = antes.find((t) => t.name === "confirmar_pendencia")!.description;
+  assertStringIncludes(confirmarAntes, "risco alto não: esse confirma no WhatsApp da HBR com PIN)");
+  const agora = await descricoes(PELA_ORIGEM);
+  for (const t of agora) assert(!t.description.includes("PIN"), `${t.name}: ${t.description}`);
+  assertEquals(agora.find((t) => t.name === "confirmar_pendencia")!.description,
+    confirmarAntes.replace("; risco alto não: esse confirma no WhatsApp da HBR com PIN)", ")"));
+  // outro valor da chave = a lista de antes, byte a byte
+  assertEquals(await descricoes([{ key: "ai_max_assinantes", value: DONO }, { key: "ai_confirmacao_pela_origem", value: "desligada" }]), antes);
+});

@@ -37,7 +37,8 @@ export async function resumirDoFinanceiro(
   admin: any,
   nome: string,
   args: Record<string, unknown>,
-  quem: { userRole?: string } = {},
+  /** semPin: confirmação pela origem (seguimento de 081e31dd), o pedido do dono com a chave ligada; só muda texto. */
+  quem: { userRole?: string; semPin?: boolean } = {},
 ): Promise<string | null> {
   const ctx = { admin } as unknown as ToolCtx;
   if (nome === "alterar_anotacao_do_extrato") return await resumirAnotacao(ctx, args);
@@ -45,7 +46,7 @@ export async function resumirDoFinanceiro(
   if (nome === "criar_cobranca" || nome === "registrar_contato_de_cobranca" || nome === "alterar_cobranca") {
     return await resumirCobranca(ctx, nome, args);
   }
-  if (nome === "alterar_favorecido") return await resumirFavorecido(ctx, args);
+  if (nome === "alterar_favorecido") return await resumirFavorecido(ctx, args, quem.semPin === true);
   if (nome === "guardar_pagador_do_cliente") return await resumirGuardarPagador(admin, args, quem);
   if (nome === "cadastrar_contraparte_do_extrato") return await resumirCadastroDoExtrato(admin, args);
   if (nome === "definir_prioridade_de_pagamento") return await resumirPrioridade(admin, args);

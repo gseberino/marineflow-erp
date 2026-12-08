@@ -251,11 +251,12 @@ export function tituloDoLembreteDeVencimento(l: LembreteDeVencimento): string {
 }
 
 /** A pergunta que vai ao dono no WhatsApp (a primeira da leva; as outras encadeiam no "sim"/"não"). */
-export function perguntaDoVencimento(l: LembreteDeVencimento, teste: boolean, total: number): string {
+/** `semPin` (confirmação pela origem, seguimento de 081e31dd): o dono, com a chave ligada, aprova só com o *sim*. */
+export function perguntaDoVencimento(l: LembreteDeVencimento, teste: boolean, total: number, semPin = false): string {
   const cabeca = total > 1 ? `Lembretes antes do vencimento para aprovar hoje: ${total}. O primeiro:\n\n` : "";
   // Sem "sim" no exemplo de ajuste: "sim mas troca…" (sem vírgula) é lido como aprovação pelo canal.
   return `${cabeca}Posso mandar este lembrete a ${l.nomeDoCliente}?\n\n${cartaoDoLembreteDeVencimento(l, { teste })}\n\n` +
-    `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high")}`;
+    `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high", semPin)}`;
 }
 
 /** A referência que fica no histórico da conversa: o assistente precisa do id da conta para refazer o pedido. */
@@ -317,13 +318,13 @@ function pedidoDaLeva(l: LembreteDaLeva, teste: boolean): PedidoDaLeva {
 }
 
 /** A pergunta da primeira de uma leva que tem promessa (só vencimento: perguntaDoVencimento, o texto de sempre). */
-export function perguntaDaLeva(l: LembreteDaLeva, teste: boolean, total: number): string {
-  if (ehVencimento(l) && total === 1) return perguntaDoVencimento(l, teste, total);
+export function perguntaDaLeva(l: LembreteDaLeva, teste: boolean, total: number, semPin = false): string {
+  if (ehVencimento(l) && total === 1) return perguntaDoVencimento(l, teste, total, semPin);
   const cabeca = total > 1 ? `Lembretes a clientes para aprovar hoje: ${total}. O primeiro:\n\n` : "";
   const cartao = ehSinal(l) ? cartaoDoLembreteDoSinal(l, { teste })
     : ehPromessa(l) ? cartaoDoLembreteDePromessa(l, { teste }) : cartaoDoLembreteDeVencimento(l, { teste });
   return `${cabeca}Posso mandar este lembrete a ${l.nomeDoCliente}?\n\n${cartao}\n\n` +
-    `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high")}`;
+    `Para mudar a mensagem, diga só o que mudar (ex.: "tira o emoji").${notaDeConfirmacao("high", semPin)}`;
 }
 
 /** Cria as pendências (na ordem), guarda a primeira na sessão, deixa o histórico e pergunta a primeira ao dono. */
@@ -333,7 +334,8 @@ export async function pedirSimAoDono(
   sessao: string,
   metadata: Record<string, unknown>,
   propostas: LembreteDaLeva[],
-  p: { teste: boolean; conversaLigada: boolean; agora: Date },
+  /** semPin: confirmação pela origem (seguimento de 081e31dd), a chave ligada; quem aprova é o dono, do número dele. */
+  p: { teste: boolean; conversaLigada: boolean; agora: Date; semPin?: boolean },
 ): Promise<string[]> {
   const expira = new Date(p.agora.getTime() + 24 * 60 * 60 * 1000).toISOString();
   const soVencimento = propostas.every(ehVencimento);
@@ -355,7 +357,10 @@ export async function pedirSimAoDono(
   if (error || ids.length !== propostas.length) throw new Error(`Falha ao criar os pedidos do lembrete: ${error?.message ?? "sem id"}`);
 
   const primeira = propostas[0];
-  const pergunta = soVencimento ? perguntaDoVencimento(primeira as LembreteDeVencimento, p.teste, propostas.length) : perguntaDaLeva(primeira, p.teste, propostas.length);
+  const semPin = p.semPin === true;
+  const pergunta = soVencimento
+    ? perguntaDoVencimento(primeira as LembreteDeVencimento, p.teste, propostas.length, semPin)
+    : perguntaDaLeva(primeira, p.teste, propostas.length, semPin);
   const { error: eS } = await admin.from("ai_operator_sessions").update({
     metadata: { ...metadata, pending_confirm_action_id: ids[0], pin_attempts: 0, pendencia_herdada: false },
     last_activity_at: p.agora.toISOString(),

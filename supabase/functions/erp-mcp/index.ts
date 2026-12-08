@@ -21,7 +21,7 @@ import { casoAmarradoDaSessao } from "../_shared/ai/tools/registry.ts";
 import { leuTextoDeForaNoJob } from "../_shared/ai/texto-de-fora.ts";
 // Confirmação pela origem (decisão do dono, 08/12/2026): o pedido do dono executa direto; chave para religar o PIN em
 // app_settings.ai_confirmacao_pela_origem (confirmacao-pela-origem.ts).
-import { pedidoDoDonoNoJob } from "../_shared/ai/confirmacao-pela-origem.ts";
+import { descricaoParaOModelo, pedidoDoDonoNoJob } from "../_shared/ai/confirmacao-pela-origem.ts";
 import { ferramentasDoJob } from "../_shared/ai/max/ferramentas-do-job.ts";
 import { responderMcp, type ServidorDoTurno } from "../_shared/ai/max/mcp.ts";
 import { assinanteDoMax, sha256Hex, TIPOS_DO_AGENTE } from "../_shared/ai/max/claude-max.ts";
@@ -128,7 +128,10 @@ export async function handler(req: Request): Promise<Response> {
   };
 
   const servidor: ServidorDoTurno = {
-    listar: () => Object.values(toolsByName).map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema })),
+    // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada, as descrições não falam de PIN.
+    listar: () => Object.values(toolsByName).map((t) => ({
+      name: t.name, description: descricaoParaOModelo(t.description, settings), input_schema: t.input_schema,
+    })),
     async chamar(nome, argumentos) {
       // Pendência ou opções já encerraram o turno: nada mais roda (o usuário ainda vai decidir).
       const { data: atual, error: erroDoJob } = await admin.from("ai_jobs").select("metadata").eq("id", jobId).maybeSingle();

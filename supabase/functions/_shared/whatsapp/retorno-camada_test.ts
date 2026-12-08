@@ -9,6 +9,7 @@ import {
   DITADO_LONGO,
   ehPalavraDoRetornoLigada,
   PIN_NAO_VALE,
+  PIN_NAO_VALE_SEM_PIN,
   ponteiroDoCartao,
   R13,
   r14,
@@ -225,4 +226,26 @@ Deno.test("letra de texto fixo, como 1 L sim <PIN>, segue confirmando", async ()
   const r = await camadaDoRetorno("1 L sim 7391", d);
   assertEquals(reg.confirmados, ["7391"]);
   assertEquals(r?.jaEnviado, true);
+});
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): os textos da camada sem PIN para o dono com a chave ligada ───────
+// deps.semPin vem do ai-agent (textoSemPinParaODono). A decisão não muda: sem PIN digitado nada é confirmado aqui, e com o
+// PIN a confirmação de sempre (que, para o dono com a chave ligada, já dispensa o PIN).
+Deno.test("pela origem: C13 e o PIN que não vale junto da letra pedem o *sim* com semPin; sem ele, os textos de antes", async () => {
+  assertEquals(c13("Enviar lembrete"), "Antes deste cartão há outro pedido aberto: *Enviar lembrete*. Responda a ele (*sim <PIN>* ou *não*) e mande *retorno*.");
+  assertEquals(c13("Enviar lembrete", true), c13("Enviar lembrete").replace("*sim <PIN>*", "*sim*"));
+  assertEquals(PIN_NAO_VALE_SEM_PIN, PIN_NAO_VALE.replace("mande *sim <PIN>* sozinho.", "mande só *sim*."));
+
+  const outra = deps({ ponteiroAtual: "outra" });
+  outra.d.semPin = true;
+  assertEquals((await camadaDoRetorno("só 3 sim 7391", outra.d))?.texto, c13("Enviar lembrete", true));
+  assertEquals(outra.reg.confirmados, [], "a decisão é a mesma: nada confirmado");
+
+  const linhas = "1. Ana · proposta com base no ORÇ-00071 · R$ 1.800";
+  const letra = deps({ resposta: { ok: true, pin_nao_vale: true, texto: linhas } });
+  letra.d.semPin = true;
+  const r = await camadaDoRetorno("1 B sim 7391", letra.d);
+  assertEquals(r?.texto, `${linhas}\n${PIN_NAO_VALE_SEM_PIN}`);
+  assertEquals(letra.reg.confirmados, []);
+  assert(!JSON.stringify(r).includes("7391"));
 });

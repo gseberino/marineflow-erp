@@ -84,8 +84,8 @@ import { leuTextoDeFora, LEITURAS_DE_TEXTO_DE_FORA, LINHA_DO_SIM_DEPOIS_DE_TEXTO
 // pedido do dono, dos canais dele, executa direto; depois de ler texto de fora, cartão só com o "sim". Chave para religar
 // o PIN: app_settings.ai_confirmacao_pela_origem (ver confirmacao-pela-origem.ts).
 import {
-  decisaoPelaOrigem, linhaDoRiscoAltoSemPin, linhaDoSimDoDono, motivoDoCartaoSemPin, registrarExecucaoSemConfirmacao,
-  riscoDoCartaoSemPin,
+  decisaoPelaOrigem, descricaoParaOModelo, linhaDoRiscoAltoSemPin, linhaDoSimDoDono, motivoDoCartaoSemPin,
+  registrarExecucaoSemConfirmacao, riscoDoCartaoSemPin,
 } from "./confirmacao-pela-origem.ts";
 import { resolverCobrancasDoLote } from "./tools/flow-macros.ts";
 import { comFusoDeBrasilia, FUSO_DE_BRASILIA } from "./fuso.ts";
@@ -634,6 +634,8 @@ export async function buildPendingSummary(
   quem: Partial<Pick<ToolCtx, "userId" | "userRole" | "settings" | "sessaoAmarrada" | "casoAmarrado">> & {
     /** Retorno F3 (rr-f3-2b): o retrato que a pendência vai gravar; o ditado mostra o ORÇ que o áudio já criou. */
     retrato?: Record<string, unknown> | null;
+    /** Confirmação pela origem (seguimento de 081e31dd): o pedido é do dono com a chave ligada; o texto não fala de PIN. */
+    semPin?: boolean;
   } = {},
 ): Promise<string> {
   // "Sim, é do X" (leva 8, revisão de 23/10/2026): com cliente_confirmado, o cartão mostra cada proposta (título, data,
@@ -858,11 +860,11 @@ export async function buildPendingSummary(
   }
   // Retorno F3 (P8): o preço do ditado aparece linha a linha, no texto que não passa pelo modelo.
   // rr-f3-2b: o áudio já criou o ORÇ no retrato; o resumo mostra o número, e o PIN só manda o PDF.
-  if (toolName === "retorno_orcar_caso") return await resumirPropostaDoCaso(admin, args, quem.userId ?? "", quem.retrato ?? null);
+  if (toolName === "retorno_orcar_caso") return await resumirPropostaDoCaso(admin, args, quem.userId ?? "", quem.retrato ?? null, quem.semPin === true);
   if (toolName === "retorno_cadastrar_unidade") return await resumirUnidadeDoCaso(admin, args, quem.userId ?? "");
   // Só a sessão amarrada tem o resumo linha a linha; sem a marca, segue o genérico de sempre.
   if (toolName === "create_quote_from_items" && quem.sessaoAmarrada === true) {
-    return await resumirOrcamentoLivre(admin, args, { casoAmarrado: quem.casoAmarrado });
+    return await resumirOrcamentoLivre(admin, args, { casoAmarrado: quem.casoAmarrado, semPin: quem.semPin === true });
   }
   if (toolName === "delete_purchase_order") {
     try {
@@ -1404,7 +1406,7 @@ export async function executarChamadaDeTool(
       return {
         toolResult: {
           nome: alvo.name,
-          description: alvo.description,
+          description: descricaoParaOModelo(alvo.description, amb.toolCtx.settings),
           input_schema: alvo.input_schema,
           instruction: "Nada foi executado. Para usar, chame ferramenta_extra de novo com nome e argumentos (sem descrever).",
         },
@@ -1543,6 +1545,9 @@ export async function executarChamadaDeTool(
       let resumo = await buildPendingSummary(amb.toolCtx.admin, tc.name, limpa ? entrada : tc.input as Record<string, unknown>, {
         userId: amb.toolCtx.userId, userRole: amb.toolCtx.userRole, settings: amb.toolCtx.settings,
         sessaoAmarrada: amb.toolCtx.sessaoAmarrada, casoAmarrado: amb.toolCtx.casoAmarrado, retrato,
+        // Confirmação pela origem (seguimento de 081e31dd): o cartão do dono (ou a recusa "⚠️" que volta ao modelo) não
+        // fala de PIN. Só o texto: o risco e quem aprova são decididos abaixo, como antes.
+        ...(pelaOrigem !== "antiga" ? { semPin: true } : {}),
       });
       // A recusa é decidida pelo resumo DA TOOL, antes da linha "Pedido por" (15/10/2026): com ela, a linha
       // "⚠️ …" ganhava uma segunda linha e virava pendência — o caso das tools com gravarSolicitante.
@@ -1729,7 +1734,10 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentTur
   const toolEvents: ToolEvent[] = [];
   const usageLog: ClaudeUsage[] = [];
 
-  const toolSchemas = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+  // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada, as descrições não falam de PIN.
+  const toolSchemas = tools.map((t) => ({
+    name: t.name, description: descricaoParaOModelo(t.description, params.toolCtx?.settings), input_schema: t.input_schema,
+  }));
 
   // ORÇAMENTO DE TEMPO — o que realmente protege o turno.
   // A Edge Function do Supabase tem teto de parede de ~150s: estourar devolve HTTP 546 e o

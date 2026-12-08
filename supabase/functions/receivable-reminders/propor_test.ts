@@ -190,3 +190,14 @@ Deno.test("as pendências da rodada entram num insert só (tudo ou nada)", async
   assert(lancou);
   assertEquals(falha.tabelas.ai_operator_pending_actions ?? [], []);
 });
+
+// Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o lembrete só com o *sim*.
+Deno.test("pela origem: a pergunta do lembrete pede *sim* com semPin; sem ele, o *sim <SEU PIN>* de antes", async () => {
+  const db = ambiente();
+  const [l] = (await proporLembretesDeVencimento(db, { hoje: HOJE, diasAntes: 3 })).propostas;
+  const antes = perguntaDoVencimento(l, true, 1);
+  const agora = perguntaDoVencimento(l, true, 1, true);
+  assertStringIncludes(antes, "Para aprovar, responda: *sim <SEU PIN>*. Para rejeitar: *não*.");
+  assertEquals(agora, antes.replace("\n\nPara aprovar, responda: *sim <SEU PIN>*. Para rejeitar: *não*.", "\n\nResponda *sim* para aprovar ou *não* para rejeitar."));
+  assert(!agora.includes("PIN"));
+});

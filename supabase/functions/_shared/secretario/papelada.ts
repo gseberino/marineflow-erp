@@ -130,7 +130,8 @@ function minutosDoLoteGravado(l: LoteGravado): number {
 export async function executarPapelada(
   admin: Admin,
   cmd: Extract<ComandoDoSecretario, { comando: "papelada" }>,
-  ctx: { phone: string; agora?: Date },
+  /** semPin: confirmação pela origem (seguimento de 081e31dd), o dono com a chave ligada; só o texto do lote muda. */
+  ctx: { phone: string; agora?: Date; semPin?: boolean },
 ): Promise<ResultadoDaPapelada> {
   const resposta = (texto: string): ResultadoDaPapelada => ({ tipo: "resposta", texto });
   const agora = ctx.agora ?? new Date();
@@ -183,6 +184,7 @@ export async function executarPapelada(
       saiuAgora,
       formato: pode ? "ligado" : "sombra",
       regrasGuardadas: Number((lote.contagens as { regras_guardadas?: unknown } | null)?.regras_guardadas) || null,
+      ...(ctx.semPin === true ? { semPin: true } : {}),
     },
   );
   if (!pode) return resposta(texto);

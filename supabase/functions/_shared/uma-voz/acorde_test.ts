@@ -260,3 +260,17 @@ Deno.test("F5: a legenda do acorde com a validade do envio é a O21, sem promete
   const antes = textoDoAcordeDeCliente({ nome: "Miguel", disparo: d, orcamentos: ORCS, telefone: null, podeCartao: true, agora });
   assertEquals(antes.cartao?.legenda, legendaDoPdf("Miguel", "ORÇ-00113"));
 });
+
+// Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o PDF do cartão só com o *sim*.
+Deno.test("pela origem: a linha do cartão do acorde pede *sim* com semPin; sem ele, o *sim <seu PIN>* de antes", () => {
+  const c = conversa({ recebidas: [{ em: br("07", "09:02"), body: MIGUEL_0902 }] });
+  const agora = new Date(br("07", "09:45"));
+  const [d] = disparosDaConversa(c, agora, 30);
+  const base = { nome: "Miguel", disparo: d, orcamentos: ORCS, telefone: "+351900000422", podeCartao: true, agora };
+  const antes = textoDoAcordeDeCliente(base);
+  const comSemPin = textoDoAcordeDeCliente({ ...base, semPin: true });
+  assertStringIncludes(antes.texto, "*sim <seu PIN>* = mando o PDF do ORÇ-00113");
+  assertEquals(comSemPin.texto, antes.texto.replace("*sim <seu PIN>*", "*sim*"));
+  assertEquals(comSemPin.cartao, antes.cartao, "o cartão (o que sai) é o mesmo");
+  assert(!comSemPin.texto.includes("PIN"));
+});

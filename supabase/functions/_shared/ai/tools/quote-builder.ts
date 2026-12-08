@@ -4,6 +4,7 @@ import { type ItemResolvido, resolverItens } from "../keyword-resolver.ts";
 import { validadePadraoDoOrcamento } from "../validade-orcamento.ts";
 import { mascararDadosPessoais } from "../../retorno/mascara.ts";
 import { instantesEmSequencia } from "../../linhas-da-os.ts";
+import { textoSemPinParaODono } from "../confirmacao-pela-origem.ts";
 
 // MACRO — cria um orçamento INTEIRO numa única chamada (LLM orquestra, código executa).
 // Ver plans/marineflow-llm-orquestra-codigo-executa.md
@@ -120,7 +121,9 @@ export function recusaDoTitulo(titulo: string): string | null {
 /** Com o caso amarrado, o modelo pode ter lido texto de cliente: nome solto não escolhe cadastro. */
 function recusaDeNomeAmarrado(args: Record<string, unknown>, ctx: ToolCtx): { error: string } | null {
   if (sessaoAmarradaDe(args, ctx) && (args.client_name || args.vessel_name)) {
-    return { error: "Com um caso do cartão lido, nome não escolhe cadastro. Ache o cliente com search_clients e passe client_id e vessel_id; o dono confere antes do PIN." };
+    // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada e o pedido do dono, sem a fala do PIN.
+    const antes = textoSemPinParaODono(ctx.settings, ctx.pedidoDoDono) ? "antes de aprovar" : "antes do PIN";
+    return { error: `Com um caso do cartão lido, nome não escolhe cadastro. Ache o cliente com search_clients e passe client_id e vessel_id; o dono confere ${antes}.` };
   }
   return null;
 }
@@ -199,7 +202,8 @@ function nomeNaLinha(i: ItemPrecificado): string {
 export async function resumirOrcamentoLivre(
   admin: ToolCtx["admin"],
   bruto: Record<string, unknown>,
-  quem: { casoAmarrado?: ToolCtx["casoAmarrado"] } = {},
+  /** semPin (confirmação pela origem, seguimento de 081e31dd): o pedido é do dono com a chave ligada; a última linha sem PIN. */
+  quem: { casoAmarrado?: ToolCtx["casoAmarrado"]; semPin?: boolean } = {},
 ): Promise<string> {
   try {
     const args = semCamposDaProposta(bruto);
@@ -241,7 +245,7 @@ export async function resumirOrcamentoLivre(
       ...(titulo ? [`Título no PDF: ${titulo}`] : []),
       ...linhas,
       ...(condicao ? [`Condição: ${condicao}`] : []),
-      `Total: R$ ${brl(r2(base + imposto))} · *sim <PIN>* cria o rascunho, e nada vai ao cliente`,
+      `Total: R$ ${brl(r2(base + imposto))} · ${quem.semPin === true ? "*sim*" : "*sim <PIN>*"} cria o rascunho, e nada vai ao cliente`,
     ].join("\n");
   } catch {
     return `⚠️ ${FALHA_NOS_PRECOS}`;

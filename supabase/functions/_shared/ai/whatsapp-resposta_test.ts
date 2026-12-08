@@ -193,3 +193,18 @@ Deno.test("Retorno F4 (P12.1): o cartão do parceiro no ponteiro também fica se
   assertEquals(comCartao.replyText, "ok");
   assertEquals(comCartao.metadata.pending_confirm_action_id, "velha");
 });
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): o rodapé do cartão ao dono, sem PIN com a chave ligada ───────────
+Deno.test("pela origem: o cartão e o ⏳ da pendência viva de risco alto pedem *sim* com semPin; sem ele, o *sim <SEU PIN>*", () => {
+  const proposal = { pending_action_id: "p1", title: "Enviar PDF ao cliente", summary_markdown: "ORÇ-00110 para Lenine", risk_level: "high" };
+  const antes = respostaDoTurnoNoWhatsApp({ texto: "", proposal }, {});
+  const agora = respostaDoTurnoNoWhatsApp({ texto: "", proposal }, {}, null, true);
+  assertStringIncludes(antes.replyText, "Para aprovar, responda: *sim <SEU PIN>*.");
+  assertEquals(agora.replyText.includes("PIN"), false);
+  assertStringIncludes(agora.replyText, "Responda *sim* para aprovar ou *não* para rejeitar.");
+  assertEquals(agora.metadata, antes.metadata, "o estado da sessão não muda");
+  const viva = { title: "Enviar PDF", risk_level: "high" };
+  const meta = { pending_confirm_action_id: "p9" };
+  assertStringIncludes(respostaDoTurnoNoWhatsApp({ texto: "Ok." }, meta, viva).replyText, "*sim <SEU PIN>*");
+  assertEquals(respostaDoTurnoNoWhatsApp({ texto: "Ok." }, meta, viva, true).replyText.includes("PIN"), false);
+});

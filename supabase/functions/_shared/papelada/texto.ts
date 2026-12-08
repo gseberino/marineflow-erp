@@ -147,6 +147,8 @@ export interface OpcoesDoDetalhe {
   formato: "sombra" | "ligado";
   /** quantas regras sugeridas ficam guardadas (fora do lote) */
   regrasGuardadas?: number | null;
+  /** Confirmação pela origem (seguimento de 081e31dd): o dono, com a chave ligada, aprova o lote só com o *sim*. Ausente = o texto de antes. */
+  semPin?: boolean;
 }
 
 /** O detalhe do lote (*lote*): o cabeçalho, os itens numerados, o que ficou de fora e como aprovar. */
@@ -186,7 +188,7 @@ export function textoDoLote(l: LoteParaTexto, o: OpcoesDoDetalhe): string {
   } else if (o.formato === "sombra") {
     linhas.push("(Ensaio: o lote está guardado para comparar; ainda não aprovo nada por aqui.)");
   } else {
-    linhas.push(`Para aprovar ${escolhidos.length === 1 ? "o item" : `os ${escolhidos.length}`}: *sim <seu PIN>*. ` +
+    linhas.push(`Para aprovar ${escolhidos.length === 1 ? "o item" : `os ${escolhidos.length}`}: ${o.semPin === true ? "*sim*" : "*sim <seu PIN>*"}. ` +
       "Para tirar algum: *lote sem 3, 7* ou *lote sem avisos*.");
   }
   return linhas.join("\n");

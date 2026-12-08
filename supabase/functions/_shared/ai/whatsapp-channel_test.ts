@@ -22,8 +22,13 @@ import {
   registroDoTurno,
   resolveOptionAsUserText,
   resolveOrCreateWhatsAppSession,
+  PIN_NA_MENSAGEM,
+  PIN_NA_MENSAGEM_SEM_PIN,
   textoDaDuvidaDaAgenda,
   textoDaPendenciaReapresentada,
+  textoDaProximaPendencia,
+  textoDoAjusteJuntoDoSim,
+  textoDoPinNaMensagem,
   textoDaTravaDaAgenda,
   textoDaTravaDoComprovante,
   textoDoNumeroNaAgenda,
@@ -1346,4 +1351,41 @@ Deno.test("Retorno F4: ponteiroEhDoCartao reconhece os dois cartões; outra pend
   assertEquals(await ponteiroEhDoCartao(banco("send_service_order_link"), comPonteiro), false);
   assertEquals(await ponteiroEhDoCartao(banco("parceiro_executar_cartao"), {}), false);
   assertEquals(await ponteiroEhDoCartao(banco("parceiro_executar_cartao", true), comPonteiro), false);
+});
+
+// ─── Confirmação pela origem (seguimento de 081e31dd): os textos do canal que falavam de PIN ────────────────────────────
+// semPin = o turno é do dono com a chave ligada (textoSemPinParaODono, no ai-agent). Ausente/false = o texto de antes, byte a
+// byte; quem pede o PIN continua sendo resolveWhatsAppConfirmation (dispensaPinDoDono).
+Deno.test("pela origem: o rodapé da pendência de risco alto é o do *sim* com semPin; sem ele, o *sim <SEU PIN>* de antes", () => {
+  assertEquals(notaDeConfirmacao("high"), "\n\nPara aprovar, responda: *sim <SEU PIN>*. Para rejeitar: *não*.");
+  assertEquals(notaDeConfirmacao("high", false), notaDeConfirmacao("high"));
+  assertEquals(notaDeConfirmacao("high", true), "\n\nResponda *sim* para aprovar ou *não* para rejeitar.");
+  assertEquals(notaDeConfirmacao("medium", true), notaDeConfirmacao("medium"));
+  const pend = { title: "Enviar PDF", summary: "ORÇ-00113", risk_level: "high", created_at: null };
+  assertStringIncludes(textoDaPendenciaReapresentada(pend), "*sim <SEU PIN>*");
+  assertEquals(textoDaPendenciaReapresentada(pend, true), textoDaPendenciaReapresentada(pend).replace(notaDeConfirmacao("high"), notaDeConfirmacao("high", true)));
+  assertStringIncludes(textoDaProximaPendencia(pend, 2), "*sim <SEU PIN>*");
+  assertEquals(textoDaProximaPendencia(pend, 2, true).includes("PIN"), false);
+});
+
+Deno.test("pela origem: a trava do 1 da agenda pede o *sim* sem PIN com semPin; sem ele, o *sim <SEU PIN>* de antes", () => {
+  const p = { numero: "1" as const, titulo: "X", risco: "high", exemplo: null };
+  assertStringIncludes(textoDaDuvidaDaAgenda(p), "Para aprovar o pedido, mande *sim <SEU PIN>*.");
+  assertEquals(textoDaDuvidaDaAgenda({ ...p, semPin: true }), textoDaDuvidaDaAgenda(p).replace("*sim <SEU PIN>*", "*sim*"));
+  assertStringIncludes(textoDoNumeroNaAgenda(p), "continua esperando o seu *sim <SEU PIN>*.");
+  assertEquals(textoDoNumeroNaAgenda({ ...p, semPin: true }), textoDoNumeroNaAgenda(p).replace("*sim <SEU PIN>*", "*sim*"));
+});
+
+Deno.test("pela origem: a guarda do PIN solto e o ajuste junto do sim dizem só *sim* com semPin; sem ele, os textos de antes", () => {
+  assertEquals(textoDoPinNaMensagem(), PIN_NA_MENSAGEM);
+  assertEquals(textoDoPinNaMensagem(false), PIN_NA_MENSAGEM);
+  assertStringIncludes(PIN_NA_MENSAGEM, "Para aprovar um pedido, mande *sim <PIN>* sozinho.");
+  assertEquals(textoDoPinNaMensagem(true), PIN_NA_MENSAGEM_SEM_PIN);
+  assertEquals(PIN_NA_MENSAGEM_SEM_PIN, PIN_NA_MENSAGEM.replace("mande *sim <PIN>* sozinho.", "mande só *sim*."));
+  assertEquals(
+    textoDoAjusteJuntoDoSim(),
+    "Não executei: veio um ajuste junto da confirmação. Para aprovar como está, mande só *sim* (ou *sim <SEU PIN>*, se o pedido for de alto risco). Para ajustar, escreva o ajuste sem começar por sim/ok, que eu refaço o pedido.",
+  );
+  assertEquals(textoDoAjusteJuntoDoSim(true), textoDoAjusteJuntoDoSim().replace(" (ou *sim <SEU PIN>*, se o pedido for de alto risco)", ""));
+  assertEquals(textoDoAjusteJuntoDoSim(true).includes("PIN"), false);
 });

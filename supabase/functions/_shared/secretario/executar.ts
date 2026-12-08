@@ -128,7 +128,8 @@ async function rpc(admin: Admin, nome: string, p: Record<string, unknown>): Prom
 export async function executarComandoDoSecretario(
   admin: Admin,
   cmd: ComandoDoSecretario,
-  ctx: { phone: string; agora?: Date },
+  /** semPin: confirmação pela origem (seguimento de 081e31dd), o dono com a chave ligada; só o texto do lote muda. */
+  ctx: { phone: string; agora?: Date; semPin?: boolean },
 ): Promise<ResultadoDoComando> {
   const hoje = diaBR(ctx.agora ?? new Date());
   const phone = ctx.phone;
@@ -217,7 +218,7 @@ export async function executarComandoDoSecretario(
       }
       // ── Passo 5: o lote semanal da papelada (chave desligada = "seguir": o texto vai ao assistente como antes) ──
       case "papelada":
-        return await executarPapelada(admin, cmd, { phone, agora: ctx.agora });
+        return await executarPapelada(admin, cmd, { phone, agora: ctx.agora, ...(ctx.semPin === true ? { semPin: true } : {}) });
     }
   } catch (e) {
     console.warn(JSON.stringify({ fn: "secretario", evento: "leitura_falhou", codigo: (e as Error)?.message ?? "erro" }));

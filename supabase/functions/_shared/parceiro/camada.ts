@@ -48,6 +48,8 @@ export interface DependenciasDoParceiro {
   tituloDoPonteiro: () => Promise<string | null>;
   /** Delega à confirmação de sempre, a mesma de *sim <PIN>*. */
   confirmar: (pin: string) => Promise<void>;
+  /** Confirmação pela origem (seguimento de 081e31dd): como em DependenciasDaCamada.semPin (retorno/camada.ts). */
+  semPin?: boolean;
 }
 
 export const R15_PARCEIRO = "Não consegui agora; tente de novo em instantes.";
@@ -58,8 +60,8 @@ export function p14(n: number, letra: string): string {
 }
 
 /** O ponteiro está em outra pendência: o *sim <PIN>* seguinte aprovaria o pedido errado. */
-export function P13(titulo: string): string {
-  return `Antes deste cartão há outro pedido aberto: *${titulo}*. Responda a ele (*sim <PIN>* ou *não*) e mande *parceiro*.`;
+export function P13(titulo: string, semPin = false): string {
+  return `Antes deste cartão há outro pedido aberto: *${titulo}*. Responda a ele (${semPin ? "*sim*" : "*sim <PIN>*"} ou *não*) e mande *parceiro*.`;
 }
 
 /** As palavras de cartão do leitor da F2 que o cartão do parceiro entende (parceiro_decidir_dito). */
@@ -135,7 +137,7 @@ async function comPin(
     } catch {
       titulo = null;
     }
-    return { ...saida, texto: P13(titulo ?? "ação pendente") };
+    return { ...saida, texto: P13(titulo ?? "ação pendente", deps.semPin === true) };
   }
   if (!pin) return saida;
   try {

@@ -35,6 +35,11 @@ export interface DependenciasDaCamada {
   tituloDoPonteiro: () => Promise<string | null>;
   /** Delega à confirmação de sempre, a mesma de *sim <PIN>*. */
   confirmar: (pin: string) => Promise<void>;
+  /**
+   * Confirmação pela origem (seguimento de 081e31dd): o turno é do dono com a chave ligada, e o "sim" dele não pede PIN
+   * (dispensaPinDoDono). Só escolhe os textos desta camada que falam de PIN; ausente = os de antes.
+   */
+  semPin?: boolean;
 }
 
 export interface RespostaDaCamada {
@@ -51,14 +56,16 @@ export const R15 = "Não consegui agora; tente de novo em instantes.";
 export const SO_CONSULTA = "Esta lista é só para consulta. Mande *retorno* quando o pedido aberto terminar.";
 export const DITADO_LONGO = "Ditado longo demais: até 1.000 caracteres.";
 export const PIN_NAO_VALE = "O PIN não vale junto com esta letra, e nada foi criado nem enviado. Confira e mande *sim <PIN>* sozinho.";
+/** PIN_NAO_VALE com a confirmação pela origem: o PIN digitado continua não valendo junto da letra; aprovar é o *sim*. */
+export const PIN_NAO_VALE_SEM_PIN = "O PIN não vale junto com esta letra, e nada foi criado nem enviado. Confira e mande só *sim*.";
 export const TEXTO_MAX_DITADO = 1000;
 
 export function r14(n: number, letra: string): string {
   return `O caso ${n} não tem a opção ${letra}, e nada foi feito.`;
 }
 
-export function c13(titulo: string): string {
-  return `Antes deste cartão há outro pedido aberto: *${titulo}*. Responda a ele (*sim <PIN>* ou *não*) e mande *retorno*.`;
+export function c13(titulo: string, semPin = false): string {
+  return `Antes deste cartão há outro pedido aberto: *${titulo}*. Responda a ele (${semPin ? "*sim*" : "*sim <PIN>*"} ou *não*) e mande *retorno*.`;
 }
 
 /** Função que ainda não existe no banco: o ai-agent pode subir antes das migrations. */
@@ -151,7 +158,7 @@ export async function camadaDoRetorno(texto: string, deps: DependenciasDaCamada)
 
   // F3: a letra que troca a proposta, a unidade ou o cliente põe no item linhas que o dono ainda não leu. O PIN junto não vale
   // sobre elas: nada de confirmar, nenhuma tentativa gasta, e o PIN não vai ao modelo porque a camada responde aqui.
-  if (pin && r.pin_nao_vale) return { ...saida, texto: `${saida.texto}\n${PIN_NAO_VALE}` };
+  if (pin && r.pin_nao_vale) return { ...saida, texto: `${saida.texto}\n${deps.semPin === true ? PIN_NAO_VALE_SEM_PIN : PIN_NAO_VALE}` };
 
   // Com o ponteiro em outra pendência, o *sim <PIN>* seguinte aprovaria o pedido errado: nada de confirmar, nenhuma
   // tentativa gasta, e a seleção fica.
@@ -169,7 +176,7 @@ export async function camadaDoRetorno(texto: string, deps: DependenciasDaCamada)
       } catch {
         titulo = null;
       }
-      return { ...saida, texto: c13(titulo ?? "ação pendente") };
+      return { ...saida, texto: c13(titulo ?? "ação pendente", deps.semPin === true) };
     }
     if (pin) {
       try {

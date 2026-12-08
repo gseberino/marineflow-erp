@@ -95,3 +95,12 @@ Deno.test("pedaços: título da confirmação, motivos e erros em palavras", () 
     "Ficaram de fora 4, com você no *escritório*: 1 em que você já trocou a categoria; 2 com pouco histórico; 1 ainda sem histórico.");
   assertEquals(resumoDeFora([fora("pouco_historico")]), "Ficaram de fora 1, com você no *escritório*: 1 com pouco histórico.");
 });
+
+// Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o lote só com o *sim*.
+Deno.test("pela origem: o detalhe do lote pede *sim* com semPin; sem ele, o *sim <seu PIN>* de antes", () => {
+  const antes = textoDoLote(LOTE, { quando: "sexta, 16/10", formato: "ligado", regrasGuardadas: 103 });
+  const agora = textoDoLote(LOTE, { quando: "sexta, 16/10", formato: "ligado", regrasGuardadas: 103, semPin: true });
+  assertStringIncludes(antes, "Para aprovar os 5: *sim <seu PIN>*.");
+  assertEquals(agora, antes.replace("*sim <seu PIN>*", "*sim*"));
+  assert(!agora.includes("PIN"));
+});

@@ -71,6 +71,8 @@ export function respostaDoTurnoNoWhatsApp(
   metadata: Record<string, any>,
   /** A pendência desta conversa que ainda espera resposta (pendenciaQueSegueEsperando). */
   pendenciaViva: { title: string; risk_level?: string | null; action_name?: string | null } | null = null,
+  /** Confirmação pela origem (seguimento de 081e31dd): o turno é do dono com a chave ligada; o rodapé sem PIN. */
+  semPin = false,
 ): { replyText: string; metadata: Record<string, any> } {
   // O turno passou pelo modelo: a pendência herdada (se havia) deixou de valer aqui — os ramos
   // abaixo zeram ou trocam pending_confirm_action_id, e a marca de herança vai junto.
@@ -99,7 +101,7 @@ export function respostaDoTurnoNoWhatsApp(
       d.aviso,
       textoAcimaDoCartao(d.texto),
       d.conferido,
-      `*${d.proposal.title}*\n${d.proposal.summary_markdown}${notaDeConfirmacao(d.proposal.risk_level)}`,
+      `*${d.proposal.title}*\n${d.proposal.summary_markdown}${notaDeConfirmacao(d.proposal.risk_level, semPin)}`,
     );
     novo.pending_confirm_action_id = d.proposal.pending_action_id;
     novo.pin_attempts = 0;
@@ -125,7 +127,7 @@ export function respostaDoTurnoNoWhatsApp(
       d.aviso,
       textoOuOk,
       d.conferido,
-      `⏳ Ainda espera a sua resposta: *${pendenciaViva.title}*.${notaDeConfirmacao(pendenciaViva.risk_level)}`,
+      `⏳ Ainda espera a sua resposta: *${pendenciaViva.title}*.${notaDeConfirmacao(pendenciaViva.risk_level, semPin)}`,
     );
     novo.pendencia_herdada = true;
   } else {

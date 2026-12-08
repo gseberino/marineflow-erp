@@ -90,6 +90,8 @@ import {
   parseConfirmationReply,
   proximaPendenciaGuardada,
   textoDaPendenciaReapresentada,
+  textoDoAjusteJuntoDoSim,
+  textoDoPinNaMensagem,
   textoDaProximaPendencia,
   parseOptionReply,
   ponteiroEhDoCartao,
@@ -116,7 +118,9 @@ import { lerFormatoDoResumo } from "../_shared/secretario/formato.ts";
 import { type Dono, donoDoWhatsApp } from "../_shared/whatsapp/dono.ts";
 // Confirmação pela origem (decisão do dono, 08/12/2026): o PIN sai de tudo; o pedido do dono, do número dele ou do app
 // logado como ele, executa direto. Chave para religar: app_settings.ai_confirmacao_pela_origem (confirmacao-pela-origem.ts).
-import { dispensaPinDoDono, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp, type PedidoDoDono } from "../_shared/ai/confirmacao-pela-origem.ts";
+import {
+  dispensaPinDoDono, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp, type PedidoDoDono, textoSemPinParaODono,
+} from "../_shared/ai/confirmacao-pela-origem.ts";
 import { MARCA_DO_VIGIA } from "../_shared/ai/texto-de-fora.ts";
 import {
   camadaDaAgenda,
@@ -394,12 +398,14 @@ async function resolveWhatsAppConfirmation(
   const pendingActionId = metadata.pending_confirm_action_id as string;
   const { data: pending } = await admin.from("ai_operator_pending_actions").select("*").eq("id", pendingActionId).maybeSingle();
   const clearedMetadata = { ...metadata, pending_confirm_action_id: null, pin_attempts: 0, pendencia_herdada: false };
+  // Confirmação pela origem (seguimento de 081e31dd): o próximo pedido mostrado ao dono não fala de PIN. Só o texto.
+  const textoSemPin = textoSemPinParaODono(toolCtx.settings, toolCtx.pedidoDoDono);
 
   if (!pending || pending.status !== "pending") {
     // 29/10/2026: o desfecho real (executado, falhou, cancelado, venceu), lido do banco — e a fila segue para o próximo
     // item da mesma leva, se houver. Antes: "não existe mais ou já foi decidida", e o dono não sabia se tinha sido feito.
     if (!pending) return { message: textoDoDesfecho(null), metadata: clearedMetadata };
-    return await comAProximaPendencia(admin, pending, textoDoDesfecho(pending), clearedMetadata);
+    return await comAProximaPendencia(admin, pending, textoDoDesfecho(pending), clearedMetadata, textoSemPin);
   }
 
   if (confirmation.decision === "reject") {
@@ -416,7 +422,7 @@ async function resolveWhatsAppConfirmation(
       event_category: "security",
       payload: { channel: "whatsapp", args: pending.payload },
     });
-    return await comAProximaPendencia(admin, pending, `❌ Ação rejeitada: ${pending.title}.`, clearedMetadata);
+    return await comAProximaPendencia(admin, pending, `❌ Ação rejeitada: ${pending.title}.`, clearedMetadata, textoSemPin);
   }
 
   // approve — ações high exigem PIN (telefone sozinho é autenticação fraca)
@@ -472,7 +478,7 @@ async function resolveWhatsAppConfirmation(
   if (execError && erroParaODono(execError) !== execError) console.warn(`[ai-agent][whatsapp] ${pending.action_name} falhou (cru):`, execError);
   // O rascunho da agenda (so_rascunho) não diz "executado": nada foi marcado ainda (textoDoSim).
   const message = execError ? `⚠️ ${pending.title} — falhou: ${erroParaODono(execError)}` : textoDoSim(pending.title, execResult);
-  return await comAProximaPendencia(admin, pending, message, clearedMetadata);
+  return await comAProximaPendencia(admin, pending, message, clearedMetadata, textoSemPin);
 }
 
 /**
@@ -485,6 +491,8 @@ async function comAProximaPendencia(
   pending: { id: string; session_id: string | null; created_at: string },
   mensagem: string,
   metadataLimpa: Record<string, any>,
+  /** Confirmação pela origem (seguimento de 081e31dd): o turno é do dono com a chave ligada; o rodapé sem PIN. */
+  semPin = false,
 ): Promise<{ message: string; metadata: Record<string, any>; titulo?: string | null }> {
   const decidida = { id: pending.id, created_at: pending.created_at };
   const proxima = await proximaPendenciaDaSessao(admin, pending.session_id, decidida);
@@ -493,7 +501,7 @@ async function comAProximaPendencia(
     const guardada = await proximaPendenciaGuardada(admin, metadataLimpa);
     if (!guardada) return { message: mensagem, metadata: { ...metadataLimpa, pendencias_guardadas: [] } };
     return {
-      message: `${mensagem}\n\n${textoDaPendenciaReapresentada(guardada.pendencia)}`,
+      message: `${mensagem}\n\n${textoDaPendenciaReapresentada(guardada.pendencia, semPin)}`,
       metadata: { ...metadataLimpa, pending_confirm_action_id: guardada.pendencia.id, pendencias_guardadas: guardada.restantes },
       titulo: guardada.pendencia.title,
     };
@@ -503,6 +511,7 @@ async function comAProximaPendencia(
     message: `${mensagem}\n\n${textoDaProximaPendencia(
       { title: proxima.title, summary: proxima.summary_markdown, risk_level: proxima.risk_level },
       Math.max(restantes, 1),
+      semPin,
     )}`,
     metadata: { ...metadataLimpa, pending_confirm_action_id: proxima.pending_action_id },
     // O título vai para o registro de pergunta ativa (F2 dos comprovantes): é o que o dono lê no desempate.
@@ -538,6 +547,8 @@ function depsDoRetorno(
     return (data?.metadata as Record<string, any>) || {};
   };
   return {
+    // Confirmação pela origem (seguimento de 081e31dd): os textos da camada ao dono sem PIN. Só o texto.
+    semPin: textoSemPinParaODono(c.settings, c.toolCtx?.pedidoDoDono),
     ehDoDono: async () => {
       const dono = await donoDoWhatsApp(admin);
       return !!dono && dono.id === c.appUser.id && dono.phone === c.phone;
@@ -577,6 +588,7 @@ function depsDoRetorno(
 function depsDoParceiro(admin: any, appUser: any, depsRetorno: DependenciasDaCamada): DependenciasDoParceiro {
   return {
     autor: appUser.id,
+    semPin: depsRetorno.semPin,
     ehDoDono: depsRetorno.ehDoDono,
     rpc: (fn, args) => admin.rpc(fn, args),
     cartaoVivo: async () => {
@@ -727,6 +739,9 @@ async function tratarMensagemDoWhatsApp(entrada: {
   doVigia: boolean;
 }): Promise<Response> {
   const { admin, text, phoneNormalized, appUser, sessionId, metadata, settings, toolCtx, messageId, citado } = entrada;
+  // Confirmação pela origem (seguimento de 081e31dd): o turno é do dono com a chave ligada? Só escolhe o texto que fala
+  // de PIN; quem pede o PIN continua sendo resolveWhatsAppConfirmation (dispensaPinDoDono).
+  const textoSemPin = textoSemPinParaODono(settings, toolCtx?.pedidoDoDono);
 
   // ---- Camada determinística (custo $0): o vocabulário do retorno rápido (F2) ----
   // ANTES da trava e da confirmação: "não 2" rejeitaria o cartão inteiro, e "1 A sim <PIN>" levaria o PIN ao modelo.
@@ -781,7 +796,9 @@ async function tratarMensagemDoWhatsApp(entrada: {
   // ---- Trava do "1" da agenda (Fase 7d, correção R1, 06/11/2026) ----
   // "1" ou "2" sozinhos com um pedido esperando e uma pergunta numerada da agenda mostrada depois dele: pergunta a qual se refere. Nada é
   // executado, rejeitado nem consumido. Sem pendência, ou com outro texto, nenhuma leitura.
-  const travaDaAgenda = await textoDaTravaDaAgenda(admin, { sessionId, phone: phoneNormalized, texto: text, citado, metadata });
+  const travaDaAgenda = await textoDaTravaDaAgenda(admin, {
+    sessionId, phone: phoneNormalized, texto: text, citado, metadata, ...(textoSemPin ? { semPin: true } : {}),
+  });
   if (travaDaAgenda) {
     console.log(`[ai-agent][whatsapp] trava do 1 da agenda: sessao=${sessionId} mensagem=${messageId ?? "-"}`);
     // Na conversa (correção T3): o "está certo" que vier depois tem a que se referir.
@@ -804,8 +821,7 @@ async function tratarMensagemDoWhatsApp(entrada: {
       // "sim <PIN> mas manda amanhã" (11/10/2026): aprovar executaria o pedido como está e perderia
       // o ajuste; mandar ao modelo levaria o PIN junto. Nada é executado e a pendência segue esperando.
       await admin.from("ai_operator_sessions").update({ last_activity_at: new Date().toISOString() }).eq("id", sessionId);
-      const naoExecutei =
-        "Não executei: veio um ajuste junto da confirmação. Para aprovar como está, mande só *sim* (ou *sim <SEU PIN>*, se o pedido for de alto risco). Para ajustar, escreva o ajuste sem começar por sim/ok, que eu refaço o pedido.";
+      const naoExecutei = textoDoAjusteJuntoDoSim(textoSemPin);
       // Na conversa (29/10/2026), com o PIN mascarado: o ajuste que vier depois tem a que se referir.
       await gravarDecisaoNaConversa(admin, { sessionId, resposta: text, texto: naoExecutei });
       await queueWhatsAppReply(admin, phoneNormalized, naoExecutei);
@@ -823,7 +839,7 @@ async function tratarMensagemDoWhatsApp(entrada: {
           await admin.from("ai_operator_sessions")
             .update({ metadata: { ...metadata, pendencia_herdada: false }, last_activity_at: new Date().toISOString() })
             .eq("id", sessionId);
-          const reapresentada = textoDaPendenciaReapresentada(herdada);
+          const reapresentada = textoDaPendenciaReapresentada(herdada, textoSemPin);
           await gravarDecisaoNaConversa(admin, { sessionId, resposta: text, texto: reapresentada });
           await queueWhatsAppReply(admin, phoneNormalized, reapresentada);
           return jr({ ok: true, confirmacao: "reapresentada" });
@@ -860,7 +876,7 @@ async function tratarMensagemDoWhatsApp(entrada: {
   // Passando adiante, o PIN iria ao modelo e ao histórico. Sem gravar o texto na conversa e sem contar tentativa.
   if (await pinNoTexto(text, appUser.ai_whatsapp_pin_hash)) {
     await admin.from("ai_operator_sessions").update({ last_activity_at: new Date().toISOString() }).eq("id", sessionId);
-    await queueWhatsAppReply(admin, phoneNormalized, PIN_NA_MENSAGEM);
+    await queueWhatsAppReply(admin, phoneNormalized, textoDoPinNaMensagem(textoSemPin));
     return jr({ ok: true, pin_na_frase: true });
   }
 
@@ -893,7 +909,7 @@ async function tratarMensagemDoWhatsApp(entrada: {
       dono = null; // sem saber quem é o dono, o texto segue como sempre
     }
     if (dono && dono.id === appUser.id && dono.phone === phoneNormalized) {
-      const r = await executarComandoDoSecretario(admin, comandoDoResumo, { phone: phoneNormalized });
+      const r = await executarComandoDoSecretario(admin, comandoDoResumo, { phone: phoneNormalized, ...(textoSemPin ? { semPin: true } : {}) });
       // Passo 5 (16/10/2026): o *lote* da papelada abre a confirmação de sempre ("sim <PIN>"): pendência, sessão,
       // pergunta ativa — e o "sim" volta pela camada de confirmação acima, que roda antes de qualquer comando
       if (r.tipo === "confirmar") {
@@ -1255,6 +1271,8 @@ async function turnoDoModeloNoWhatsApp(turno: TurnoDoModelo): Promise<Response> 
     },
     metadata,
     await pendenciaQueSegueEsperando(admin, metadata),
+    // Confirmação pela origem (seguimento de 081e31dd): o rodapé do cartão ao dono sem PIN, com a chave ligada.
+    textoSemPinParaODono(settings, toolCtx?.pedidoDoDono),
   );
   const avisoDeSubstituicao = await cancelarPendenciaSubstituida(admin, metadata, newMetadata, appUser.id);
   await admin.from("ai_operator_sessions").update({ metadata: newMetadata, last_activity_at: new Date().toISOString() }).eq("id", sessionId);
@@ -1347,6 +1365,8 @@ async function handleEntregaDoMax(body: Record<string, any>): Promise<Response> 
       { proposal: interrupcao.proposal, options: interrupcao.options, fluxo: interrupcao.fluxo, texto: resposta, conferido, aviso },
       metadata,
       await pendenciaQueSegueEsperando(admin, metadata),
+      // Confirmação pela origem (seguimento de 081e31dd): o job é do dono, com a chave ligada? Só o rodapé do cartão.
+      textoSemPinParaODono(settings, await pedidoDoDonoNoWhatsApp(admin, settings, { userId: appUser.id, telefone: phoneNormalized })),
     );
     const avisoDeSubstituicao = await cancelarPendenciaSubstituida(admin, metadata, novo, appUser.id);
     await admin.from("ai_operator_sessions").update({ metadata: novo, last_activity_at: new Date().toISOString() }).eq("id", sessionId);
@@ -1616,9 +1636,6 @@ async function turnoDoPainelPeloMax(p: {
     return jr({ message, tool_events: [], session_id: p.loopParams.sessionId });
   }
 }
-
-const PIN_NA_MENSAGEM =
-  "Parece que o seu PIN foi junto na mensagem, então não li o resto e nada foi executado. Para aprovar um pedido, mande *sim <PIN>* sozinho. Apague essa mensagem do chat.";
 
 /** A exceção que subiu até o handler. Sem o `admin` do turno, e nunca lança: o log não pode trocar o 500 por outro erro. */
 async function registrarFalhaDoHandler(e: unknown): Promise<void> {

@@ -163,6 +163,8 @@ const COLUNAS_DO_DESTINO_DO_DINHEIRO = ["pix_key", "pix_key_type", "bank_name", 
  * onde a aprovação é por botão, com login e sem PIN (crítica de viabilidade do pacote 1, sobre a linha do S1).
  */
 export const AVISO_DO_DESTINO_DO_DINHEIRO = "🔒 Muda para onde vai o dinheiro (Pix ou conta): no WhatsApp, pede PIN.";
+/** A mesma linha com a confirmação pela origem (seguimento de 081e31dd): o pedido do dono, com a chave ligada, não pede PIN. */
+export const AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN = "🔒 Muda para onde vai o dinheiro (Pix ou conta).";
 
 /**
  * O risco de alterar_favorecido. TOTAL: executarChamadaDeTool (agent.ts) chama computeRisk fora de try, e uma exceção
@@ -179,14 +181,14 @@ export function riscoDeAlterarFavorecido(args: unknown): RiskLevel {
   }
 }
 
-export async function resumirFavorecido(ctx: ToolCtx, args: Record<string, unknown>): Promise<string | null> {
+export async function resumirFavorecido(ctx: ToolCtx, args: Record<string, unknown>, semPin = false): Promise<string | null> {
   const r = await acharFavorecido(ctx.admin, args);
   if (ehErro(r)) return `⚠️ ${r.error}`;
   const f = r.favorecido;
   const m = await mudancasDoFavorecido(ctx, f, args);
   if (ehErro(m)) return `⚠️ ${m.error}`;
   const linhas = [`Alterar o favorecido *${f.name}*${f.active ? "" : " (inativo)"}:`];
-  if (COLUNAS_DO_DESTINO_DO_DINHEIRO.some((c) => c in m.patch)) linhas.push(AVISO_DO_DESTINO_DO_DINHEIRO);
+  if (COLUNAS_DO_DESTINO_DO_DINHEIRO.some((c) => c in m.patch)) linhas.push(semPin ? AVISO_DO_DESTINO_DO_DINHEIRO_SEM_PIN : AVISO_DO_DESTINO_DO_DINHEIRO);
   linhas.push(...m.linhas.map((l) => `- ${l}`));
   if (m.ativar !== null) {
     const regras = await regrasDaMudanca(ctx.admin, f, m.ativar);
