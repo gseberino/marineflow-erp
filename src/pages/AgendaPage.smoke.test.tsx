@@ -168,7 +168,10 @@ vi.mock('@/hooks/use-agenda', () => ({
   useCompletedTasks: () => q(doneTasks),
   useTechnicians: () => q([{ id: 'u2', full_name: 'Felipe' }]),
   useActiveUsers: () => q([{ id: 'u1', full_name: 'Gustavo', role: 'admin' }, { id: 'u2', full_name: 'Felipe', role: 'technician' }]),
-  useSchedulableOrders: () => q([{
+  // (09/12/2026) modo.falhaNasOs simula a consulta das OS agendáveis falhando.
+  useSchedulableOrders: () => ((modo as { falhaNasOs?: boolean }).falhaNasOs
+    ? { data: undefined, isLoading: false, isError: true, error: new Error('tempo esgotado') }
+    : q([{
     id: 'so-agendar', service_order_number: 'OS-00105', status: 'open',
     clients: { name: 'Cliente Sem Técnico' }, vessels: null,
   }, {
@@ -181,7 +184,7 @@ vi.mock('@/hooks/use-agenda', () => ({
     id: 'so-110', service_order_number: 'OS-00110', status: 'scheduled',
     clients: { name: 'Marcelo' }, vessels: null,
     service_order_technicians: [{ user_id: 'u7', app_users: { id: 'u7', full_name: 'Mickael' } }],
-  }]),
+  }])),
   useResponsaveisDaOs: () => q([{ id: 'u1', full_name: 'Gustavo' }, { id: 'u9', full_name: 'Roberto Inativo' }]),
   useEntityTasks: () => q([]),
   useTaskReminders: () => q([]),
@@ -366,6 +369,25 @@ describe('AgendaPage — smoke de render (todas as visões)', () => {
     });
     // fora da agenda automática, o diálogo não fala dela
     expect(within(dialogo).queryByText(/agenda automática/)).toBeNull();
+  });
+
+  // 09/12/2026 (bug "lista de OS vazia no Agendar OS"): a lista vinha cheia (72 em produção); o que parecia vazio era a
+  // consulta falhando ou carregando, que o combobox mostrava só como "Nada encontrado".
+  it('o diálogo "Agendar OS" diz quando não conseguiu carregar as OS', async () => {
+    (modo as { falhaNasOs?: boolean }).falhaNasOs = true;
+    try {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole('button', { name: 'Agendar' }));
+      await user.click(await screen.findByRole('menuitem', { name: /Ordem de serviço/ }));
+      const dialogo = await screen.findByRole('dialog');
+      const [campoOs] = within(dialogo).getAllByRole('combobox');
+      await user.click(campoOs);
+      expect(await screen.findByText(/Não consegui carregar as OS/)).toBeTruthy();
+      expect(screen.queryByText('Nada encontrado')).toBeNull();
+    } finally {
+      (modo as { falhaNasOs?: boolean }).falhaNasOs = false;
+    }
   });
 
   it('com a agenda automática ligada, o diálogo diz que a agenda escolhe os turnos e a equipe (Fase 2, P4)', async () => {

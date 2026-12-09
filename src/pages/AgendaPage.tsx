@@ -1578,7 +1578,8 @@ function QuickScheduleDialog({
   prefillDate?: string;
   prefillOrderId?: string;
 }) {
-  const { data: schedulable = [] } = useSchedulableOrders();
+  // 09/12/2026 (bug "lista de OS vazia no Agendar OS"): erro ou carregamento apareciam só como "Nada encontrado".
+  const { data: schedulable = [], isLoading: carregandoOs, isError: erroNasOs } = useSchedulableOrders();
   // D2 (23/10/2026): a lista era useTechnicians (técnico com login ativo), que hoje dá zero
   // pessoas — e o técnico era obrigatório, então não se agendava OS nenhuma por aqui. Agora a
   // lista é de quem pode responder pela OS (admin/técnico ativo ou com favorecido ativo) e o
@@ -1691,7 +1692,8 @@ function QuickScheduleDialog({
             <EntityCombobox
               value={orderId}
               onChange={(v) => { setOrderId(v); trazerTecnicoDaOs(v, technicianId); }}
-              placeholder="Selecione uma OS"
+              placeholder={carregandoOs ? 'Carregando as OS…' : 'Selecione uma OS'}
+              emptyText={erroNasOs ? 'Não consegui carregar as OS. Feche e abra de novo.' : carregandoOs ? 'Carregando as OS…' : 'Nenhuma OS ou orçamento em aberto para agendar'}
               options={schedulable.map((o: any) => ({
                 value: o.id,
                 label: `${o.service_order_number} — ${o.clients?.name || '—'}`,
