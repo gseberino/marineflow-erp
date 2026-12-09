@@ -218,6 +218,17 @@ describe('AgendaPage — smoke de render (todas as visões)', () => {
     expect(screen.getByText(/Modo foco|Foco/)).toBeTruthy();
   });
 
+  // 09/12/2026 (bug "agenda quebrada no celular"): a barra da tarefa rápida não quebrava linha; a 375px o campo ficava com
+  // 26px e .ics e Foco saíam da tela (medido no Chromium com o Tailwind do projeto). O jsdom não mede layout: este teste
+  // segura as classes que fazem a barra quebrar no celular e ficar numa linha do md para cima.
+  it('a barra da tarefa rápida quebra linha no celular e o campo ocupa a 1ª linha', () => {
+    renderPage();
+    const barra = screen.getByTestId('agenda-tarefa-rapida');
+    expect(barra.className).toContain('flex-wrap');
+    const campo = barra.querySelector('input')!;
+    for (const c of ['min-w-0', 'flex-1', 'basis-[calc(100%-1.5rem)]', 'md:basis-0']) expect(campo.className).toContain(c);
+  });
+
   it('renderiza Semana (com workload), Mês e Concluídas sem lançar', async () => {
     const user = userEvent.setup();
     renderPage();

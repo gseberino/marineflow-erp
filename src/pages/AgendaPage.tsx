@@ -376,14 +376,16 @@ export default function AgendaPage() {
       </PageHeader>
 
       <Card className="p-4 space-y-4 overflow-hidden">
-        <div className="flex items-center gap-2">
+        {/* 09/12/2026 (bug "agenda quebrada no celular"): sem flex-wrap, a 375px o campo encolhia para 26px e .ics e Foco
+            ficavam fora da tela (o Card corta). No celular o campo ocupa a 1ª linha e os botões descem; do md para cima, numa linha só como antes. */}
+        <div className="flex flex-wrap items-center gap-2" data-testid="agenda-tarefa-rapida">
           <Zap className="h-4 w-4 text-primary shrink-0" />
           <Input
             value={quickText}
             onChange={(e) => setQuickText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !saveTask.isPending) handleQuickAdd(); }}
             placeholder='Tarefa rápida: "amanhã 14h ligar pro João", "sexta cobrar marina", "urgente revisar orçamento"…'
-            className="h-9"
+            className="h-9 min-w-0 flex-1 basis-[calc(100%-1.5rem)] md:basis-0"
           />
           <Button size="sm" onClick={handleQuickAdd} disabled={saveTask.isPending || !quickText.trim()}>
             {saveTask.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Criar'}
