@@ -745,6 +745,12 @@ export const ESCRITAS_VERIFICADAS_DA_REDE: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Leituras com o nome pedido pelo dono, sem prefixo de leitura (previsão de caixa em sombra, 09/12/2026): as três só chamam
+ * uma função do banco que só lê (migration 20270309110000). Sem isto, pela ferramenta_extra viravam cartão de "confirma?".
+ */
+export const LEITURAS_SEM_PREFIXO: ReadonlySet<string> = new Set(["previsao_de_caixa", "quem_cobrar", "contas_da_semana"]);
+
+/**
  * Leitura pelo nome (get_, list_, read_, check_ menos check_in_/check_out_, search_ e, desde
  * 05/10/2026, listar_, consultar_, verificar_, buscar_, resultado_; desde 24/10/2026, my_). O executor usa em
  * rodaDiretoPelaRede; perfil-operacao_test.ts confere que nenhuma "leitura pelo nome" de SO_PELA_REDE tem
@@ -757,6 +763,7 @@ export function ehLeituraPeloNome(nome: string): boolean {
   // my_ (24/10/2026): my_agenda saiu da vista do admin (agenda_ver no lugar, decisão d14) e continua alcançável pela
   // ferramenta_extra; sem o prefixo, a leitura dele viraria um cartão de "confirma?" no meio da conversa.
   if (/^check_(in|out)_/.test(nome)) return false;
+  if (LEITURAS_SEM_PREFIXO.has(nome)) return true;
   return /^(get_|list_|read_|check_|search_|listar_|consultar_|verificar_|buscar_|resultado_|my_)/.test(nome);
 }
 

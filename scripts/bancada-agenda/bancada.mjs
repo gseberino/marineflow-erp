@@ -280,6 +280,9 @@ export const FORA_DA_BANCADA = new Set([
   // Textos do banco sem PIN (09/12): recria 8 funções do retorno, do orçamento e do parceiro (só o texto *sim <PIN>*), que a bancada
   // não carrega; a guarda de md5 parava em "não existe". Não recria função da agenda. A prova é supabase/tests/textos_sem_pin_no_banco.sql.
   '20270309100000_textos_sem_pin_no_banco.sql',
+  // Previsão de caixa, fase 1 em sombra (09/12): lê bancos, cartão, cobranças e WhatsApp (tabelas que a bancada não modela) e agenda um
+  // cron. Não recria função da agenda. A prova é supabase/tests/previsao_de_caixa_f1.sql.
+  '20270309110000_previsao_de_caixa_f1.sql',
   // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);

@@ -97,6 +97,8 @@ import { historicoDocumentoTools } from "./historico-documento.ts";
 // Conexão remota dos equipamentos (Pi do painel Victron), 04/12/2026.
 import { equipamentosRemotosTools } from "./equipamentos-remotos.ts";
 import { cancelarItemTools } from "./cancelar-item.ts";
+// Previsão de caixa, fase 1 em sombra (09/12/2026): previsao_de_caixa, quem_cobrar e contas_da_semana (só leitura).
+import { previsaoDeCaixaTools } from "./previsao-de-caixa.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -192,6 +194,8 @@ export const allTools: ToolDef[] = [
   // conexão remota dos equipamentos (04/12/2026)
   ...equipamentosRemotosTools,
   ...cancelarItemTools,
+  // previsão de caixa em sombra (09/12/2026)
+  ...previsaoDeCaixaTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**
