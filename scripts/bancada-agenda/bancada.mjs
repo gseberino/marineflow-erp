@@ -269,6 +269,17 @@ export const FORA_DA_BANCADA = new Set([
   // Restaurar mantém a garantia (item cancelado, 04/12): recria só private.historico_aplicar_insert (schema private, fora da bancada;
   // a guarda de md5 parava em "function private.historico_aplicar_insert(text,jsonb) does not exist"). Não recria função da agenda.
   '20270307100000_restaurar_mantem_garantia.sql',
+  // Pedidos de ajuda (de OUTRA sessão; na main desde 06/12): cria o bucket em storage.buckets, que a bancada não modela (parava em
+  // "relation \"storage.buckets\" does not exist", 09/12). Não recria função da agenda (procurado em 09/12).
+  '20270306100000_pedidos_de_ajuda.sql',
+  // A conexão remota (mesma sessão, 06/12) mexe em equipamentos_de_ajuda, da migration acima; também não recria função da agenda.
+  '20270306110000_conexao_remota_dos_equipamentos.sql',
+  // Confirmação pela origem (08/12): só dado (a chave ai_confirmacao_pela_origem em app_settings, sem "on conflict" de propósito), e a
+  // 2ª rodada parava na chave repetida ("duplicate key ... app_settings_pkey", 09/12). Sem ela a bancada fica com o comportamento antigo.
+  '20270308140000_confirmacao_pela_origem.sql',
+  // Textos do banco sem PIN (09/12): recria 8 funções do retorno, do orçamento e do parceiro (só o texto *sim <PIN>*), que a bancada
+  // não carrega; a guarda de md5 parava em "não existe". Não recria função da agenda. A prova é supabase/tests/textos_sem_pin_no_banco.sql.
+  '20270309100000_textos_sem_pin_no_banco.sql',
   // (Item cancelado, F1, 20270304120000, e F2, 20270306190000: NÃO estão aqui. Usam o schema private, mas recriam função que a bancada
   // cobre; entram pelo calço de CALCOS_DA_BANCADA, abaixo.)
 ]);
