@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { generatePDFBlob, downloadPDF, DEFAULT_PDF_OPTIONS, validadeDoOrcamento, type PDFData, type PDFOptions } from '@/lib/pdf-generator';
 import { carregarPDFData } from '@/hooks/use-pdf';
-import { documentTypeFor } from '@/lib/document-type';
+import { documentTypeFor, isQuoteStatus } from '@/lib/document-type';
 import { SignaturePad } from '@/components/SignaturePad';
 import { computeDocumentHash } from '@/lib/document-hash';
 import { campoDaUnidade, grupoDoTipo, rotuloDaIdentificacao } from '@/lib/unidade';
@@ -506,7 +506,7 @@ export default function PublicServiceOrderView() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <FileText className="h-5 w-5" />
-              Ordem de Serviço
+              {isQuoteStatus(order.status) ? 'Orçamento' : 'Ordem de Serviço'}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -519,7 +519,8 @@ export default function PublicServiceOrderView() {
                 <p className="text-muted-foreground">Prioridade</p>
                 <p className="font-medium capitalize">{order.priority}</p>
               </div>
-              {order.scheduled_start_at && (
+              {/* Orçamento não mostra data agendada ao cliente: a mesma regra do PDF (documento.ts, agendado só na OS). */}
+              {order.scheduled_start_at && !isQuoteStatus(order.status) && (
                 <div>
                   <p className="text-muted-foreground">Agendamento</p>
                   <p className="font-medium">{fmtDate(order.scheduled_start_at)}</p>

@@ -193,6 +193,39 @@ describe('PublicServiceOrderView — smoke de render', () => {
     }
   });
 
+  // 09/12/2026 (bug relatado pelo dono: "data agendada aparecendo no orçamento"): o PDF já tirava a data do orçamento
+  // (documento.ts, agendado só na OS), mas o cartão do portal mostrava "Agendamento" e se chamava "Ordem de Serviço".
+  it('orçamento com data agendada: nem o portal nem o PDF mostram a data; a OS mostra', async () => {
+    ORDEM.scheduled_start_at = '2026-08-10T13:00:00Z';
+    try {
+      abrir();
+      await waitFor(() => expect(screen.getByText(/ORÇ-00074/)).toBeTruthy());
+      expect(screen.queryByText('Agendamento')).toBeNull();
+      expect(screen.getByText('Orçamento')).toBeTruthy();
+      fireEvent.click(await screen.findByRole('button', { name: /Baixar PDF/i }));
+      await waitFor(() => expect(baixados).toHaveLength(1));
+      const { dados, opcoes } = baixados[0];
+      expect(buildHTMLDocument(dados, opcoes)).not.toContain('Agendado para');
+      // A mesma ordem como OS: o PDF leva a data (a regra é do tipo do documento, não da página).
+      expect(buildHTMLDocument({ ...dados, documentType: 'service_order' }, opcoes)).toContain('Agendado para');
+    } finally {
+      delete ORDEM.scheduled_start_at;
+    }
+  });
+
+  it('OS com data agendada: o portal mostra o Agendamento', async () => {
+    ORDEM.scheduled_start_at = '2026-08-10T13:00:00Z';
+    ORDEM.status = 'in_progress';
+    try {
+      abrir();
+      await waitFor(() => expect(screen.getByText('Agendamento')).toBeTruthy());
+      expect(screen.getByText('Ordem de Serviço')).toBeTruthy();
+    } finally {
+      delete ORDEM.scheduled_start_at;
+      ORDEM.status = 'draft';
+    }
+  });
+
   // Desde 29/09/2026 o bucket das assinaturas é privado e o banco guarda só o caminho. O
   // cliente sem login vê a imagem por um link temporário que a edge dá depois de conferir o
   // token; o caminho gravado nunca vai para o <img> (não abriria, e não é link).
