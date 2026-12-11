@@ -25,6 +25,7 @@
 import { blockTechnician, type ToolDef } from "./registry.ts";
 import { chaveTelefone, padraoLikeTelefone } from "../phone.ts";
 import { chavesForaDoAssistente, FRASE_FORA_DO_ASSISTENTE, foraDoAssistente } from "../parceiro-fora-da-ia.ts";
+import { conversasPorNome } from "../conversa-por-nome.ts";
 
 /** Cargos que podem ler conversa. Igual à RLS de `whatsapp_messages`, que recusa o
  *  vendedor externo — divergir aqui daria a ele uma tool que sempre volta vazia, e
@@ -59,7 +60,8 @@ async function lerTudo(sb: any, tabela: string, colunas: string, tetoLinhas = 50
   return saida;
 }
 
-type Dono = { tipo: "cliente" | "fornecedor" | "equipe"; nome: string; id: string };
+type Dono = { tipo: "cliente" | "fornecedor" | "equipe" | "conversa do WhatsApp"; nome: string; id: string };
+type Candidato = { nome: string; tipo: string; telefone: string; ultima_mensagem?: string | null; so_pelo_primeiro_nome?: true };
 
 /**
  * De quem é cada número, indexado pela chave de 8 dígitos.
@@ -178,7 +180,7 @@ export const whatsappHistoryTools: ToolDef[] = [
       type: "object",
       properties: {
         phone: { type: "string", description: "Telefone do contato, em qualquer formato." },
-        nome: { type: "string", description: "Nome (ou parte) do contato, quando não se sabe o telefone." },
+        nome: { type: "string", description: "Nome (ou parte) do contato, quando não se sabe o telefone. Procura no cadastro (cliente, fornecedor, equipe) E nas conversas do WhatsApp da HBR (nome do contato), inclusive de quem não tem cadastro." },
         client_id: { type: "string", description: "UUID do cliente, quando já identificado." },
         supplier_id: { type: "string", description: "UUID do fornecedor, quando já identificado." },
         contem: { type: "string", description: "Procura este texto nas mensagens. Sem contato informado, procura em TODAS as conversas." },
@@ -221,19 +223,51 @@ export const whatsappHistoryTools: ToolDef[] = [
         donoInformado = { tipo: "fornecedor", nome: data.name, id: data.id };
         if (!telefone) return { error: `${data.name} não tem telefone no cadastro — não há conversa para buscar.` };
       }
+      // Retorno F4 (P12.4, linhas 1 e 2): os números confirmados de parceiro ficam fora do assistente enquanto
+      // parceiro_historico_na_ia é falso. A leitura das chaves é do service_role (ctx.admin); falha fecha.
+      const fora = await chavesForaDoAssistente(ctx.admin);
+
       if (!telefone && args.nome) {
-        const achados = await telefonesPorNome(sb, String(args.nome));
+        const nome = String(args.nome);
+        const achados: Candidato[] = await telefonesPorNome(sb, nome);
+        // 11/12/2026: quem só conversa no WhatsApp da HBR (sem cadastro) também é achado pelo nome do contato — o "Darlan
+        // Mafra" existia só ali e a busca respondia "não achei". O que já veio do cadastro (mesmo número) não repete; o
+        // achado só pelo primeiro nome só entra quando o cadastro não achou ninguém.
+        let conversas;
+        try {
+          conversas = await conversasPorNome(sb, nome);
+        } catch (e) {
+          return { error: `Não consegui ler as conversas do WhatsApp para procurar "${nome}": ${(e as Error)?.message ?? e}` };
+        }
+        const jaAchados = new Set(achados.map((a) => chaveTelefone(a.telefone)));
+        for (const c of conversas) {
+          if (c.so_pelo_primeiro_nome && achados.length > 0) continue;
+          if (jaAchados.has(chaveTelefone(c.telefone)) || foraDoAssistente(fora, c.telefone)) continue;
+          jaAchados.add(chaveTelefone(c.telefone));
+          achados.push({
+            nome: c.nome, tipo: "conversa do WhatsApp", telefone: c.telefone, ultima_mensagem: c.ultima_mensagem,
+            ...(c.so_pelo_primeiro_nome ? { so_pelo_primeiro_nome: true as const } : {}),
+          });
+        }
         if (achados.length === 0) {
           return {
-            error: `Não achei ninguém chamado "${args.nome}" com telefone no cadastro.`,
-            sugestao: "Se for um número que ainda não virou cadastro, informe o telefone direto em `phone`.",
+            error: `Não achei ninguém chamado "${nome}" no cadastro nem nas conversas do WhatsApp da HBR.`,
+            sugestao: "Peça o WhatsApp com DDD e informe o telefone direto em `phone`.",
           };
         }
-        // Mais de um: quem decide é o usuário. Escolher sozinho aqui mostraria a conversa
-        // de outra pessoa com cara de resposta certa.
+        // Mais de um, ou achado só pelo primeiro nome: quem decide é o usuário. Escolher sozinho aqui mostraria a
+        // conversa de outra pessoa com cara de resposta certa.
         const distintos = new Set(achados.map((a) => chaveTelefone(a.telefone)));
-        if (distintos.size > 1) {
-          return { ambiguo: true, candidatos: achados, pergunta: "Mais de um contato bate com esse nome. Qual deles?" };
+        const parcial = achados.some((a) => a.so_pelo_primeiro_nome);
+        if (distintos.size > 1 || parcial) {
+          return {
+            ambiguo: true,
+            candidatos: achados,
+            pergunta: parcial
+              ? `Não achei "${nome}" com o nome inteiro, só pelo primeiro nome. É algum destes?`
+              : "Mais de um contato bate com esse nome. Qual deles?",
+            instrucao: "Pergunte com present_options (nome — telefone — última mensagem). Não escolha sozinho.",
+          };
         }
         telefone = achados[0].telefone;
         donoInformado = { tipo: achados[0].tipo as Dono["tipo"], nome: achados[0].nome, id: "" };
@@ -247,10 +281,6 @@ export const whatsappHistoryTools: ToolDef[] = [
       }
 
       const colunas = "direction, body, message_type, occurred_at, created_at, phone_normalized, sent_by";
-
-      // Retorno F4 (P12.4, linhas 1 e 2): os números confirmados de parceiro ficam fora do assistente enquanto
-      // parceiro_historico_na_ia é falso. A leitura das chaves é do service_role (ctx.admin); falha fecha.
-      const fora = await chavesForaDoAssistente(ctx.admin);
 
       // ── Conversa de um contato ────────────────────────────────────────────
       if (telefone) {

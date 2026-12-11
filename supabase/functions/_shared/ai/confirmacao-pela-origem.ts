@@ -71,8 +71,41 @@ export function decisaoPelaOrigem(
   leuTextoDeFora: boolean,
 ): DecisaoPelaOrigem {
   if (!confirmacaoPelaOrigemLigada(settings) || !pedidoValido(pedido)) return "antiga";
-  if (pedido.automacao === true || leuTextoDeFora === true) return "cartao_sem_pin";
+  if (pedido.automacao === true || pedido.querVerAntes === true || leuTextoDeFora === true) return "cartao_sem_pin";
   return "direto";
+}
+
+// ─── "Me mostra antes de mandar" (11/12/2026) ────────────────────────────────────────────────────────────────────────
+// A regra é "se eu estou pedindo, eu já aprovei". Mas em 11/12 o pedido foi "Prepara uma mensagem para o Darlan Mafra
+// (...) e me mostra antes de mandar" e a mensagem saiu direto ao cliente: o dono não tinha aprovado o envio, tinha pedido
+// para ver. Quando o PRÓPRIO pedido diz isso, a ação vira o cartão (só o "sim", nunca PIN). Na dúvida, o cartão: o texto
+// citado no pedido também conta (um "antes de mandar" dentro da mensagem ditada só acrescenta um "sim").
+
+const QUER_VER_ANTES: ReadonlyArray<RegExp> = [
+  /\b(me )?(mostra|mostre|mostrar) (pra mim |para mim |a mim )?(antes|primeiro)\b/,
+  /\b(mostra|mostre|mostrar)\b.{0,60}\bantes de (mandar|enviar|disparar|responder|agendar)\b/,
+  /\bantes de (mandar|enviar|disparar)\b/,
+  /\b(quero|deixa eu|deixe eu|preciso|vou) (ver|revisar|conferir|ler|aprovar) (antes|primeiro)\b/,
+  /\bnao (manda|mande|envia|envie|dispara|dispare) (ainda|agora|nada)\b/,
+  /\b(so|apenas) (prepara|prepare|deixa pronto|deixe pronto|redige|redija|um rascunho|o rascunho)\b/,
+  /\b(prepara|prepare|preparar|redige|redija)\b.{0,40}\b(mensagem|msg|resposta|texto|rascunho)\b/,
+  /\brascunho\b/,
+];
+
+/** O pedido do dono diz que ele quer ver antes de a ação sair? Sem acento e em minúsculas. */
+export function pedeParaVerAntes(texto: unknown): boolean {
+  const t = String(texto ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  return QUER_VER_ANTES.some((r) => r.test(t));
+}
+
+/** O pedido do dono com a marca do "quero ver antes", quando o texto dele pede. Sem pedido do dono, nada muda. */
+export function comQuerVerAntes(pedido: PedidoDoDono | undefined, texto: unknown): PedidoDoDono | undefined {
+  if (!pedido || pedido.querVerAntes === true || !pedeParaVerAntes(texto)) return pedido;
+  return { ...pedido, querVerAntes: true };
 }
 
 /** O dono, aprovando uma pendência, fica sem o PIN? Chave ligada e pedido do dono que não é da automação. */
@@ -91,10 +124,10 @@ export function linhaDoRiscoAltoSemPin(motivos: string[]): string {
 }
 
 /** A última linha do cartão do dono: por que este pede o "sim" (ele não executou direto). */
-export function linhaDoSimDoDono(leuTextoDeFora: boolean): string {
-  return leuTextoDeFora
-    ? LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA
-    : "Pedido aberto por automação, não por você: por isso pede *sim*.";
+export function linhaDoSimDoDono(leuTextoDeFora: boolean, querVerAntes = false): string {
+  if (leuTextoDeFora) return LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA;
+  if (querVerAntes) return "Você pediu para ver antes de mandar: responda *sim* para enviar.";
+  return "Pedido aberto por automação, não por você: por isso pede *sim*.";
 }
 
 /** O motivo gravado em risk_reason quando o cartão do dono deixou de ser de risco alto. */
@@ -195,9 +228,13 @@ export async function pedidoDoDonoNoJob(
   job: { userId: string; canal: "panel" | "whatsapp"; telefone?: unknown; texto?: unknown },
   lerDono: LerDono = donoDoWhatsApp,
 ): Promise<PedidoDoDono | undefined> {
-  if (job.canal === "panel") return await pedidoDoDonoNoPainel(admin, settings, job.userId, lerDono);
+  if (job.canal === "panel") return comQuerVerAntes(await pedidoDoDonoNoPainel(admin, settings, job.userId, lerDono), job.texto);
   const automacao = typeof job.texto === "string" && job.texto.trimStart().startsWith(MARCA_DO_VIGIA);
-  return await pedidoDoDonoNoWhatsApp(admin, settings, { userId: job.userId, telefone: String(job.telefone ?? ""), automacao }, lerDono);
+  // 11/12/2026: "me mostra antes de mandar" no texto do job = cartão com o "sim" (comQuerVerAntes).
+  return comQuerVerAntes(
+    await pedidoDoDonoNoWhatsApp(admin, settings, { userId: job.userId, telefone: String(job.telefone ?? ""), automacao }, lerDono),
+    job.texto,
+  );
 }
 
 /** Conector da HBR no Claude: a pessoa é sempre a do secret (o dono). Só com a chave ligada. */

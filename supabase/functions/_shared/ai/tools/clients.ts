@@ -7,9 +7,12 @@ import {
   formatarTelefone,
   lerTodosOsCadastros,
   semAcento,
+  termoNumerico,
   traduzirIndicadorIE,
 } from "../busca-cadastro.ts";
 import { mesmoTelefone } from "../phone.ts";
+import { conversasPorNome, instrucaoDasConversas } from "../conversa-por-nome.ts";
+import { chavesForaDoAssistente, foraDoAssistente } from "../parceiro-fora-da-ia.ts";
 
 // Campos de endereço/fiscais aceitos no cadastro e na atualização do cliente.
 // NÃO são cosméticos: sem documento e endereço completo a SEFAZ rejeita a NF-e — um cliente
@@ -297,7 +300,8 @@ export const clientTools: ToolDef[] = [
   {
     name: "search_clients",
     description:
-      "Busca clientes por nome (sem precisar de acento: 'Joao' acha 'João'; todas as palavras, em qualquer ordem), e-mail, telefone ou CPF/CNPJ (com ou sem pontos/traço; telefone com ou sem DDD/+55). Por padrão só ativos; incluir_inativos=true para achar quem foi inativado (ex.: para reativar).",
+      "Busca clientes por nome (sem precisar de acento: 'Joao' acha 'João'; todas as palavras, em qualquer ordem), e-mail, telefone ou CPF/CNPJ (com ou sem pontos/traço; telefone com ou sem DDD/+55). Por padrão só ativos; incluir_inativos=true para achar quem foi inativado (ex.: para reativar). " +
+      "Nenhum cliente com o nome: a resposta traz em conversas_do_whatsapp quem conversa no WhatsApp da HBR com esse nome sem ter cadastro (com o telefone) — para mandar mensagem a essa pessoa, use o telefone dela.",
     input_schema: {
       type: "object",
       properties: {
@@ -308,7 +312,7 @@ export const clientTools: ToolDef[] = [
       required: ["query"],
     },
     risk: "low",
-    async execute(args, { sb }) {
+    async execute(args, { sb, admin, userRole }) {
       const q = String(args.query || "").trim();
       // Busca com termo vazio/genérico devolveria "qualquer cliente" e induz escolha errada.
       if (q.length < 2) return { error: "Termo de busca muito curto. Diga o nome (ou parte dele) do cliente." };
@@ -323,7 +327,25 @@ export const clientTools: ToolDef[] = [
         { texto: ["name", "display_name", "email"], documento: ["cpf_cnpj"], telefone: ["phone", "whatsapp"] },
         { limite: limit, iguais: args.incluir_inativos === true ? {} : { active: true } },
       );
-      return { results: data };
+      // Conversa do WhatsApp só para quem pode lê-las (os mesmos cargos de get_whatsapp_conversation; técnico não).
+      if (data.length > 0 || termoNumerico(q) || !["admin", "financial", "seller"].includes(String(userRole))) {
+        return { results: data };
+      }
+      // 11/12/2026: nenhum cliente com o nome — quem só conversa no WhatsApp da HBR com esse nome (o "Darlan Mafra" do
+      // pedido de mensagem). Só quando o cadastro não achou: com cliente achado, a lista de sempre. Leitura das conversas
+      // que falha não derruba a busca de clientes: volta sem elas e diz que não conferiu.
+      try {
+        const fora = await chavesForaDoAssistente(admin ?? sb);
+        const conversas = (await conversasPorNome(sb, q))
+          .filter((c) => !c.cliente_vinculado && !foraDoAssistente(fora, c.telefone));
+        if (conversas.length === 0) return { results: data };
+        return { results: data, conversas_do_whatsapp: conversas, instrucao: instrucaoDasConversas(conversas) };
+      } catch (_e) {
+        return {
+          results: data,
+          aviso: "Não consegui conferir as conversas do WhatsApp; para quem não tem cadastro, tente get_whatsapp_conversation com nome.",
+        };
+      }
     },
   },
   {

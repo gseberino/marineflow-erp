@@ -248,3 +248,86 @@ Deno.test("textoDaMensagem diz a verdade sobre cada tipo", () => {
   assertEquals(cortada.length, 301);
   assert(cortada.endsWith("…"));
 });
+
+// ── 11/12/2026: quem só conversa no WhatsApp da HBR, achado pelo nome ──────────────────────────────────────────────
+// "Prepara uma mensagem para o Darlan Mafra" voltou "não achei": o Darlan não tem cadastro, só a conversa
+// (whatsapp_leads). Em 08/12 tinha dado certo porque o pedido trazia o número.
+
+const lead = (name: string, phone: string, extra: Record<string, unknown> = {}) => ({
+  id: `l-${phone}`, name, phone_normalized: phone, last_message_at: "2026-12-08T19:03:41Z", linked_client_id: null,
+  is_broadcast: false, ...extra,
+});
+
+Deno.test("nome de quem só conversa no WhatsApp (sem cadastro) acha a conversa e o telefone", async () => {
+  const r: any = await tool.execute({ nome: "Darlan Mafra" }, ctxAdmin({
+    whatsapp_messages: [msg("inbound", "2026-12-08T19:03:41Z", "Pode ser então", "text", "5547988445584")],
+    clients: [], suppliers: [], app_users: [],
+    whatsapp_leads: [lead("Darlan Mafra", "5547988445584"), lead("Marina Sul", "5547911112222")],
+  }) as any);
+
+  assertEquals(r.error, undefined);
+  assertEquals(r.contato.telefone, "5547988445584");
+  assertEquals(r.contato.nome, "Darlan Mafra");
+  assertEquals(r.contato.tipo, "conversa do WhatsApp");
+});
+
+Deno.test("nome sem acento acha a conversa com acento", async () => {
+  const r: any = await tool.execute({ nome: "joao bosco" }, ctxAdmin({
+    whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
+    whatsapp_leads: [lead("João Bosco", "5547933334444")],
+  }) as any);
+  assertEquals(r.contato.telefone, "5547933334444");
+});
+
+Deno.test("duas conversas com o mesmo nome: pergunta qual, com telefone e última mensagem", async () => {
+  const r: any = await tool.execute({ nome: "Darlan" }, ctxAdmin({
+    whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
+    whatsapp_leads: [lead("Darlan Mafra", "5547988445584"), lead("Darlan Souza", "5548977776666")],
+  }) as any);
+
+  assertEquals(r.ambiguo, true);
+  assertEquals(r.candidatos.length, 2);
+  assertEquals(r.candidatos.map((c: any) => c.telefone).sort(), ["5547988445584", "5548977776666"]);
+  assertEquals(r.candidatos[0].ultima_mensagem, "2026-12-08");
+  assertStringIncludes(r.instrucao, "present_options");
+});
+
+Deno.test("achado só pelo primeiro nome nunca é usado sozinho: pergunta mesmo sendo um", async () => {
+  // A conversa está como "Darlan" e o pedido diz "Darlan Mafra".
+  const r: any = await tool.execute({ nome: "Darlan Mafra" }, ctxAdmin({
+    whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
+    whatsapp_leads: [lead("Darlan", "5547988445584")],
+  }) as any);
+
+  assertEquals(r.ambiguo, true);
+  assertEquals(r.candidatos.length, 1);
+  assertEquals(r.candidatos[0].so_pelo_primeiro_nome, true);
+  assertStringIncludes(r.pergunta, "primeiro nome");
+});
+
+Deno.test("cliente e conversa com o mesmo número: um candidato só (o do cadastro)", async () => {
+  const r: any = await tool.execute({ nome: "Nautimar" }, ctxAdmin({
+    whatsapp_messages: [], suppliers: [], app_users: [],
+    clients: [{ id: "c1", name: "Nautimar", whatsapp: "47 99915-9654", phone: null }],
+    whatsapp_leads: [lead("Nautimar", "5547999159654")],
+  }) as any);
+
+  assertEquals(r.ambiguo, undefined);
+  assertEquals(r.contato.tipo, "cliente");
+});
+
+Deno.test("lista de transmissão não é pessoa e não vira candidato", async () => {
+  const r: any = await tool.execute({ nome: "Darlan" }, ctxAdmin({
+    whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
+    whatsapp_leads: [lead("Darlan Mafra", "5547988445584"), lead("Darlan lista", "5547900001111", { is_broadcast: true })],
+  }) as any);
+  assertEquals(r.ambiguo, undefined);
+  assertEquals(r.contato.telefone, "5547988445584");
+});
+
+Deno.test("ninguém no cadastro nem nas conversas: diz que procurou nos dois e pede o número", async () => {
+  const r: any = await tool.execute({ nome: "Fulano Inexistente" }, ctxAdmin({
+    whatsapp_messages: [], clients: [], suppliers: [], app_users: [], whatsapp_leads: [],
+  }) as any);
+  assertStringIncludes(r.error, "nem nas conversas do WhatsApp da HBR");
+});

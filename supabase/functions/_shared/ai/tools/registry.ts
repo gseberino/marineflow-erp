@@ -63,6 +63,8 @@ export interface PedidoDoDono {
   canal: "whatsapp" | "panel" | "conector_claude";
   telefone?: string | null;
   automacao?: boolean;
+  /** O próprio pedido diz que quer ver antes ("me mostra antes de mandar", "prepara a mensagem"): cartão com o "sim". */
+  querVerAntes?: boolean;
 }
 
 /** Cargos que podem ver/chamar tools financeiras/compras/preço (todos menos technician —

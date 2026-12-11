@@ -84,7 +84,7 @@ import { leuTextoDeFora, LEITURAS_DE_TEXTO_DE_FORA, LINHA_DO_SIM_DEPOIS_DE_TEXTO
 // pedido do dono, dos canais dele, executa direto; depois de ler texto de fora, cartão só com o "sim". Chave para religar
 // o PIN: app_settings.ai_confirmacao_pela_origem (ver confirmacao-pela-origem.ts).
 import {
-  decisaoPelaOrigem, descricaoParaOModelo, linhaDoRiscoAltoSemPin, linhaDoSimDoDono, motivoDoCartaoSemPin,
+  comQuerVerAntes, decisaoPelaOrigem, descricaoParaOModelo, linhaDoRiscoAltoSemPin, linhaDoSimDoDono, motivoDoCartaoSemPin,
   registrarExecucaoSemConfirmacao, riscoDoCartaoSemPin,
 } from "./confirmacao-pela-origem.ts";
 import { resolverCobrancasDoLote } from "./tools/flow-macros.ts";
@@ -1562,7 +1562,7 @@ export async function executarChamadaDeTool(
       // última linha diz por que este pede o "sim" (leu texto de fora, ou o turno é da automação).
       if (pelaOrigem === "cartao_sem_pin") {
         if (effectiveRisk === "high" && motivoDoRisco) resumo += `\n${linhaDoRiscoAltoSemPin(motivosDoRisco)}`;
-        resumo += `\n${linhaDoSimDoDono(amb.toolCtx.leuTextoDeFora === true)}`;
+        resumo += `\n${linhaDoSimDoDono(amb.toolCtx.leuTextoDeFora === true, amb.toolCtx.pedidoDoDono?.querVerAntes === true)}`;
       } else {
         if (effectiveRisk === "high" && motivoDoRisco) resumo += `\n${linhaDoPin(motivosDoRisco)}`;
         // Pacote 1, S6: no risco médio (cadastro, contato, preço) a última linha diz por que este cartão pede o "sim". No
@@ -1753,6 +1753,9 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentTur
   // Pacote 1, S6: o pedido do vigia ("🤖 …", acompanhar-conversas) já traz mensagem de terceiro citada. O turno começa
   // marcado, como no Claude Max (erp-mcp, pelo texto do job). A marca só liga; nunca desliga a que já veio no contexto.
   if (leuTextoDeFora(null, textoDoUltimoPedido(params.messages))) params.toolCtx.leuTextoDeFora = true;
+  // 11/12/2026: o pedido do dono que diz "me mostra antes de mandar" / "prepara a mensagem" vira cartão com o "sim"
+  // (comQuerVerAntes). Só marca o pedido do dono que a porta de entrada já preencheu; nunca cria um.
+  params.toolCtx.pedidoDoDono = comQuerVerAntes(params.toolCtx.pedidoDoDono, textoDoUltimoPedido(params.messages));
 
   for (let iter = 0; iter < maxIterations; iter++) {
     if (Date.now() - inicioDoTurno > orcamentoMs) {

@@ -108,6 +108,8 @@ NAO_SAO_TOOLS.add("impedimento_se_voltar");
 NAO_SAO_TOOLS.add("a_caminho");
 // cotação (04/12/2026): campos do retorno de get_quote_comparison (melhor_compra, calculado pelo sistema)
 for (const c of ["melhor_compra", "tudo_num_lugar", "onde_buscar", "sem_preco", "fornecedores_sem_resposta"]) NAO_SAO_TOOLS.add(c);
+// busca pelo nome (11/12/2026): campo do retorno de search_clients sem cliente (quem só conversa no WhatsApp da HBR)
+NAO_SAO_TOOLS.add("conversas_do_whatsapp");
 // agenda (revisão de 23/10/2026): campos do retorno de list_team_agenda (OS do dia sem técnico) e de
 // check_technician_availability (OS de vários dias que cobre o horário proposto)
 NAO_SAO_TOOLS.add("os_sem_responsavel");

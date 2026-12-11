@@ -378,3 +378,51 @@ Deno.test("textos sem PIN: as três listas que o modelo lê passam por descricao
   const max = await Deno.readTextFile(new URL("../../erp-mcp/index.ts", import.meta.url));
   assertStringIncludes(max, "name: t.name, description: descricaoParaOModelo(t.description, settings), input_schema: t.input_schema,");
 });
+
+// ── "Me mostra antes de mandar" (11/12/2026) ──────────────────────────────────────────────────────────────────────────
+// O pedido "Prepara uma mensagem para o Darlan Mafra (...) e me mostra antes de mandar" saiu direto ao cliente pela regra
+// da origem. Quando o próprio pedido diz que quer ver, a ação vira o cartão com o "sim" (nunca PIN).
+import { comQuerVerAntes, linhaDoSimDoDono, pedeParaVerAntes } from "./confirmacao-pela-origem.ts";
+
+const PEDIDO_DO_DARLAN = "Prepara uma mensagem para o Darlan Mafra, pelo WhatsApp da HBR, e me mostra antes de mandar: \"Olá Darlan, tudo bem?\"";
+
+Deno.test("pedeParaVerAntes: os jeitos de pedir para ver antes", () => {
+  for (const t of [
+    PEDIDO_DO_DARLAN,
+    "me mostra antes",
+    "Me mostre primeiro a mensagem",
+    "manda pro Vitor, mas quero ver antes",
+    "não manda ainda, só prepara",
+    "Prepara a resposta pro Miguel",
+    "faz um rascunho pro fornecedor",
+    "mostra o texto antes de enviar",
+  ]) assertEquals(pedeParaVerAntes(t), true, t);
+  for (const t of [
+    "manda pro Darlan dizendo que o aparelho chegou",
+    "envia o orçamento da ORÇ-00095 pro cliente",
+    "responde o Miguel dizendo que amanhã cedo",
+    "me mostra a conversa com o Darlan",
+    "",
+  ]) assertEquals(pedeParaVerAntes(t), false, t);
+});
+
+Deno.test("pedido do dono que quer ver antes: cartão só com o sim, e a linha diz por quê", () => {
+  const marcado = comQuerVerAntes(DONO_NO_WHATSAPP, PEDIDO_DO_DARLAN)!;
+  assertEquals(marcado.querVerAntes, true);
+  assertEquals(decisaoPelaOrigem(LIGADA, marcado, false), "cartao_sem_pin");
+  assertEquals(dispensaPinDoDono(LIGADA, marcado), true, "o sim do dono continua sem PIN");
+  assertStringIncludes(linhaDoSimDoDono(false, true), "pediu para ver antes");
+  // o pedido que manda direto continua direto
+  assertEquals(decisaoPelaOrigem(LIGADA, comQuerVerAntes(DONO_NO_WHATSAPP, "manda pro Darlan dizendo oi"), false), "direto");
+  // sem pedido do dono (chave desligada, outra pessoa): nada é criado
+  assertEquals(comQuerVerAntes(undefined, PEDIDO_DO_DARLAN), undefined);
+  assertEquals(decisaoPelaOrigem({}, marcado, false), "antiga");
+});
+
+Deno.test("pedidoDoDonoNoJob marca o 'quero ver antes' pelo texto do job (WhatsApp e painel)", async () => {
+  const lerDono = () => Promise.resolve({ id: "dono-1", phone: TEL_DO_DONO } as never);
+  const noZap = await pedidoDoDonoNoJob(null, LIGADA, { userId: "dono-1", canal: "whatsapp", telefone: TEL_DO_DONO, texto: PEDIDO_DO_DARLAN }, lerDono);
+  assertEquals(noZap, { ...DONO_NO_WHATSAPP, querVerAntes: true });
+  const noPainel = await pedidoDoDonoNoJob(null, LIGADA, { userId: "dono-1", canal: "panel", texto: "me mostra antes de mandar" }, lerDono);
+  assertEquals(noPainel, { canal: "panel", querVerAntes: true });
+});
