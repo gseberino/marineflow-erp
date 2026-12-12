@@ -13,7 +13,8 @@ import { montarInfoComplementar } from "../_shared/fiscal/info-complementar.ts";
 import { logEdgeError } from "../_shared/log-error.ts";
 // [SUGESTAO-FISCAL] Modelo leve para sugerir NCM de produto direto da tela de emissão.
 // A sugestão NUNCA grava nada — ela pré-preenche o formulário e quem salva é o humano.
-import { callClaude } from "../_shared/ai/anthropic.ts";
+// (12/12/2026) O modelo é o Claude do PC (no-pc.ts), não mais a OpenRouter, e só para o assinante.
+import { assinanteParaPedir, chamarPeloPc, ErroDoPc, frasePraTela } from "../_shared/ai/no-pc.ts";
 import { MODEL_LITE } from "../_shared/ai/models.ts";
 import {
   buildNfeDraftPayload,
@@ -364,7 +365,7 @@ servirComCors(async (req) => {
     if (body.action === "cancel") return await handleCancel(admin, body);
     if (body.action === "correction") return await handleCorrection(admin, body);
     if (body.action === "diagnostics") return await handleDiagnostics();
-    if (body.action === "fiscal_suggest") return await handleFiscalSuggest(admin, body);
+    if (body.action === "fiscal_suggest") return await handleFiscalSuggest(admin, body, caller.id);
     // [F-NFSE-01] Pré-voo: nada de emitir NFS-e antes do verde.
     if (body.action === "nfse_health") return await handleNfseHealth(admin);
     if (body.action === "enable_homolog") return await handleEnableHomolog();
@@ -1089,7 +1090,7 @@ async function buildNfseBodyFromServiceOrder(admin: any, body: any): Promise<
  * agente com confirmação — princípio Sugerir≫Criar do projeto.
  */
 // deno-lint-ignore no-explicit-any
-async function handleFiscalSuggest(admin: any, body: any): Promise<Response> {
+async function handleFiscalSuggest(admin: any, body: any, quemPediu: string): Promise<Response> {
   const kind = String(body.kind ?? "");
   const id = body.id ? String(body.id) : null;
   if (!id || (kind !== "produto" && kind !== "servico")) {
@@ -1144,7 +1145,15 @@ async function handleFiscalSuggest(admin: any, body: any): Promise<Response> {
   if (prodErr) return jr({ error: "Falha ao consultar o produto: " + prodErr.message }, 500);
   if (!prod) return jr({ error: "Produto não encontrado." }, 404);
 
-  const r = await callClaude({
+  let assinante: string;
+  try {
+    assinante = await assinanteParaPedir(admin, quemPediu);
+  } catch (e) {
+    return jr({ error: frasePraTela(e) }, 503);
+  }
+  let r: Awaited<ReturnType<typeof chamarPeloPc>>;
+  try {
+    r = await chamarPeloPc(admin, {
     model: MODEL_LITE,
     maxTokens: 600,
     system: [{
@@ -1170,7 +1179,11 @@ async function handleFiscalSuggest(admin: any, body: any): Promise<Response> {
           + (prod.unit ? `Unidade: ${prod.unit}\n` : ""),
       }],
     }],
-  });
+    }, { assinante, tipo: "sugerir_ncm", esperaMs: 45_000 });
+  } catch (e) {
+    if (e instanceof ErroDoPc) return jr({ error: frasePraTela(e) }, 503);
+    throw e;
+  }
 
   const texto = r.content
     .map((b) => (b as { type?: string; text?: string }).type === "text" ? String((b as { text?: string }).text ?? "") : "")

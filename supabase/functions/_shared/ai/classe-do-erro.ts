@@ -47,6 +47,8 @@ export const PC_PAROU = "o PC parou no meio do pedido";
 export const PC_CANCELOU = "pedido cancelado no PC";
 export const FALHA_NO_PC = "falha no PC";
 export const SEM_ASSINANTE_PARA_O_PC = "sem assinante para pedir ao PC";
+/** Quem pediu não é o assinante: a assinatura do Claude é de uso individual (o gateway recusaria o pedido). */
+export const PC_SO_DO_ASSINANTE = "a IA do PC atende só o assinante";
 
 const CLASSE_DO_CODIGO_DO_PC: ReadonlyMap<string, string> = new Map([
   ["deadline_exceeded", PC_NAO_PEGOU],
@@ -78,6 +80,7 @@ const FRASES_FIXAS: ReadonlySet<string> = new Set([
   PC_CANCELOU,
   FALHA_NO_PC,
   SEM_ASSINANTE_PARA_O_PC,
+  PC_SO_DO_ASSINANTE,
 ]);
 
 /**
@@ -146,7 +149,9 @@ export const SEM_CREDITO_NO_PROVEDOR = classeDoStatus(402);
 export function classeDoErro(e: unknown): string {
   try {
     if (e === null || typeof e !== "object") return ERRO_NAO_CLASSIFICADO;
-    const erro = e as { status?: unknown; name?: unknown; message?: unknown };
+    const erro = e as { status?: unknown; name?: unknown; message?: unknown; classe?: unknown };
+    // (12/12/2026) ErroDoPc (no-pc.ts) já carrega a frase fixa; só é aceita se for desta lista
+    if (erro.name === "ErroDoPc") return ehClasseDeErro(erro.classe) ? erro.classe : FALHA_NO_PC;
     // ClaudeApiError (anthropic.ts) guarda o status que o provedor respondeu
     if (ehStatusHttp(erro.status)) return classeDoStatus(erro.status);
     const nome = typeof erro.name === "string" ? erro.name : "";

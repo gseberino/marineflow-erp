@@ -6,8 +6,8 @@
 // intercepta automaticamente qualquer tool com risk !== "low" (sem o modelo precisar
 // chamar uma meta-tool própria) e gera a pendência de aprovação sozinho.
 import type { ToolDef } from "./registry.ts";
-import { callClaude } from "../anthropic.ts";
 import { MODEL_LITE } from "../models.ts";
+import { assinanteParaPedir, chamarPeloPc, ErroDoPc, frasePraTela } from "../no-pc.ts";
 
 // 22/10/2026: a HBR atende barco E motorhome/trailer — o texto reescrito não pode virar "náutico"
 // para um motorhome.
@@ -70,9 +70,21 @@ export const uiTools: ToolDef[] = [
       required: ["text", "context"],
     },
     risk: "low",
-    async execute(args) {
+    async execute(args, ctx) {
       const label = CONTEXT_LABELS[args.context] || args.context;
-      const result = await callClaude({
+      // (12/12/2026) Pelo Claude do PC (no-pc.ts), não mais pela OpenRouter, e só para o assinante (uso individual da
+      // assinatura). Sem o PC, o texto volta como veio e o motivo é dito.
+      let assinante: string;
+      try {
+        assinante = await assinanteParaPedir(ctx.admin, ctx.userId);
+      } catch (e) {
+        return { original: args.text, optimized: args.text, aviso: frasePraTela(e) };
+      }
+      const pedir = (p: Parameters<typeof chamarPeloPc>[1]) =>
+        chamarPeloPc(ctx.admin, p, { assinante, tipo: "otimizar_texto", esperaMs: 40_000 });
+      let result: Awaited<ReturnType<typeof chamarPeloPc>>;
+      try {
+        result = await pedir({
         model: MODEL_LITE,
         system: [
           {
@@ -82,7 +94,11 @@ export const uiTools: ToolDef[] = [
         ],
         messages: [{ role: "user", content: [{ type: "text", text: String(args.text || "") }] }],
         maxTokens: 1024,
-      });
+        });
+      } catch (e) {
+        if (e instanceof ErroDoPc) return { original: args.text, optimized: args.text, aviso: frasePraTela(e) };
+        throw e;
+      }
       const optimized =
         result.content
           .filter((b): b is { type: "text"; text: string } => b.type === "text")

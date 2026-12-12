@@ -10,7 +10,9 @@
 // na entrada, o texto do fornecedor entre fronteiras ("«MENSAGEM DO FORNECEDOR»…«FIM»") e tratado como dado; só os
 // rótulos das candidatas, sem valor e sem nome de cliente além do primeiro. Falha, resposta fora da lista ou sem a
 // ferramenta = null (ninguém escolhido): a pergunta ao dono lista as compras.
-import { callClaude, type CallClaudeParams, type CallClaudeResult, type ClaudeToolSchema } from "../ai/anthropic.ts";
+// (12/12/2026) Decisão do dono (11/12): tudo de IA pelo Claude do PC. Quem chama passa o `chamar` (acompanhar-conversas
+// passa o do PC, no-pc.ts: chamadorPeloPc); não existe mais o padrão callClaude, que ia à OpenRouter.
+import type { CallClaudeParams, CallClaudeResult, ClaudeToolSchema } from "../ai/anthropic.ts";
 import { classeDoErro } from "../ai/classe-do-erro.ts";
 import { MODEL_LITE } from "../ai/models.ts";
 
@@ -36,8 +38,8 @@ export interface EscolhaDaCompra {
 }
 
 export interface DepsDoCasamento {
-  /** O modelo (o teste troca por um de mentira). */
-  chamar?: (p: CallClaudeParams) => Promise<CallClaudeResult>;
+  /** O modelo: o do PC (chamadorPeloPc) em produção; o teste troca por um de mentira. */
+  chamar: (p: CallClaudeParams) => Promise<CallClaudeResult>;
 }
 
 const NOME_DA_FERRAMENTA = "escolher_compra";
@@ -106,11 +108,11 @@ const NINGUEM: EscolhaDaCompra = { n: null, confianca: 0 };
 export async function escolherCompra(
   trecho: string,
   candidatos: CompraCandidata[],
-  deps: DepsDoCasamento = {},
+  deps: DepsDoCasamento,
 ): Promise<EscolhaDaCompra> {
   const lista = (candidatos ?? []).filter((c) => Number.isInteger(c?.n) && String(c?.rotulo ?? "").trim() !== "");
   if (!lista.length || !String(trecho ?? "").trim()) return NINGUEM;
-  const chamar = deps.chamar ?? callClaude;
+  const chamar = deps.chamar;
   try {
     const r = await chamar({
       model: MODEL_LITE,

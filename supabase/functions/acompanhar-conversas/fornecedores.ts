@@ -24,6 +24,7 @@
 import { diaBR } from "../_shared/agenda-dia.ts";
 import { type CompraCandidata, type EscolhaDaCompra, escolherCompra } from "../_shared/agenda/casar-fornecedor.ts";
 import { registrarFalhaDeRotina } from "../_shared/ai/falhas-do-assistente.ts";
+import { assinanteParaPedir, chamadorPeloPc } from "../_shared/ai/no-pc.ts";
 import { detectarPrazoDeFornecedor } from "../_shared/ai/promessa.ts";
 import { logEdgeError } from "../_shared/log-error.ts";
 
@@ -89,7 +90,13 @@ export async function vigiarPrazosDosFornecedores(
   agora: Date,
   deps: DepsDosFornecedores = {},
 ): Promise<ResultadoDosFornecedores> {
-  const escolher = deps.escolher ?? ((t: string, c: CompraCandidata[]) => escolherCompra(t, c));
+  // (12/12/2026) O modelo é o Claude do PC (no-pc.ts), em nome do assinante: a escolha vira pergunta ao dono. Sem
+  // assinante ou com o PC fora do ar, a escolha sai `falhou` (como o modelo fora do ar de antes) e é registrada.
+  let assinante: string | null | undefined = undefined;
+  const escolher = deps.escolher ?? (async (t: string, c: CompraCandidata[]) => {
+    if (assinante === undefined) assinante = await assinanteParaPedir(admin).catch(() => null);
+    return escolherCompra(t, c, { chamar: chamadorPeloPc(admin, { assinante, tipo: "casar_fornecedor", esperaMs: 45_000 }) });
+  });
   const log = deps.log ?? logEdgeError;
   const resultado: ResultadoDosFornecedores = { lidas: 0, sinais: 0, modelo: 0 };
   const falhas: Array<{ msg: string; erro: string }> = [];

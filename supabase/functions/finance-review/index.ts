@@ -32,7 +32,8 @@ import {
   type FornecedorConhecido, type HistoricoFornecedor, type RegraFinanceira, type TransacaoOrfa,
 } from "../_shared/banking/proposals.ts";
 import { findInternalTransfers } from "../_shared/banking/matching.ts";
-import { callClaude } from "../_shared/ai/anthropic.ts";
+import type { CallClaudeParams, CallClaudeResult } from "../_shared/ai/anthropic.ts";
+import { assinanteParaPedir, chamarPeloPc, ErroDoPc, frasePraTela } from "../_shared/ai/no-pc.ts";
 import { MODEL_LITE } from "../_shared/ai/models.ts";
 import {
   agruparParcelamentos, compraJaTratada, descreverParcelamento, lerParcela, nomeSemParcela,
@@ -205,7 +206,7 @@ servirComCors(async (req) => {
     if (action === "generate") return await gerar(admin, !!body.incluir_historico);
     if (action === "vigiar") return await vigiar(admin);
     if (action === "reclassify") return await reclassificar(admin);
-    if (action === "classify_ai") return await classificarComIA(admin);
+    if (action === "classify_ai") return await classificarComIA(admin, userId);
     if (action === "undismiss") return await desfazerIgnorada(admin, body.ids ?? [], userId);
     if (action === "approve") return await aprovar(admin, body.ids ?? [], userId, body.overrides ?? {});
     if (action === "reject") {
@@ -1272,7 +1273,7 @@ async function desfazerIgnorada(admin: DbClient, ids: string[], userId: string |
  * 3. Nunca aprova. A sugestão entra com confiança modesta e dizendo que veio da IA, para
  *    que quem revisa saiba o peso do que está lendo.
  */
-async function classificarComIA(admin: DbClient) {
+async function classificarComIA(admin: DbClient, userId: string | null) {
   const { valida, grupoDaCategoria } = await lerPlanoDeContas(admin);
   if (valida.size === 0) return jr({ ok: true, sugeridas: 0, message: "Plano de contas vazio." });
 
@@ -1320,7 +1321,9 @@ async function classificarComIA(admin: DbClient) {
   const nomes = [...porNome.entries()].slice(0, 200);
   const lista = nomes.map(([, v], i) => `${i + 1}. ${v.exemplo}`).join("\n");
 
-  const resposta = await callClaude({
+  // (12/12/2026) Pelo Claude do PC (no-pc.ts), não mais pela OpenRouter: só quando quem clicou é o assinante (a
+  // assinatura é de uso individual). Os outros recebem a frase dizendo isso; o PC fora do ar também vira frase.
+  const pedido: CallClaudeParams = {
     model: MODEL_LITE,
     maxTokens: 8000,
     system: [{
@@ -1365,7 +1368,15 @@ async function classificarComIA(admin: DbClient) {
         required: ["itens"],
       },
     }],
-  });
+  };
+  let resposta: CallClaudeResult;
+  try {
+    const assinante = await assinanteParaPedir(admin, userId);
+    resposta = await chamarPeloPc(admin, pedido, { assinante, tipo: "classificar_despesas", esperaMs: 110_000 });
+  } catch (e) {
+    if (e instanceof ErroDoPc) return jr({ error: frasePraTela(e) }, 503);
+    throw e;
+  }
 
   const chamada = resposta.content.find((b) => b.type === "tool_use") as
     { input?: { itens?: Array<{ numero: number; categoria: string; confianca: number }> } } | undefined;

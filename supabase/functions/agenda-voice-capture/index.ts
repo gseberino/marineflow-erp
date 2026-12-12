@@ -7,7 +7,8 @@
 // Texto: pula a transcrição. Em ambos, a EVIDÊNCIA é a própria transcrição/texto —
 // o princípio "nada sem evidência" vale igual.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { callClaude } from "../_shared/ai/anthropic.ts";
+// (12/12/2026) O recado vira tarefas pelo Claude do PC (no-pc.ts), não mais pela OpenRouter, e só para o assinante.
+import { assinanteParaPedir, chamarPeloPc, ErroDoPc, frasePraTela } from "../_shared/ai/no-pc.ts";
 import { MODEL_LITE } from "../_shared/ai/models.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
 
@@ -83,7 +84,10 @@ servirComCors(async (req) => {
 
     // 2) Texto → N tarefas
     const hojeBRT = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-    const result = await callClaude({
+    let result: Awaited<ReturnType<typeof chamarPeloPc>>;
+    try {
+      const assinante = await assinanteParaPedir(admin, userId);
+      result = await chamarPeloPc(admin, {
       model: MODEL_LITE,
       system: [{
         type: "text",
@@ -99,7 +103,12 @@ Regras:
       messages: [{ role: "user", content: [{ type: "text", text: transcript }] }],
       tools: [SPLIT_TOOL as any],
       maxTokens: 1000,
-    });
+      }, { assinante, tipo: "recado_da_agenda", esperaMs: 45_000 });
+    } catch (e) {
+      // 200 com `error`: a tela (useVoiceCapture) só lê a frase quando o status é 2xx
+      if (e instanceof ErroDoPc) return jr({ error: frasePraTela(e), transcript });
+      throw e;
+    }
 
     const call = result.content.find((b: any) => b.type === "tool_use" && b.name === "split_note") as any;
     const tasks = (call?.input?.tasks as any[]) || [];
