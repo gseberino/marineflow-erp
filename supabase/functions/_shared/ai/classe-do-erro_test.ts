@@ -8,6 +8,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { ClaudeApiError } from "./anthropic.ts";
 import {
   classeDoErro,
+  classeDoJobDoPc,
   ehClasseDeErro,
   ERRO_NAO_CLASSIFICADO,
   FALHA_SEM_ERRO,
@@ -165,4 +166,28 @@ Deno.test("soAClasseDoErro: texto que não é classe vira frase fixa antes de gr
   for (const vazio of ["", "   ", "\n", undefined, null, 0, {}, new Error(DE_FORA)]) {
     assertEquals(soAClasseDoErro(vazio), FALHA_SEM_ERRO, String(vazio));
   }
+});
+
+// (12/12/2026) A falha do pedido ao Claude do PC: o error_code do job escolhe a frase; nada do job é copiado.
+Deno.test("classeDoJobDoPc: cada código do gateway vira frase da lista; o resto é 'falha no PC'; tudo passa por soAClasseDoErro", () => {
+  const casos: Array<[unknown, unknown, string]> = [
+    ["failed", "deadline_exceeded", "o PC não pegou o pedido a tempo (desligado ou fora do ar)"],
+    ["failed", "provider_unavailable", "o PC não pegou o pedido a tempo (desligado ou fora do ar)"],
+    ["failed", "rate_limited", "o PC está no limite de uso"],
+    ["failed", "lease_expired", "o PC parou no meio do pedido"],
+    ["failed", "policy_denied", "o PC recusou o pedido"],
+    ["failed", "invalid_output", "resposta inválida"],
+    ["failed", "timeout", "tempo esgotado"],
+    ["failed", " DEADLINE_EXCEEDED ", "o PC não pegou o pedido a tempo (desligado ou fora do ar)"],
+    ["cancelled", null, "pedido cancelado no PC"],
+    ["failed", null, "falha no PC"],
+    ["failed", "Prezado Gustavo, a senha é 4471", "falha no PC"],
+    ["failed", { message: "x" }, "falha no PC"],
+  ];
+  for (const [status, codigo, frase] of casos) {
+    const c = classeDoJobDoPc(status, codigo);
+    assertEquals(c, frase, String(codigo));
+    assertEquals(soAClasseDoErro(c), c, `${c} está na lista fechada`);
+  }
+  assertEquals(soAClasseDoErro("sem assinante para pedir ao PC"), "sem assinante para pedir ao PC");
 });

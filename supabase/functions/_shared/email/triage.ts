@@ -11,9 +11,7 @@
 // classificação carrega um TRECHO LITERAL do e-mail, e se esse trecho não existir no texto
 // real a classificação é rebaixada — nunca aceita.
 
-import { callClaude, type CallClaudeParams, type CallClaudeResult, type ClaudeToolSchema } from "../ai/anthropic.ts";
-import { classeDoErro } from "../ai/classe-do-erro.ts";
-import { MODEL_LITE } from "../ai/models.ts";
+import type { ClaudeToolSchema } from "../ai/anthropic.ts";
 import { preClassify, isNoReplySender, readableBody, displaySender } from "./normalize.ts";
 import type { InboundEmail } from "./types.ts";
 
@@ -54,9 +52,9 @@ export interface Triage {
   /** Quando o resultado saiu sem gastar LLM. */
   deterministica: boolean;
   /**
-   * (V2, 24/11/2026) A classe do erro quando a chamada do modelo falhou (classeDoErro: frase fixa, de lista
-   * fechada, como "HTTP 402 (sem crédito)"). Quem tem banco registra (email-imap → registrarFalhaDeRotina): este
-   * arquivo não grava nada. Nunca leva a mensagem do erro, que pode trazer texto do e-mail.
+   * (V2, 24/11/2026) A classe do erro quando o pedido ao modelo falhou (classe-do-erro.ts: frase fixa, de lista
+   * fechada; desde 12/12/2026 a do pedido ao PC, classeDoJobDoPc). Quem tem banco registra (email-imap →
+   * registrarFalhaDeRotina): este arquivo não grava nada. Nunca leva a mensagem do erro, que pode trazer texto do e-mail.
    */
   falha?: string;
   /**
@@ -67,10 +65,6 @@ export interface Triage {
   golpePelaRegra?: { regra: string; forte: boolean };
 }
 
-/** O que quem chama decide: o modelo (o teste troca). */
-export interface DepsDaTriagem {
-  chamar?: (p: CallClaudeParams) => Promise<CallClaudeResult>;
-}
 
 const MAX_BODY_CHARS = 4000;
 
@@ -405,60 +399,94 @@ export function formatEmailForTriage(email: InboundEmail): string {
     "«FIM DO E-MAIL»",
   ].join("\n");
 }
+// ═══ A TRIAGEM PELO CLAUDE DO PC (12/12/2026) ═══
+//
+// Até 11/12 a triagem chamava o modelo pela OpenRouter (callClaude), e desde 25/11 falhava todo dia por falta de crédito
+// (HTTP 402). Decisão do dono (11/12/2026): "tudo que for de inteligência artificial deve rodar pelo Claude no PC". Agora
+// o e-mail que o cabeçalho não resolve vira um PEDIDO na fila do PC (ai_jobs, provider claude-local, perfil 'text': o
+// modelo não recebe ferramenta nenhuma, só lê e responde no esquema), e o email-imap aplica a resposta quando ela volta
+// (_shared/email/triagem-no-pc.ts). A quarentena não muda: o mesmo prompt, as mesmas marcas «INÍCIO/FIM DO E-MAIL», a
+// mesma trava da evidência literal (normalizeTriage) e o mesmo enum.
+//
+// Sem reserva: com o PC fora do ar o pedido vence o prazo e o e-mail fica `notify` (ou sai pela regra fixa do golpe),
+// como na falha do modelo de antes. Nada vai à OpenRouter.
+
+/** O esquema da resposta que o PC tem de devolver (o mesmo da ferramenta classificar_email de antes). */
+export const ESQUEMA_DA_TRIAGEM: Record<string, unknown> = TRIAGE_TOOL.input_schema as Record<string, unknown>;
+
+/** A instrução do pedido. O e-mail vai em `input.email` (o gateway o põe em <dados_de_entrada>, marcado como dado). */
+export const INSTRUCAO_DA_TRIAGEM =
+  "Classifique o e-mail que está no campo \"email\" de <dados_de_entrada>, seguindo as regras do sistema. " +
+  "Responda só com o objeto pedido: classe, confianca, evidencia (trecho literal do e-mail), motivo e alerta_fraude.";
+
+/** A data de hoje em Brasília (AAAA-MM-DD), como o prompt diz "Hoje é …". */
+export function hojeEmBrasilia(now: Date = new Date()): string {
+  return new Date(now.getTime() - 3 * 3600000).toISOString().slice(0, 10);
+}
+
+/** O e-mail precisa do modelo: o que o pedido ao PC leva e o que fica para a falha. */
+export interface PedidoDeTriagem {
+  /** O prompt do sistema (buildTriagePrompt com a data de hoje). */
+  system: string;
+  /** O e-mail como o modelo o vê (formatEmailForTriage). É também onde a evidência é conferida. */
+  textoReal: string;
+  /** A regra fixa do golpe, já rodada: é o que vale se o PC não responder. */
+  golpe: AchadoDoGolpe | null;
+}
 
 /**
- * Classifica um e-mail. Tenta o caminho determinístico primeiro (custo zero) e só chama o
- * modelo quando o cabeçalho não resolve. Falha do modelo NÃO some com o e-mail: cai em
- * `notify`, que é o estado seguro, e sai com `falha` preenchida para quem chama registrar.
- * (F1) Na falha, o e-mail que fala em troca de conta, de chave Pix ou de boleto sai `urgent`
- * com o alerta de fraude, pela regra fixa (golpeDeTrocaDeConta).
+ * O primeiro passo da triagem: o atalho do cabeçalho resolve (`pronta`) ou o e-mail vai ao modelo (`pedido`).
+ * Pura: não chama nada.
  */
-export async function triageEmail(email: InboundEmail, now: Date = new Date(), deps: DepsDaTriagem = {}): Promise<Triage> {
+export function prepararTriagem(email: InboundEmail, now: Date = new Date()): { pronta: Triage } | { pedido: PedidoDeTriagem } {
   const rapido = triageDeterministica(email);
-  if (rapido) return rapido;
+  if (rapido) return { pronta: rapido };
+  return {
+    pedido: {
+      system: buildTriagePrompt(hojeEmBrasilia(now)),
+      textoReal: formatEmailForTriage(email),
+      golpe: golpeDeTrocaDeConta(email),
+    },
+  };
+}
 
-  const textoReal = formatEmailForTriage(email);
-  const hojeBRT = new Date(now.getTime() - 3 * 3600000).toISOString().slice(0, 10);
-  const chamar = deps.chamar ?? callClaude;
+/** O motivo provisório do e-mail cujo pedido ainda está na fila do PC. */
+export const MOTIVO_AGUARDANDO_O_PC = "Aguardando a triagem pela IA do PC";
 
-  try {
-    const result = await chamar({
-      model: MODEL_LITE,
-      system: [{ type: "text", text: buildTriagePrompt(hojeBRT) }],
-      messages: [{ role: "user", content: [{ type: "text", text: textoReal }] }],
-      tools: [TRIAGE_TOOL],
-      maxTokens: 600,
-    });
+/** Enquanto o PC não responde: o e-mail aparece (notify), sem alerta, e sem `triaged_at`. */
+export function triagemProvisoria(): Triage {
+  return {
+    classe: FALLBACK_CLASS, confianca: 0, evidencia: "", motivo: MOTIVO_AGUARDANDO_O_PC,
+    alertaFraude: false, rebaixada: true, deterministica: false,
+  };
+}
 
-    const call = result.content.find(
-      (b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
-        b.type === "tool_use" && b.name === "classificar_email",
-    );
-    if (!call) {
-      return {
-        classe: FALLBACK_CLASS, confianca: 0, evidencia: "", motivo: "modelo não classificou",
-        alertaFraude: false, rebaixada: true, deterministica: false,
-      };
-    }
-    return normalizeTriage(call.input as unknown as RawTriage, textoReal);
-  } catch (e) {
-    // (V2) a falha deixa de ser calada: quem chamou registra — casando a regra do golpe ou não.
-    // (Acabamento da leva A, 24/11/2026) Para o registro vai só a CLASSE do erro ("HTTP 402 (sem crédito)", "tempo
-    // esgotado"…), nunca a mensagem: o erro do provedor traz o corpo da resposta, que pode devolver um trecho do e-mail.
-    const falha = classeDoErro(e);
-    // Indisponibilidade do modelo não pode esconder e-mail: sem a regra, notify com o motivo de sempre.
-    // (NOVO-p1-v2-02, fecho da leva A, 24/11/2026) O motivo também leva só a CLASSE do erro, e não mais o texto dele
-    // (eram até 120 caracteres): ele é gravado em email_messages.triage_reason, e o assistente o lê como texto do
-    // sistema, fora das marcas de "dado de terceiro" que cercam o corpo do e-mail. O começo "falha na triagem" não
-    // muda: as contagens procuram por ele.
-    const semARegra: Triage = {
-      classe: FALLBACK_CLASS, confianca: 0, evidencia: "",
-      motivo: `falha na triagem: ${falha}`,
+/**
+ * A resposta do PC (response.data do job) virando triagem. Passa pela mesma trava de sempre (normalizeTriage): classe do
+ * enum, evidência que existe no e-mail, confiança acima do piso. Resposta que nem é objeto = "modelo não classificou".
+ */
+export function triagemDaResposta(data: unknown, textoReal: string): Triage {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return {
+      classe: FALLBACK_CLASS, confianca: 0, evidencia: "", motivo: "modelo não classificou",
       alertaFraude: false, rebaixada: true, deterministica: false,
-      falha,
     };
-    // (F1) a rede para esta hora: o golpe de troca de conta ou de Pix por regra fixa. Regra forte: sai urgente com o
-    // alerta de fraude e segue o caminho de aviso que o urgente já tem. Regra só de boleto: continua notify, com o motivo.
-    return comARegraDoGolpe(semARegra, golpeDeTrocaDeConta(email), "A triagem por IA falhou");
   }
+  return normalizeTriage(data as RawTriage, textoReal);
+}
+
+/**
+ * O pedido ao PC não deu certo (`falha` é uma classe de classe-do-erro.ts, nunca texto do e-mail). O e-mail não some:
+ * fica `notify` com "falha na triagem: <classe>" (as contagens procuram esse começo), e sai com `falha` para quem chama
+ * registrar. (F1) Se a regra fixa do golpe casou: regra forte sai urgente com o alerta; regra só de boleto fica notify,
+ * com o motivo dito.
+ */
+export function triagemQueFalhou(falha: string, golpe: AchadoDoGolpe | null): Triage {
+  const semARegra: Triage = {
+    classe: FALLBACK_CLASS, confianca: 0, evidencia: "",
+    motivo: `falha na triagem: ${falha}`,
+    alertaFraude: false, rebaixada: true, deterministica: false,
+    falha,
+  };
+  return comARegraDoGolpe(semARegra, golpe, "A triagem por IA falhou");
 }

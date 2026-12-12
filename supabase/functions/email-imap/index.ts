@@ -45,6 +45,13 @@
 // (2) o alerta da regra forte tem a própria cota do dia (digest.ts, cabeMaisUmAviso): os 3 avisos comuns não o barram,
 // e ele também tem teto; (3) o urgente que o teto segura fica contado (urgentes_barrados) em vez de calado; (4) a
 // regra roda também no e-mail de remetente que não aceita resposta e na resposta automática (triage.ts).
+//
+// Triagem pelo Claude do PC (12/12/2026). Decisão do dono (11/12): "tudo que for de inteligência artificial deve rodar
+// pelo Claude no PC". A triagem não chama mais a OpenRouter (falhava desde 25/11, HTTP 402): o e-mail que o cabeçalho não
+// resolve vira pedido na fila do PC (_shared/email/triagem-no-pc.ts) e fica notify, "Aguardando a triagem pela IA do PC",
+// sem triaged_at. No fim da rodada a função espera até 45 s pelas respostas dos pedidos dela e aplica todas as prontas
+// (também as das rodadas anteriores) pelo mesmo gravarTriagem: mesma trava, mesmo teto, mesmo "não repetir", mesmo portão.
+// PC fora do ar: o pedido vence (6 h; 30 min com a regra forte do golpe) e o e-mail sai como na falha de antes. Sem reserva.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -53,7 +60,10 @@ import { ClienteImap, dataImap, internalDateParaIso } from "../_shared/email/ima
 import { mimeParaInbound } from "../_shared/email/mime.ts";
 import { applySenderRules, persistInboundEmail, storagePathFor } from "../_shared/email/store.ts";
 import { matchSender, type MatchCandidate } from "../_shared/email/sender-match.ts";
-import { MARCA_DA_REGRA_FIXA, triageEmail, type Triage } from "../_shared/email/triage.ts";
+import { MARCA_DA_REGRA_FIXA, prepararTriagem, type Triage, triagemProvisoria, triagemQueFalhou } from "../_shared/email/triage.ts";
+import {
+  type AvisoDoEmail, avisoDoJob, emailDoJob, jobsPorId, lerAssinanteDoPc, pedirTriagemAoPc, respostasParaAplicar, triagemDoJob,
+} from "../_shared/email/triagem-no-pc.ts";
 import { cabeMaisUmAviso } from "../_shared/email/digest.ts";
 import { displaySender, normalizeAddress } from "../_shared/email/normalize.ts";
 import { extrairDados, fornecedorPelaNota } from "../_shared/email/dados.ts";
@@ -216,6 +226,103 @@ async function avisarUrgente(
   }
 }
 
+/** O que a rodada carrega para o aviso de urgente: o teto do dia, a cota do golpe e o portão da voz única. */
+interface RodadaDoAviso {
+  jaAvisados: number;
+  golpesDaRegraHoje: number | null;
+  portao: PortaoDaRodada;
+  dono: Dono | null;
+}
+
+/**
+ * Grava a triagem do e-mail e, se for urgente e recente, avisa os admins. (12/12/2026) Um ponto só, usado na chegada do
+ * e-mail e quando a resposta do PC volta (aplicarRespostasDoPc):
+ *   · `provisoria`: o pedido está na fila do PC. Grava notify sem triaged_at e não avisa nem conta como triado;
+ *   · `soSeEsperando`: a resposta do PC só grava se o e-mail ainda estiver sem triaged_at (duas rodadas juntas não
+ *     gravam nem avisam duas vezes).
+ */
+async function gravarTriagem(
+  admin: Db, rodada: RodadaDoAviso, r: Record<string, unknown>,
+  p: { emailId: string; t: Triage; aviso: AvisoDoEmail; muted?: boolean; provisoria?: boolean; soSeEsperando?: boolean },
+): Promise<void> {
+  let t = p.t;
+  const id = p.emailId;
+  // (V2, 24/11/2026) a triagem que falhou deixa registro, e a manhã conta por rotina. Nunca lança. `t.falha` é só
+  // a classe do erro (classe-do-erro.ts), nunca o texto dele, que pode trazer um trecho do e-mail.
+  if (t.falha) await registrarFalhaDeRotina(admin, { rotina: "triagem_email", mensagem: t.falha });
+  // (F1) pego pela regra fixa do golpe. Regra forte (conta, chave Pix): sai urgente abaixo, pelo mesmo caminho de
+  // aviso de sempre. Regra só de boleto (revisão, 24/11/2026): fica notify, com o motivo; só é contada.
+  const daRegraDoGolpe = t.golpePelaRegra?.forte === true;
+  if (daRegraDoGolpe) r.golpe_pela_regra = Number(r.golpe_pela_regra ?? 0) + 1;
+  else if (t.golpePelaRegra) r.boleto_pela_regra = Number(r.boleto_pela_regra ?? 0) + 1;
+  if (p.aviso.sempreAvisar && t.classe === "ignore") t = { ...t, classe: "notify", motivo: "remetente marcado para sempre avisar" };
+  let gravar = admin.from("email_messages").update({
+    triage_class: t.classe, triage_confidence: t.confianca, triage_evidence: t.evidencia || null,
+    triage_reason: t.motivo, triage_fraud_alert: t.alertaFraude, triaged_at: p.provisoria ? null : new Date().toISOString(),
+    ...(p.muted === undefined ? {} : { muted: p.muted }),
+  }).eq("id", id);
+  if (p.soSeEsperando) gravar = gravar.is("triaged_at", null);
+  const { data: gravado, error: gErr } = await gravar.select("id");
+  if (p.soSeEsperando && (gErr || !(gravado ?? []).length)) return;
+  if (p.provisoria) {
+    r.no_pc = Number(r.no_pc ?? 0) + 1;
+    return;
+  }
+  r.triados = Number(r.triados ?? 0) + 1;
+  if (p.aviso.recente && t.classe === "urgent") {
+    // O teto do dia. (Revisão, 24/11/2026) O alerta de golpe da regra fixa forte tem a própria cota: os avisos
+    // comuns do dia não o barram, e ele também não fica sem teto (digest.ts, cabeMaisUmAviso). O que o teto
+    // segura deixa de ser calado: fica contado, e o e-mail segue urgente no banco (entra no resumo da manhã).
+    if (daRegraDoGolpe) rodada.golpesDaRegraHoje ??= await golpesDaRegraAvisadosHoje(admin);
+    if (!cabeMaisUmAviso({ daRegraDoGolpe, avisados: rodada.jaAvisados, golpesDaRegra: rodada.golpesDaRegraHoje ?? 0 })) {
+      r.urgentes_barrados = Number(r.urgentes_barrados ?? 0) + 1;
+    } else {
+      // Mesmo remetente e assunto já avisado: a triagem fica gravada, o aviso não se repete.
+      const repetido = await jaAvisadoAntes(admin, p.aviso.endereco, p.aviso.assunto);
+      if (!repetido) {
+        await avisarUrgente(admin, p.aviso.conta, p.aviso.remetente, p.aviso.assunto, t.motivo, t.alertaFraude,
+          { emailId: id, endereco: p.aviso.endereco, portao: rodada.portao, dono: rodada.dono });
+        await admin.from("email_messages").update({ alerted_at: new Date().toISOString() }).eq("id", id);
+        rodada.jaAvisados++;
+        if (daRegraDoGolpe) rodada.golpesDaRegraHoje = (rodada.golpesDaRegraHoje ?? 0) + 1;
+        r.avisados = Number(r.avisados ?? 0) + 1;
+      } else {
+        r.urgentes_ja_avisados = Number(r.urgentes_ja_avisados ?? 0) + 1;
+      }
+    }
+  }
+}
+
+/** Quanto a rodada espera, no fim, pelas respostas dos pedidos que ela mesma fez ao PC. */
+const ESPERA_PELO_PC_MS = 45_000;
+/** A espera não passa disto, contado do começo da rodada (o teto da função é 150 s). */
+const TETO_DA_RODADA_MS = 125_000;
+
+/**
+ * (12/12/2026) As respostas do PC. Primeiro espera um pouco as desta rodada (o PC costuma responder em segundos, e o
+ * aviso de urgente sai na hora); depois aplica todas as que estão prontas, desta rodada e das anteriores (o PC que
+ * estava desligado e respondeu depois, ou o pedido que venceu o prazo). Cada uma passa por gravarTriagem.
+ */
+async function aplicarRespostasDoPc(admin: Db, rodada: RodadaDoAviso, pedidos: string[], inicio: number): Promise<Record<string, unknown>> {
+  const r: Record<string, unknown> = { pedidos: pedidos.length };
+  const fim = Math.min(inicio + TETO_DA_RODADA_MS, Date.now() + ESPERA_PELO_PC_MS);
+  let esperando = pedidos;
+  while (esperando.length && Date.now() + 3000 < fim) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    const jobs = await jobsPorId(admin, esperando);
+    esperando = jobs.filter((j) => j.status === "pending" || j.status === "processing").map((j) => j.id);
+  }
+  r.ainda_no_pc = esperando.length;
+  for (const job of await respostasParaAplicar(admin)) {
+    const t = triagemDoJob(job);
+    const emailId = emailDoJob(job);
+    const aviso = avisoDoJob(job);
+    if (!t || !emailId || !aviso) continue;
+    await gravarTriagem(admin, rodada, r, { emailId, t, aviso, soSeEsperando: true });
+  }
+  return r;
+}
+
 /**
  * `?reextrair=1`: e-mails já guardados com anexo e sem dados extraídos (os que entraram antes da
  * etapa 4) — relê os anexos do bucket, sem ir à caixa de novo. Até 15 por chamada.
@@ -299,12 +406,18 @@ servirComCors(async (req) => {
   }
   let cands: MatchCandidate[] | null = null;
   let porCnpj: Map<string, string> | null = null;
-  let jaAvisados = diagnostico ? 0 : await avisadosHoje(admin);
-  // (Revisão, 24/11/2026) a cota própria do alerta de golpe da regra fixa: só é lida quando a regra casa
-  let golpesDaRegraHoje: number | null = null;
   const portao = diagnostico ? PORTAO_DESLIGADO : await lerPortao(admin);
-  // (20/10/2026, P4.5) o dono só é lido com a voz ligada de verdade (sombra/desligada: nada a mais)
-  const dono = portao.modo === "ligado" ? await lerDonoDaVoz(admin) : null;
+  const rodada: RodadaDoAviso = {
+    jaAvisados: diagnostico ? 0 : await avisadosHoje(admin),
+    // (Revisão, 24/11/2026) a cota própria do alerta de golpe da regra fixa: só é lida quando a regra casa
+    golpesDaRegraHoje: null,
+    portao,
+    // (20/10/2026, P4.5) o dono só é lido com a voz ligada de verdade (sombra/desligada: nada a mais)
+    dono: portao.modo === "ligado" ? await lerDonoDaVoz(admin) : null,
+  };
+  // (12/12/2026) Triagem pelo PC: o assinante é lido só quando o primeiro e-mail precisa do modelo (undefined = não lido).
+  let assinante: string | null | undefined = undefined;
+  const pedidosAoPc: string[] = [];
   const resultados: Record<string, unknown>[] = [];
 
   for (const conta of (contas ?? []) as any[]) {
@@ -390,47 +503,34 @@ servirComCors(async (req) => {
         const recente = Date.now() - new Date(email.receivedAt).getTime() < JANELA_DA_TRIAGEM_MS;
         const regra = applySenderRules(email.from.address, (regras ?? []) as { pattern: string; action: string }[]);
         if (recente || regra) {
-          let t: Triage = regra === "ignore_always"
-            ? { classe: "ignore", confianca: 1, evidencia: "", motivo: "remetente silenciado", alertaFraude: false, rebaixada: false, deterministica: true }
-            : await triageEmail(email);
-          // (V2, 24/11/2026) a triagem que falhou deixa registro, e a manhã conta por rotina. Nunca lança. `t.falha` é só
-          // a classe do erro (classe-do-erro.ts), nunca o texto dele, que pode trazer um trecho do e-mail.
-          if (t.falha) await registrarFalhaDeRotina(admin, { rotina: "triagem_email", mensagem: t.falha });
-          // (F1) pego pela regra fixa do golpe. Regra forte (conta, chave Pix): sai urgente abaixo, pelo mesmo caminho de
-          // aviso de sempre. Regra só de boleto (revisão, 24/11/2026): fica notify, com o motivo; só é contada.
-          const daRegraDoGolpe = t.golpePelaRegra?.forte === true;
-          if (daRegraDoGolpe) r.golpe_pela_regra = Number(r.golpe_pela_regra ?? 0) + 1;
-          else if (t.golpePelaRegra) r.boleto_pela_regra = Number(r.boleto_pela_regra ?? 0) + 1;
-          if (regra === "always_notify" && t.classe === "ignore") t = { ...t, classe: "notify", motivo: "remetente marcado para sempre avisar" };
-          await admin.from("email_messages").update({
-            triage_class: t.classe, triage_confidence: t.confianca, triage_evidence: t.evidencia || null,
-            triage_reason: t.motivo, triage_fraud_alert: t.alertaFraude, triaged_at: new Date().toISOString(),
-            muted: regra === "ignore_always",
-          }).eq("id", id);
-          r.triados = Number(r.triados) + 1;
-          if (recente && t.classe === "urgent") {
-            // O teto do dia. (Revisão, 24/11/2026) O alerta de golpe da regra fixa forte tem a própria cota: os avisos
-            // comuns do dia não o barram, e ele também não fica sem teto (digest.ts, cabeMaisUmAviso). O que o teto
-            // segura deixa de ser calado: fica contado, e o e-mail segue urgente no banco (entra no resumo da manhã).
-            if (daRegraDoGolpe) golpesDaRegraHoje ??= await golpesDaRegraAvisadosHoje(admin);
-            if (!cabeMaisUmAviso({ daRegraDoGolpe, avisados: jaAvisados, golpesDaRegra: golpesDaRegraHoje ?? 0 })) {
-              r.urgentes_barrados = Number(r.urgentes_barrados ?? 0) + 1;
+          const aviso: AvisoDoEmail = {
+            conta: conta.address, remetente: match?.name ?? displaySender(email.from), assunto: email.subject ?? null,
+            endereco: normalizeAddress(email.from.address), recente, sempreAvisar: regra === "always_notify",
+          };
+          const silenciado = regra === "ignore_always";
+          let t: Triage;
+          let provisoria = false;
+          if (silenciado) {
+            t = { classe: "ignore", confianca: 1, evidencia: "", motivo: "remetente silenciado", alertaFraude: false, rebaixada: false, deterministica: true };
+          } else {
+            // (12/12/2026) O cabeçalho resolve sozinho; senão o e-mail vira pedido ao Claude do PC (triagem-no-pc.ts),
+            // sem reserva da OpenRouter. O pedido que não entra na fila sai como falha, com a regra fixa do golpe.
+            const preparo = prepararTriagem(email);
+            if ("pronta" in preparo) {
+              t = preparo.pronta;
             } else {
-              // Mesmo remetente e assunto já avisado: a triagem fica gravada, o aviso não se repete.
-              const repetido = await jaAvisadoAntes(admin, email.from.address, email.subject);
-              if (!repetido) {
-                const remetente = match?.name ?? displaySender(email.from);
-                await avisarUrgente(admin, conta.address, remetente, email.subject, t.motivo, t.alertaFraude,
-                  { emailId: id, endereco: normalizeAddress(email.from.address), portao, dono });
-                await admin.from("email_messages").update({ alerted_at: new Date().toISOString() }).eq("id", id);
-                jaAvisados++;
-                if (daRegraDoGolpe) golpesDaRegraHoje = (golpesDaRegraHoje ?? 0) + 1;
-                r.avisados = Number(r.avisados) + 1;
+              if (assinante === undefined) assinante = await lerAssinanteDoPc(admin);
+              const pedido = await pedirTriagemAoPc(admin, { emailId: id, pedido: preparo.pedido, assinante, aviso });
+              if ("jobId" in pedido) {
+                pedidosAoPc.push(pedido.jobId);
+                t = triagemProvisoria();
+                provisoria = true;
               } else {
-                r.urgentes_ja_avisados = Number(r.urgentes_ja_avisados ?? 0) + 1;
+                t = triagemQueFalhou(pedido.falha, preparo.pedido.golpe);
               }
             }
           }
+          await gravarTriagem(admin, rodada, r, { emailId: id, t, aviso, muted: silenciado, provisoria });
         }
         cursor = uid;
         // Cursor gravado a cada mensagem: se a rodada cair no meio, a próxima continua daqui.
@@ -457,6 +557,16 @@ servirComCors(async (req) => {
     }
   }
 
+  // (12/12/2026) As respostas do Claude do PC: as desta rodada (espera curta) e as que ficaram das anteriores.
+  let pc: Record<string, unknown> | null = null;
+  if (!diagnostico) {
+    try {
+      pc = await aplicarRespostasDoPc(admin, rodada, pedidosAoPc, inicio);
+    } catch (e) {
+      pc = { erro: String((e as Error)?.message ?? e).slice(0, 300) };
+    }
+  }
+
   const comErro = resultados.filter((x) => x.erro);
-  return jr({ ok: comErro.length === 0, diagnostico, resultados, ms: Date.now() - inicio }, comErro.length && comErro.length === resultados.length ? 502 : 200);
+  return jr({ ok: comErro.length === 0, diagnostico, resultados, pc, ms: Date.now() - inicio }, comErro.length && comErro.length === resultados.length ? 502 : 200);
 });

@@ -35,6 +35,35 @@ export const RESPOSTA_INVALIDA = "resposta inválida";
 export const FALHA_DE_REDE = "falha de rede";
 export const SEM_CHAVE_DO_PROVEDOR = "chave do provedor não configurada";
 
+// ═══ O PEDIDO QUE FOI PARA O PC (12/12/2026) ═══
+//
+// Decisão do dono (11/12/2026): "tudo que for de inteligência artificial deve rodar pelo Claude no PC". As rotinas que
+// pedem ao PC (fila ai_jobs, provider claude-local) falham pelo error_code que o gateway grava, que é um código fixo do
+// gateway (nunca texto do pedido). Mesmo assim só sai daqui uma frase desta lista: código desconhecido vira FALHA_NO_PC.
+export const PC_NAO_PEGOU = "o PC não pegou o pedido a tempo (desligado ou fora do ar)";
+export const PC_NO_LIMITE = "o PC está no limite de uso";
+export const PC_RECUSOU = "o PC recusou o pedido";
+export const PC_PAROU = "o PC parou no meio do pedido";
+export const PC_CANCELOU = "pedido cancelado no PC";
+export const FALHA_NO_PC = "falha no PC";
+export const SEM_ASSINANTE_PARA_O_PC = "sem assinante para pedir ao PC";
+
+const CLASSE_DO_CODIGO_DO_PC: ReadonlyMap<string, string> = new Map([
+  ["deadline_exceeded", PC_NAO_PEGOU],
+  ["provider_unavailable", PC_NAO_PEGOU],
+  ["worker_shutdown", PC_PAROU],
+  ["lease_expired", PC_PAROU],
+  ["rate_limited", PC_NO_LIMITE],
+  ["overloaded", PC_NO_LIMITE],
+  ["policy_denied", PC_RECUSOU],
+  ["auth_failed", PC_RECUSOU],
+  ["invalid_job", PC_RECUSOU],
+  ["invalid_request", PC_RECUSOU],
+  ["invalid_output", RESPOSTA_INVALIDA],
+  ["timeout", TEMPO_ESGOTADO],
+  ["cancelled", PC_CANCELOU],
+]);
+
 const FRASES_FIXAS: ReadonlySet<string> = new Set([
   ERRO_NAO_CLASSIFICADO,
   FALHA_SEM_ERRO,
@@ -42,7 +71,25 @@ const FRASES_FIXAS: ReadonlySet<string> = new Set([
   RESPOSTA_INVALIDA,
   FALHA_DE_REDE,
   SEM_CHAVE_DO_PROVEDOR,
+  PC_NAO_PEGOU,
+  PC_NO_LIMITE,
+  PC_RECUSOU,
+  PC_PAROU,
+  PC_CANCELOU,
+  FALHA_NO_PC,
+  SEM_ASSINANTE_PARA_O_PC,
 ]);
+
+/**
+ * A classe do pedido ao PC que não deu certo, pelo status e pelo error_code do job (ai_jobs). Frase fixa, nunca o
+ * campo `error` do job. Status cancelado sem código = PC_CANCELOU; o resto desconhecido = FALHA_NO_PC.
+ */
+export function classeDoJobDoPc(status: unknown, codigo: unknown): string {
+  const c = typeof codigo === "string" ? codigo.trim().toLowerCase() : "";
+  const conhecida = CLASSE_DO_CODIGO_DO_PC.get(c);
+  if (conhecida) return conhecida;
+  return status === "cancelled" ? PC_CANCELOU : FALHA_NO_PC;
+}
 
 /** O nome dos status que o provedor devolve de fato. Status fora daqui sai só com o número ("HTTP 418"). */
 const NOME_DO_STATUS: ReadonlyMap<number, string> = new Map([
