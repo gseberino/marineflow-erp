@@ -192,3 +192,6 @@ verify_jwt = false
 # Agente remoto do Pi (04/12/2026): a chave do equipamento (sha256 em equipamentos_de_ajuda), não JWT.
 [functions.equipamento-remoto]
 verify_jwt = false
+
+[functions.agente-sombra]
+verify_jwt = false

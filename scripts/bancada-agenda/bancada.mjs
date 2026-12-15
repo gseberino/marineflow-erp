@@ -283,6 +283,9 @@ export const FORA_DA_BANCADA = new Set([
   // Previsão de caixa, fase 1 em sombra (09/12): lê bancos, cartão, cobranças e WhatsApp (tabelas que a bancada não modela) e agenda um
   // cron. Não recria função da agenda. A prova é supabase/tests/previsao_de_caixa_f1.sql.
   '20270309110000_previsao_de_caixa_f1.sql',
+  // Agente do WhatsApp em sombra (15/12): cria a tabela agente_sombra (aponta para whatsapp_messages e ai_jobs, que a bancada não
+  // modela) e agenda um cron. Não recria função da agenda.
+  '20270315100000_agente_sombra.sql',
   // Complemento da fase 1 (10/12): recria as leituras da previsão e lê pagamentos_da_semana. Não recria função da agenda. A prova é
   // supabase/tests/previsao_de_caixa_f1b.sql.
   '20270310100000_previsao_de_caixa_f1b.sql',

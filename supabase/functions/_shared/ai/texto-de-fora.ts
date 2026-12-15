@@ -77,6 +77,7 @@ export const LEITURAS_DE_TEXTO_DE_FORA: ReadonlySet<string> = new Set([
   "dismiss_agenda_suggestions", // idem
   "get_quote_comparison", // o trecho da resposta do fornecedor de onde saiu cada preço (source_excerpt)
   "rascunhar_resposta_email", // devolve o assunto e o nome de quem mandou o e-mail respondido
+  "listar_rascunhos_do_agente", // o resumo do que o contato pediu e a resposta real da HBR (agente em sombra, 15/12/2026)
 ]);
 
 /**
