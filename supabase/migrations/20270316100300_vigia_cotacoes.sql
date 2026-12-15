@@ -114,6 +114,7 @@ declare
   v_tem     text;
   v_cobra   text;
   v_texto   text;
+  v_abre    text;
   v_r       jsonb;
   q         record;
 begin
@@ -162,14 +163,18 @@ begin
     v_cobra := format('"Olá! Aqui é o Gustavo, da HBR Systems. Sobre o orçamento que pedi em %s (%s): consegue me passar o valor e o prazo? Obrigado!"',
                       to_char(q.pedido_em at time zone c_fuso, 'DD/MM'), v_assunto);
 
-    v_texto := format('Cotação %s (%s) parada há mais de 24 h: %s.%s Cobrança sugerida, só mando com seu OK: %s',
-                      q.cotacao, v_assunto, v_faltam, v_tem, v_cobra);
+    -- A 1ª frase é a linha que o fechamento e a manhã mostram (o guardado corta na 1ª frase, 90 caracteres):
+    -- ela sozinha diz o que é; o resto fica no aviso para quem abrir.
+    v_abre := format('%s parada há 24 h: %s sem preço ou prazo; cobrança pronta', q.cotacao,
+                     case when cardinality(q.faltam) = 1 then '1 fornecedor' else cardinality(q.faltam) || ' fornecedores' end);
+    v_texto := format('%s. %s: %s.%s Cobrança sugerida, só mando com seu OK: %s',
+                      v_abre, public._agenda_maiuscula(v_assunto), v_faltam, v_tem, v_cobra);
     if length(v_texto) > 600 then
-      v_texto := format('Cotação %s (%s) parada há mais de 24 h: %s. Cobrança sugerida, só mando com seu OK: %s',
-                        q.cotacao, v_assunto, v_faltam, v_cobra);
+      v_texto := format('%s. %s: %s. Cobrança sugerida, só mando com seu OK: %s',
+                        v_abre, public._agenda_maiuscula(v_assunto), v_faltam, v_cobra);
     end if;
     if length(v_texto) > 600 then
-      v_texto := format('Cotação %s parada há mais de 24 h: %s. Veja em Compras e me diga quem cobrar.', q.cotacao, v_faltam);
+      v_texto := format('%s. Faltam: %s. Veja em Compras e me diga quem cobrar.', v_abre, v_faltam);
     end if;
 
     v_r := public.aviso_registrar(jsonb_build_object(

@@ -35,7 +35,8 @@ begin
      and (r2 ->> 'avisos')::int = 1
      and (r3 ->> 'avisos')::int = 0
      and n = 1
-     and t like 'Cotação COT-TESTE (placa em acrílico preto 5 mm, 2 peças) parada há mais de 24 h: Teste Vigia Silencioso sem resposta; Teste Meio Caminho sem prazo.%'
+     and t like 'COT-TESTE parada há 24 h: 2 fornecedores sem preço ou prazo; cobrança pronta. Placa em acrílico preto 5 mm, 2 peças: Teste Vigia Silencioso sem resposta; Teste Meio Caminho sem prazo.%'
+     and length(split_part(t, '. ', 1)) <= 90
      and t like '%Já veio: Teste Meio Caminho R$ 25,00; Teste Completo R$ 30,00, 3 dias.%'
      and t like '%só mando com seu OK: "Olá! Aqui é o Gustavo, da HBR Systems. Sobre o orçamento que pedi em %(placa em acrílico preto 5 mm, 2 peças): consegue me passar o valor e o prazo? Obrigado!"'
      and length(t) <= 600 then
