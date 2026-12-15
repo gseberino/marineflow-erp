@@ -5,7 +5,7 @@ import {
   assertFalse,
   assertStringIncludes,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { EvolutionProvider, excecaoIncerta, falhaHttpIncerta } from "./evolution-provider.ts";
+import { EvolutionProvider, excecaoIncerta, falhaHttpIncerta, lerAtualizacoesDeStatus, statusQuePodemSerTrocados } from "./evolution-provider.ts";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -720,4 +720,42 @@ Deno.test("messages.upsert segue sem a marca de envio pela API", () => {
   });
   assertEquals(ev?.fromMe, false);
   assertEquals(ev?.enviadaPelaApi, undefined);
+});
+
+// ─── Status de entrega (15/12/2026) ──────────────────────────────────────────────────────
+
+Deno.test("status: formato da Evolution v2 (objeto, status em texto) é lido", () => {
+  const payload = {
+    event: "messages.update",
+    instance: "hbr-local",
+    data: { keyId: "3EB0ABC", remoteJid: "5547999806281@s.whatsapp.net", fromMe: true, status: "DELIVERY_ACK", instanceId: "x" },
+  };
+  assertEquals(lerAtualizacoesDeStatus(payload), [{ id: "3EB0ABC", status: "delivered" }]);
+});
+
+Deno.test("status: READ e PLAYED viram read, ERROR vira failed, SERVER_ACK vira sent", () => {
+  const um = (status: string) => lerAtualizacoesDeStatus({ data: { keyId: "A", status } })[0]?.status;
+  assertEquals(um("READ"), "read");
+  assertEquals(um("PLAYED"), "read");
+  assertEquals(um("ERROR"), "failed");
+  assertEquals(um("SERVER_ACK"), "sent");
+});
+
+Deno.test("status: PENDING e status desconhecido não mudam nada (a coluna não aceita)", () => {
+  assertEquals(lerAtualizacoesDeStatus({ data: { keyId: "A", status: "PENDING" } }), []);
+  assertEquals(lerAtualizacoesDeStatus({ data: { keyId: "A", status: "QUALQUER" } }), []);
+  assertEquals(lerAtualizacoesDeStatus({ data: { status: "READ" } }), []);
+  assertEquals(lerAtualizacoesDeStatus({}), []);
+});
+
+Deno.test("status: o formato antigo (lista, key.id, update.status numérico) continua lido", () => {
+  const payload = { data: [{ key: { id: "B1" }, update: { status: 3 } }, { key: { id: "B2" }, update: { status: 4 } }, { key: { id: "B3" }, update: { status: 1 } }] };
+  assertEquals(lerAtualizacoesDeStatus(payload), [{ id: "B1", status: "delivered" }, { id: "B2", status: "read" }]);
+});
+
+Deno.test("status: um aviso atrasado não rebaixa (read não volta a delivered; failed só sobre sent)", () => {
+  assertEquals(statusQuePodemSerTrocados("delivered").includes("read"), false);
+  assertEquals(statusQuePodemSerTrocados("read"), ["sent", "delivered", "failed"]);
+  assertEquals(statusQuePodemSerTrocados("failed"), ["sent"]);
+  assertEquals(statusQuePodemSerTrocados("sent"), []);
 });

@@ -2,7 +2,7 @@
 // Versão: 7.0 (Evolution-ready)
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { createWhatsAppProvider } from "../_shared/whatsapp/factory.ts";
-import { EVOLUTION_STATUS_MAP } from "../_shared/whatsapp/evolution-provider.ts";
+import { lerAtualizacoesDeStatus, statusQuePodemSerTrocados } from "../_shared/whatsapp/evolution-provider.ts";
 import { classificarResposta } from "../_shared/ai/comms/reply-router.ts";
 import { lerDataDaResposta } from "../_shared/revisao/data-da-resposta.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -310,20 +310,17 @@ export async function handler(req: Request): Promise<Response> {
     const type = String(pAny.type || pAny.event || "");
     const fromMe = !!pAny.fromMe;
 
-    // Evolution delivery status update (messages.update)
+    // Status de entrega (messages.update): ver lerAtualizacoesDeStatus — a v2 manda objeto e status em texto.
     if (type === "messages.update") {
-      const updates = Array.isArray(pAny.data) ? pAny.data : [];
-      for (const upd of updates as Array<Record<string, unknown>>) {
-        const key = upd["key"] as Record<string, unknown> | undefined;
-        const msgId = key?.["id"];
-        const statusNum = (upd["update"] as Record<string, unknown> | undefined)?.["status"];
-        if (msgId && statusNum !== undefined) {
-          const status = EVOLUTION_STATUS_MAP[statusNum as number] ?? String(statusNum);
-          await admin
-            .from("whatsapp_messages")
-            .update({ delivery_status: status })
-            .eq("wa_message_id", String(msgId));
-        }
+      for (const { id, status } of lerAtualizacoesDeStatus(pAny)) {
+        const trocaveis = statusQuePodemSerTrocados(status);
+        if (trocaveis.length === 0) continue;
+        await admin
+          .from("whatsapp_messages")
+          .update({ delivery_status: status })
+          .eq("wa_message_id", id)
+          .eq("direction", "outbound")
+          .in("delivery_status", trocaveis);
       }
       return jr({ ok: true, type: "status" });
     }
