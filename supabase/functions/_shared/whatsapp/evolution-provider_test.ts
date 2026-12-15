@@ -677,3 +677,47 @@ Deno.test("campos novos: áudio, vídeo e figurinha não são mídia do fluxo", 
     assertEquals(e?.caption, null);
   }
 });
+
+// (15/12/2026) O que a HBR manda pela própria API da Evolution (o PC, o conector) chega como send.message. Antes era
+// descartado, o histórico ficava sem a saída e o retorno respondia ao fornecedor como a cliente novo.
+Deno.test("send.message: o texto mandado pela API vira saída (fromMe), marcada enviadaPelaApi", () => {
+  const ev = provider.parseIncomingWebhook({
+    event: "send.message",
+    instance: "hbr-local",
+    data: {
+      key: { remoteJid: "554797010004@s.whatsapp.net", fromMe: true, id: "3EB056F48B6A3C7C49E469" },
+      message: { conversation: "Olá! Aqui é o Gustavo, da HBR Systems." },
+      messageType: "conversation",
+      messageTimestamp: 1781547117,
+      status: "PENDING",
+    },
+  });
+  assertEquals(ev?.fromMe, true);
+  assertEquals(ev?.enviadaPelaApi, true);
+  assertEquals(ev?.messageId, "3EB056F48B6A3C7C49E469");
+  assertEquals(ev?.text, "Olá! Aqui é o Gustavo, da HBR Systems.");
+  assertEquals(ev?.timestamp, 1781547117000);
+});
+
+Deno.test("send.message: documento sem legenda entra com o nome do arquivo", () => {
+  const ev = provider.parseIncomingWebhook({
+    event: "SEND_MESSAGE",
+    data: {
+      key: { remoteJid: "554733497772@s.whatsapp.net", fromMe: true, id: "X1" },
+      message: { documentMessage: { fileName: "placa-gerador-v3.dxf", mimetype: "application/dxf" } },
+      messageTimestamp: 1781550943,
+    },
+  });
+  assertEquals(ev?.messageType, "document");
+  assertEquals(ev?.text, "placa-gerador-v3.dxf");
+  assertEquals(ev?.enviadaPelaApi, true);
+});
+
+Deno.test("messages.upsert segue sem a marca de envio pela API", () => {
+  const ev = provider.parseIncomingWebhook({
+    event: "messages.upsert",
+    data: { key: { remoteJid: "554797010004@s.whatsapp.net", fromMe: false, id: "Y1" }, message: { conversation: "oi" } },
+  });
+  assertEquals(ev?.fromMe, false);
+  assertEquals(ev?.enviadaPelaApi, undefined);
+});

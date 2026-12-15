@@ -76,6 +76,9 @@ async function manejarRespostaAutomatica(
   }
 }
 
+/** Quanto o evento send.message espera a fila do ERP gravar a própria saída antes do dedup (15/12/2026). */
+const ESPERA_DO_ENVIO_PELA_API_MS = 12_000;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, client-token",
@@ -337,6 +340,11 @@ export async function handler(req: Request): Promise<Response> {
     if (event.fromMe && !event.text && !event.mediaUrl) {
       return jr({ ok: true, ignored: "outbound_no_body" });
     }
+
+    // (15/12/2026) O envio pela API da Evolution (send.message): a fila do ERP grava a própria saída logo depois de enviar,
+    // com o mesmo wa_message_id. Espera essa gravação antes do dedup, para a saída do ERP não virar duas linhas; o que
+    // sobra é o que a HBR mandou por fora (o PC, o conector, um script) e entra no histórico como a saída do celular.
+    if (event.enviadaPelaApi) await new Promise((r) => setTimeout(r, ESPERA_DO_ENVIO_PELA_API_MS));
 
     // Dedup by provider message ID
     if (event.messageId) {
@@ -604,6 +612,8 @@ export async function handler(req: Request): Promise<Response> {
       .select("id")
       .single();
 
+    // A mesma mensagem gravada por outro caminho no meio tempo (índice único de wa_message_id): já está no histórico.
+    if (insErr && (insErr as { code?: string }).code === "23505") return jr({ ok: true, dedup: true });
     if (insErr) return jr({ error: "db_error", details: insErr.message }, 500);
 
     // Retorno F4 (P13): o leitor do parceiro, antes de qualquer outro (C-LER). O NÃO <sigla> do cliente, a resposta ao aviso

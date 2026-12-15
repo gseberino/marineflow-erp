@@ -296,8 +296,11 @@ export class EvolutionProvider implements WhatsAppProvider {
       const eventRaw = String(p["event"] ?? p["type"] ?? "");
       const event = eventRaw.replace(/_/g, ".").toLowerCase();
 
-      // Only MESSAGES_UPSERT carries new inbound/outbound content.
-      if (event !== "messages.upsert") return null;
+      // MESSAGES_UPSERT carries new inbound/outbound content. SEND_MESSAGE (15/12/2026) is what the HBR sent through the
+      // Evolution API itself (the PC, the connector, a script): same `data` shape, always fromMe. Before, it was dropped
+      // here, so the conversation history missed what the HBR had said.
+      const enviadaPelaApi = event === "send.message";
+      if (event !== "messages.upsert" && !enviadaPelaApi) return null;
 
       const data = p["data"] as Record<string, unknown> | undefined;
       if (!data) return null;
@@ -309,7 +312,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       // Groups have @g.us JIDs — not handled here.
       if (remoteJid.endsWith("@g.us")) return null;
 
-      const fromMe = key["fromMe"] === true;
+      const fromMe = key["fromMe"] === true || enviadaPelaApi;
       const messageId = String(key["id"] ?? "");
 
       // WhatsApp multi-device: when remoteJid is a LID ("<id>@lid"), it is NOT a
@@ -369,6 +372,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       return {
         from, messageId, fromMe, text, messageType, mediaUrl, senderName, timestamp,
         ...camposDeMidia(data, msgObj),
+        ...(enviadaPelaApi ? { enviadaPelaApi: true } : {}),
       };
     } catch {
       return null;
