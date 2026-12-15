@@ -76,6 +76,7 @@ export const TITULOS_DAS_ACOES_DIRETAS: Record<string, string> = {
   acompanhar_conversa: "Acompanhar conversa do WhatsApp",
   add_kit_to_order: "Lançar kit no orçamento/OS",
   add_material_to_order: "Lançar cobrança avulsa no orçamento/OS",
+  avaliar_rascunho_do_agente: "Avaliar rascunho do agente do WhatsApp",
   add_service_order_item: "Adicionar produto ao orçamento/OS",
   add_service_to_order: "Adicionar serviço ao orçamento/OS",
   agenda_ver: "Ver a agenda",
@@ -140,6 +141,8 @@ export const TITULOS_DAS_ACOES_DIRETAS: Record<string, string> = {
 export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
   // Retorno F5 (P11.3): o motivo do orçamento perdido (update_quote_status)
   motivo_perda: "Motivo da perda",
+  // Agente do WhatsApp em sombra (15/12/2026): avaliar_rascunho_do_agente
+  avaliacao: "Avaliação",
   // Conexão remota dos equipamentos (04/12/2026): pedir_acao_ao_equipamento
   equipamento: "Equipamento",
   parametros: "Parâmetros",

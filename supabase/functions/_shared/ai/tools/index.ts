@@ -99,6 +99,8 @@ import { equipamentosRemotosTools } from "./equipamentos-remotos.ts";
 import { cancelarItemTools } from "./cancelar-item.ts";
 // Previsão de caixa, fase 1 em sombra (09/12/2026): previsao_de_caixa, quem_cobrar e contas_da_semana (só leitura).
 import { previsaoDeCaixaTools } from "./previsao-de-caixa.ts";
+// Agente do WhatsApp HBR em sombra, etapa 1 (15/12/2026): ler e avaliar os rascunhos (nada é enviado).
+import { agenteSombraTools } from "./agente-sombra.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -196,6 +198,7 @@ export const allTools: ToolDef[] = [
   ...cancelarItemTools,
   // previsão de caixa em sombra (09/12/2026)
   ...previsaoDeCaixaTools,
+  ...agenteSombraTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**
