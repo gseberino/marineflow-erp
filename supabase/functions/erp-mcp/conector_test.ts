@@ -73,10 +73,16 @@ function bancoFalso(tabelas: Record<string, Linha[]>, relogio: { agora: number }
     };
     return q;
   };
-  return { from, rpc: () => Promise.resolve({ data: null, error: null }) };
+  // (16/12/2026) as RPC chamadas ficam em tabelas.__rpc; a resposta, em tabelas.__rpc_resposta[nome] (padrão: null)
+  const rpc = (nome: string, args: unknown) => {
+    (tabelas.__rpc ??= []).push({ nome, args });
+    const resposta = (tabelas.__rpc_resposta?.[0] as Linha | undefined)?.[nome];
+    return Promise.resolve({ data: resposta ?? null, error: null });
+  };
+  return { from, rpc };
 }
 
-function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?: Linha[]; donoDoWhatsApp?: { id: string; phone: string } | null; extras?: Array<[string, string]> } = {}) {
+function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?: Linha[]; donoDoWhatsApp?: { id: string; phone: string } | null; extras?: Array<[string, string]>; rascunhoPor?: string[] } = {}) {
   const relogio = { agora: T0 };
   const execucoes: Array<{ nome: string; args: unknown }> = [];
   const enviadosAoWhatsApp: Array<{ phone: string; texto: string; registro: any }> = [];
@@ -94,7 +100,15 @@ function montar(opcoes: { env?: Record<string, string>; dono?: Linha; settings?:
   const ferramenta = (name: string, risk: string) => ({
     name, description: `ferramenta ${name}`, risk,
     input_schema: { type: "object", properties: { valor: { type: "string" } } },
-    execute: (args: unknown) => { execucoes.push({ nome: name, args }); return Promise.resolve({ ok: true, eco: args }); },
+    execute: (args: unknown) => {
+      execucoes.push({ nome: name, args });
+      // (16/12/2026) como as da agenda: deixa um rascunho aberto do dono no canal painel e devolve a releitura
+      if (opcoes.rascunhoPor?.includes(name)) {
+        (tabelas.agenda_rascunho ??= []).push({ id: crypto.randomUUID(), autor: DONO, canal: "painel", estado: "aberto", tipo: name });
+        return Promise.resolve({ ok: true, texto: `releitura de ${name}`, instrucao: "Nada foi gravado: mostre a releitura ao dono. Só o *grava* dele grava." });
+      }
+      return Promise.resolve({ ok: true, eco: args });
+    },
   });
   const deps = async (): Promise<DepsDoConector> => {
     const env = opcoes.env ?? { ERP_CONECTOR_TOKEN_SHA256: await sha256Hex(SEGREDO), ERP_CONECTOR_USUARIO: DONO };
@@ -419,4 +433,63 @@ Deno.test("conector pela origem: na lista de ferramentas, nenhuma descrição fa
     confirmarAntes.replace("; risco alto não: esse confirma no WhatsApp da HBR com PIN)", ")"));
   // outro valor da chave = a lista de antes, byte a byte
   assertEquals(await descricoes([{ key: "ai_max_assinantes", value: DONO }, { key: "ai_confirmacao_pela_origem", value: "desligada" }]), antes);
+});
+
+// ─── O pedido do dono grava direto (16/12/2026: "voce tem total autonomia") ───────────────────────────────────────────
+// Com a chave ligada e sem texto de fora, a ferramenta da agenda que deixou rascunho é gravada na hora, só com os
+// rascunhos que ELA criou (agenda_rascunho_gravar_estes). Depois de ler texto de fora, ou com a chave desligada, o
+// rascunho espera o *grava*; o desfazer e as outras ferramentas não passam por aqui.
+const GRAVADO = { ok: true, gravados: 1, texto: "Gravado. Agora:\n• O MP (OS-00150) ainda estava agendada: concluí e marquei a entrega." };
+
+Deno.test("conector grava direto: o dono conclui uma OS e ela grava na hora, só com o rascunho desta chamada", async () => {
+  const c = montar({ settings: PELA_ORIGEM, extras: [["os_registrar_andamento", "low"]], rascunhoPor: ["os_registrar_andamento"] });
+  c.tabelas.agenda_rascunho = [
+    { id: "velho-painel", autor: DONO, canal: "painel", estado: "aberto" },
+    { id: "velho-whatsapp", autor: DONO, canal: "whatsapp", estado: "aberto" },
+  ];
+  c.tabelas.__rpc_resposta = [{ agenda_rascunho_gravar_estes: GRAVADO }];
+  const r = await c.ferramentaChamada("os_registrar_andamento", { valor: "entreguei a OS-00150" });
+  assertEquals(r.resultado.ok, true);
+  assertEquals(r.resultado.gravado, true);
+  assertStringIncludes(r.resultado.texto, "Gravado. Agora:");
+  assertStringIncludes(r.resultado.instrucao, "Já está gravado");
+  const chamadas = c.tabelas.__rpc.filter((x) => x.nome === "agenda_rascunho_gravar_estes");
+  assertEquals(chamadas.length, 1);
+  const novo = c.tabelas.agenda_rascunho.find((l) => l.tipo === "os_registrar_andamento")!;
+  assertEquals(chamadas[0].args, { p_autor: DONO, p_ids: [novo.id] }, "só o rascunho que esta chamada criou");
+});
+
+Deno.test("conector grava direto: depois de ler texto de fora, o rascunho espera o *grava*", async () => {
+  const c = montar({ settings: PELA_ORIGEM, extras: [["os_registrar_andamento", "low"]], rascunhoPor: ["os_registrar_andamento"] });
+  c.tabelas.__rpc_resposta = [{ agenda_rascunho_gravar_estes: GRAVADO }];
+  await c.ferramentaChamada("get_whatsapp_conversation", { valor: "cliente" });
+  const r = await c.ferramentaChamada("os_registrar_andamento", { valor: "entreguei" });
+  assertEquals(r.resultado.gravado, undefined);
+  assertStringIncludes(r.resultado.instrucao, "Só o *grava* dele grava");
+  assertEquals((c.tabelas.__rpc ?? []).filter((x) => x.nome === "agenda_rascunho_gravar_estes"), []);
+});
+
+Deno.test("conector grava direto: chave desligada, desfazer e ferramenta de fora da lista não gravam", async () => {
+  const desligada = montar({
+    settings: [{ key: "ai_max_assinantes", value: DONO }], extras: [["os_registrar_andamento", "low"]], rascunhoPor: ["os_registrar_andamento"],
+  });
+  const r1 = await desligada.ferramentaChamada("os_registrar_andamento", { valor: "x" });
+  assertEquals(r1.resultado.gravado, undefined);
+  assertEquals((desligada.tabelas.__rpc ?? []).filter((x) => x.nome === "agenda_rascunho_gravar_estes"), []);
+
+  const c = montar({ settings: PELA_ORIGEM, extras: [["agenda_desfazer", "low"]], rascunhoPor: ["agenda_desfazer"] });
+  c.tabelas.__rpc_resposta = [{ agenda_rascunho_gravar_estes: GRAVADO }];
+  const r2 = await c.ferramentaChamada("agenda_desfazer", { valor: "a última" });
+  assertEquals(r2.resultado.gravado, undefined);
+  assertEquals((c.tabelas.__rpc ?? []).filter((x) => x.nome === "agenda_rascunho_gravar_estes"), []);
+});
+
+Deno.test("conector grava direto: o banco recusa (agenda em teste) — a releitura volta com o motivo, para o *grava*", async () => {
+  const c = montar({ settings: PELA_ORIGEM, extras: [["os_planejar", "low"]], rascunhoPor: ["os_planejar"] });
+  c.tabelas.__rpc_resposta = [{ agenda_rascunho_gravar_estes: { ok: false, gravados: 0, motivo: "em_teste", texto: "Não gravei nada: a agenda automática ainda está em teste." } }];
+  const r = await c.ferramentaChamada("os_planejar", { valor: "x" });
+  assertEquals(r.resultado.gravado, false);
+  assertStringIncludes(r.resultado.texto, "releitura de os_planejar");
+  assertStringIncludes(r.resultado.motivo_de_nao_gravar, "em teste");
+  assertStringIncludes(r.resultado.instrucao, "Não consegui gravar direto");
 });
