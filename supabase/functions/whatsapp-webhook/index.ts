@@ -2,7 +2,7 @@
 // Versão: 7.0 (Evolution-ready)
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { createWhatsAppProvider } from "../_shared/whatsapp/factory.ts";
-import { EVOLUTION_STATUS_MAP } from "../_shared/whatsapp/evolution-provider.ts";
+import { lerAtualizacoesDeStatus, statusQuePodemSerTrocados } from "../_shared/whatsapp/evolution-provider.ts";
 import { classificarResposta } from "../_shared/ai/comms/reply-router.ts";
 import { lerDataDaResposta } from "../_shared/revisao/data-da-resposta.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -75,6 +75,9 @@ async function manejarRespostaAutomatica(
     // best-effort — silencioso
   }
 }
+
+/** Quanto o evento send.message espera a fila do ERP gravar a própria saída antes do dedup (15/12/2026). */
+const ESPERA_DO_ENVIO_PELA_API_MS = 12_000;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -307,20 +310,14 @@ export async function handler(req: Request): Promise<Response> {
     const type = String(pAny.type || pAny.event || "");
     const fromMe = !!pAny.fromMe;
 
-    // Evolution delivery status update (messages.update)
+    // Status de entrega (messages.update): ver lerAtualizacoesDeStatus — a v2 manda objeto e status em texto.
     if (type === "messages.update") {
-      const updates = Array.isArray(pAny.data) ? pAny.data : [];
-      for (const upd of updates as Array<Record<string, unknown>>) {
-        const key = upd["key"] as Record<string, unknown> | undefined;
-        const msgId = key?.["id"];
-        const statusNum = (upd["update"] as Record<string, unknown> | undefined)?.["status"];
-        if (msgId && statusNum !== undefined) {
-          const status = EVOLUTION_STATUS_MAP[statusNum as number] ?? String(statusNum);
-          await admin
-            .from("whatsapp_messages")
-            .update({ delivery_status: status })
-            .eq("wa_message_id", String(msgId));
-        }
+      for (const { id, status } of lerAtualizacoesDeStatus(pAny)) {
+        if (statusQuePodemSerTrocados(status).length === 0) continue;
+        // (16/12/2026) whatsapp_status_aplicar: aplica na saída ou, se a linha ainda não existe (o envio pela
+        // API só é gravado ~12 s depois, e o "entregue" chega em 1–2 s), guarda para o gatilho aplicar ao gravar.
+        const { error } = await admin.rpc("whatsapp_status_aplicar", { p_wa_message_id: id, p_status: status });
+        if (error) console.error("[whatsapp-webhook] status", id, status, error.message);
       }
       return jr({ ok: true, type: "status" });
     }
@@ -337,6 +334,11 @@ export async function handler(req: Request): Promise<Response> {
     if (event.fromMe && !event.text && !event.mediaUrl) {
       return jr({ ok: true, ignored: "outbound_no_body" });
     }
+
+    // (15/12/2026) O envio pela API da Evolution (send.message): a fila do ERP grava a própria saída logo depois de enviar,
+    // com o mesmo wa_message_id. Espera essa gravação antes do dedup, para a saída do ERP não virar duas linhas; o que
+    // sobra é o que a HBR mandou por fora (o PC, o conector, um script) e entra no histórico como a saída do celular.
+    if (event.enviadaPelaApi) await new Promise((r) => setTimeout(r, ESPERA_DO_ENVIO_PELA_API_MS));
 
     // Dedup by provider message ID
     if (event.messageId) {
@@ -604,6 +606,8 @@ export async function handler(req: Request): Promise<Response> {
       .select("id")
       .single();
 
+    // A mesma mensagem gravada por outro caminho no meio tempo (índice único de wa_message_id): já está no histórico.
+    if (insErr && (insErr as { code?: string }).code === "23505") return jr({ ok: true, dedup: true });
     if (insErr) return jr({ error: "db_error", details: insErr.message }, 500);
 
     // Retorno F4 (P13): o leitor do parceiro, antes de qualquer outro (C-LER). O NÃO <sigla> do cliente, a resposta ao aviso

@@ -296,8 +296,11 @@ export class EvolutionProvider implements WhatsAppProvider {
       const eventRaw = String(p["event"] ?? p["type"] ?? "");
       const event = eventRaw.replace(/_/g, ".").toLowerCase();
 
-      // Only MESSAGES_UPSERT carries new inbound/outbound content.
-      if (event !== "messages.upsert") return null;
+      // MESSAGES_UPSERT carries new inbound/outbound content. SEND_MESSAGE (15/12/2026) is what the HBR sent through the
+      // Evolution API itself (the PC, the connector, a script): same `data` shape, always fromMe. Before, it was dropped
+      // here, so the conversation history missed what the HBR had said.
+      const enviadaPelaApi = event === "send.message";
+      if (event !== "messages.upsert" && !enviadaPelaApi) return null;
 
       const data = p["data"] as Record<string, unknown> | undefined;
       if (!data) return null;
@@ -309,7 +312,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       // Groups have @g.us JIDs — not handled here.
       if (remoteJid.endsWith("@g.us")) return null;
 
-      const fromMe = key["fromMe"] === true;
+      const fromMe = key["fromMe"] === true || enviadaPelaApi;
       const messageId = String(key["id"] ?? "");
 
       // WhatsApp multi-device: when remoteJid is a LID ("<id>@lid"), it is NOT a
@@ -369,6 +372,7 @@ export class EvolutionProvider implements WhatsAppProvider {
       return {
         from, messageId, fromMe, text, messageType, mediaUrl, senderName, timestamp,
         ...camposDeMidia(data, msgObj),
+        ...(enviadaPelaApi ? { enviadaPelaApi: true } : {}),
       };
     } catch {
       return null;
@@ -377,3 +381,45 @@ export class EvolutionProvider implements WhatsAppProvider {
 }
 
 export { EVOLUTION_STATUS_MAP };
+
+// ─── Status de entrega (15/12/2026) ─────────────────────────────────────────────────────
+// A Evolution v2 manda o messages.update com data = UM objeto { keyId, remoteJid, fromMe, status: "DELIVERY_ACK" }
+// (status em texto). O webhook só lia o formato antigo (lista com key.id e update.status numérico) e
+// nada passava de "sent": 287 saídas em 7 dias sem nenhum "entregue" ou "lido". Lê os dois formatos.
+// Só devolve o que cabe na coluna (received|sent|delivered|read|failed); PENDING não muda nada.
+const STATUS_EM_TEXTO: Record<string, string> = {
+  SERVER_ACK: "sent",
+  DELIVERY_ACK: "delivered",
+  READ: "read",
+  PLAYED: "read",
+  ERROR: "failed",
+};
+const STATUS_EM_NUMERO: Record<number, string> = { 0: "failed", 2: "sent", 3: "delivered", 4: "read", 5: "read" };
+
+export type AtualizacaoDeStatus = { id: string; status: "sent" | "delivered" | "read" | "failed" };
+
+export function lerAtualizacoesDeStatus(payload: unknown): AtualizacaoDeStatus[] {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  const dados = Array.isArray(p["data"]) ? p["data"] : p["data"] && typeof p["data"] === "object" ? [p["data"]] : [];
+  const saida: AtualizacaoDeStatus[] = [];
+  for (const bruto of dados as Array<Record<string, unknown>>) {
+    if (!bruto || typeof bruto !== "object") continue;
+    const key = bruto["key"] as Record<string, unknown> | undefined;
+    const id = bruto["keyId"] ?? key?.["id"];
+    const cru = bruto["status"] ?? (bruto["update"] as Record<string, unknown> | undefined)?.["status"];
+    const status = typeof cru === "number" ? STATUS_EM_NUMERO[cru] : typeof cru === "string" ? STATUS_EM_TEXTO[cru.toUpperCase()] : undefined;
+    if (typeof id === "string" && id && status) saida.push({ id, status: status as AtualizacaoDeStatus["status"] });
+  }
+  return saida;
+}
+
+// Ordem da entrega: um aviso atrasado não desfaz o que já se sabe (um "delivered" depois do "read").
+// "failed" só vale enquanto a mensagem ainda não foi entregue.
+export function statusQuePodemSerTrocados(novo: AtualizacaoDeStatus["status"]): string[] {
+  switch (novo) {
+    case "sent": return [];
+    case "delivered": return ["sent", "failed"];
+    case "read": return ["sent", "delivered", "failed"];
+    case "failed": return ["sent"];
+  }
+}
