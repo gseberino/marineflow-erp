@@ -313,14 +313,11 @@ export async function handler(req: Request): Promise<Response> {
     // Status de entrega (messages.update): ver lerAtualizacoesDeStatus — a v2 manda objeto e status em texto.
     if (type === "messages.update") {
       for (const { id, status } of lerAtualizacoesDeStatus(pAny)) {
-        const trocaveis = statusQuePodemSerTrocados(status);
-        if (trocaveis.length === 0) continue;
-        await admin
-          .from("whatsapp_messages")
-          .update({ delivery_status: status })
-          .eq("wa_message_id", id)
-          .eq("direction", "outbound")
-          .in("delivery_status", trocaveis);
+        if (statusQuePodemSerTrocados(status).length === 0) continue;
+        // (16/12/2026) whatsapp_status_aplicar: aplica na saída ou, se a linha ainda não existe (o envio pela
+        // API só é gravado ~12 s depois, e o "entregue" chega em 1–2 s), guarda para o gatilho aplicar ao gravar.
+        const { error } = await admin.rpc("whatsapp_status_aplicar", { p_wa_message_id: id, p_status: status });
+        if (error) console.error("[whatsapp-webhook] status", id, status, error.message);
       }
       return jr({ ok: true, type: "status" });
     }
