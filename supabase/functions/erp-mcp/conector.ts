@@ -26,7 +26,52 @@ import {
 import { type DepsDoPin, levarAoWhatsApp } from "../_shared/ai/conector/pin-no-whatsapp.ts";
 // Confirmação pela origem (decisão do dono, 08/12/2026: "pode tirar de tudo"): com a chave ligada, o pedido daqui é do dono
 // e executa direto; depois de ler texto de fora, cartão com a frase — nunca o PIN no WhatsApp.
-import { confirmacaoPelaOrigemLigada, descricaoParaOModelo, pedidoDoDonoNoConector } from "../_shared/ai/confirmacao-pela-origem.ts";
+import { confirmacaoPelaOrigemLigada, decisaoPelaOrigem, descricaoParaOModelo, pedidoDoDonoNoConector } from "../_shared/ai/confirmacao-pela-origem.ts";
+
+// ─── O pedido do dono grava direto (16/12/2026) ─────────────────────────────────────────────────────────────────────
+// Decisão do Gustavo: "eu gostaria que voce nao pedisse minha confirmação, voce tem total autonomia". As ferramentas da
+// agenda (andamento, conclusão e entrega de OS, planejamento, material, folga, prazo de fornecedor, quem faz o quê,
+// etapas, publicar o plano) só deixavam um rascunho que o *grava* (WhatsApp ou painel) gravava. Aqui, quando a decisão
+// pela origem é "direto" (chave ligada, pedido do dono, sem texto de fora na sessão), o conector grava na hora os
+// rascunhos que AQUELA chamada criou (agenda_rascunho_gravar_estes; os outros abertos do dono ficam como estão).
+// Fica como era: depois de ler texto de fora, o rascunho espera o *grava*; agenda_desfazer também (não está na lista).
+export const GRAVA_DIRETO_NO_CONECTOR: ReadonlySet<string> = new Set([
+  "os_registrar_andamento", "os_planejar", "material_informar", "equipe_disponibilidade", "agenda_aplicar",
+  "fornecedor_prazo", "equipe_habilidade", "servico_etapa",
+]);
+const RPC_GRAVAR_ESTES = "agenda_rascunho_gravar_estes";
+
+async function rascunhosAbertosDoPainel(admin: Banco, autor: string): Promise<string[] | null> {
+  const { data, error } = await admin.from("agenda_rascunho").select("id")
+    .eq("autor", autor).eq("estado", "aberto").eq("canal", "painel");
+  if (error) return null;
+  return ((data ?? []) as Array<{ id: string }>).map((l) => String(l.id));
+}
+
+/** Grava os rascunhos que nasceram nesta chamada. Sem rascunho novo, devolve o resultado da ferramenta como veio. */
+async function gravarOQueNasceu(admin: Banco, autor: string, antes: string[], resultado: Record<string, unknown>) {
+  const depois = await rascunhosAbertosDoPainel(admin, autor);
+  const ja = new Set(antes);
+  const novos = (depois ?? []).filter((id) => !ja.has(id));
+  if (!novos.length) return resultado;
+  const { data, error } = await admin.rpc(RPC_GRAVAR_ESTES, { p_autor: autor, p_ids: novos });
+  const g = (data ?? {}) as Record<string, unknown>;
+  if (!error && g.ok === true) {
+    return {
+      ok: true,
+      gravado: true,
+      texto: String(g.texto ?? ""),
+      instrucao: "Já está gravado (pedido do dono pelo conector: sem *grava*). Conte ao dono, em poucas palavras, o que ficou.",
+    };
+  }
+  console.error("[erp-mcp][conector] não gravei direto:", error?.message ?? g.motivo ?? "sem motivo");
+  return {
+    ...resultado,
+    gravado: false,
+    motivo_de_nao_gravar: String(error?.message ?? g.texto ?? "o banco não gravou"),
+    instrucao: "Não consegui gravar direto: mostre ao dono a releitura e o motivo. O *grava* dele (WhatsApp ou painel) grava.",
+  };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -137,9 +182,16 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
       if (nome === "pendencias_abertas") return { resultado: await pendenciasAbertas({ ...base, agora }) };
       // A marca do texto de fora sai da SESSÃO (30 min), relida antes de cada ferramenta; nunca dos argumentos.
       toolCtx.leuTextoDeFora = await leuTextoDeForaNaSessao(admin, sessao.id, agora);
+      const gravaDireto = GRAVA_DIRETO_NO_CONECTOR.has(nome) && toolsByName[nome] !== undefined &&
+        decisaoPelaOrigem(settings, pedidoDoDono, toolCtx.leuTextoDeFora) === "direto";
+      const antes = gravaDireto ? await rascunhosAbertosDoPainel(admin, usuario.id) : null;
       const r = await executarChamadaDeTool({ name: nome, input: args }, {
         toolsByName, alcancaveisPelaRede: {}, toolCtx: toolCtx as never, sessionId: sessao.id, channel: "panel", turno,
       });
+      if (antes && r.executou && !r.proposal && r.toolResult && typeof r.toolResult === "object" &&
+        (r.toolResult as Record<string, unknown>).ok === true) {
+        return { resultado: await gravarOQueNasceu(admin, usuario.id, antes, r.toolResult as Record<string, unknown>) };
+      }
       if (r.executou && r.ferramenta && LEITURAS_DE_TEXTO_DE_FORA.has(r.ferramenta) && !temErro(r.toolResult)) {
         await marcarTextoDeFora(admin, sessao.id, agora);
       }
