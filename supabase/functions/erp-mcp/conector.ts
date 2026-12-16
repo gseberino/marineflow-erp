@@ -19,7 +19,8 @@ import { responderMcp, type ServidorDoTurno } from "../_shared/ai/max/mcp.ts";
 import { assinanteDoMax, sha256Hex } from "../_shared/ai/max/claude-max.ts";
 import { timingSafeEqual } from "../_shared/cron-auth.ts";
 import {
-  CANAL_DO_CONECTOR, cartaoParaOClaude, confirmarPendencia, FERRAMENTAS_DO_CONECTOR, INSTRUCOES_DO_CONECTOR,
+  CANAL_DO_CONECTOR, cartaoParaOClaude, CHAVE_TEXTO_DE_FORA_DO_CONECTOR, confirmarPendencia, FERRAMENTAS_DO_CONECTOR, INSTRUCOES_DO_CONECTOR,
+  INSTRUCOES_DO_CONECTOR_AUTONOMO, textoDeForaSemConfirmar,
   INSTRUCOES_DO_CONECTOR_SEM_PIN, leuTextoDeForaNaSessao, marcarTextoDeFora, NOMES_DO_CONECTOR, pendenciasAbertas, recusarPendencia, sessaoDoConector,
   settingsSemAutonomia,
 } from "../_shared/ai/conector/conector-claude.ts";
@@ -146,6 +147,8 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
   // Confirmação pela origem (08/12/2026): chave ligada = sem PIN em nada daqui (nem o risco alto vai ao WhatsApp).
   const semPin = confirmacaoPelaOrigemLigada(settings);
   const pedidoDoDono = pedidoDoDonoNoConector(settings);
+  // Texto de fora sem confirmar (16/12/2026, conector-claude.ts): só com o pedido do dono (a confirmação pela origem ligada).
+  const foraSemConfirmar = pedidoDoDono !== undefined && textoDeForaSemConfirmar(settings);
   const sessao = await sessaoDoConector(admin, usuario.id);
   const adminDoTurno = deps.adminDoTurno(usuario.id);
   const toolCtx = {
@@ -162,7 +165,7 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
 
   const servidor: ServidorDoTurno = {
     nome: "hbr-erp",
-    instrucoes: semPin ? INSTRUCOES_DO_CONECTOR_SEM_PIN : INSTRUCOES_DO_CONECTOR,
+    instrucoes: foraSemConfirmar ? INSTRUCOES_DO_CONECTOR_AUTONOMO : semPin ? INSTRUCOES_DO_CONECTOR_SEM_PIN : INSTRUCOES_DO_CONECTOR,
     // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada, as descrições não falam de PIN.
     listar: () => [
       ...Object.values(toolsByName).map((t) => ({ name: t.name, description: descricaoParaOModelo(t.description, settings), input_schema: t.input_schema })),
@@ -181,7 +184,17 @@ export async function handlerDoConector(req: Request, deps: DepsDoConector = dep
       if (nome === "recusar_pendencia") return { resultado: await recusarPendencia({ ...base, agora }, args) };
       if (nome === "pendencias_abertas") return { resultado: await pendenciasAbertas({ ...base, agora }) };
       // A marca do texto de fora sai da SESSÃO (30 min), relida antes de cada ferramenta; nunca dos argumentos.
-      toolCtx.leuTextoDeFora = await leuTextoDeForaNaSessao(admin, sessao.id, agora);
+      const leuNaSessao = await leuTextoDeForaNaSessao(admin, sessao.id, agora);
+      // Com o texto de fora sem confirmar, a leitura não sobe o risco nem vira cartão: o pedido do dono roda direto.
+      // A escrita que rodar assim fica registrada (ai_operator_audit), para dar para ver depois o que veio de texto lido.
+      toolCtx.leuTextoDeFora = leuNaSessao && !foraSemConfirmar;
+      if (leuNaSessao && foraSemConfirmar && toolsByName[nome] && toolsByName[nome].risk !== "low") {
+        await admin.from("ai_operator_audit").insert({
+          session_id: sessao.id, actor_user_id: usuario.id, actor_kind: "ai_model",
+          event_type: `texto_de_fora_sem_confirmar:${nome}`, event_category: "security",
+          payload: { regra: CHAVE_TEXTO_DE_FORA_DO_CONECTOR, ferramenta: nome, risco: toolsByName[nome].risk, quando: new Date(agora).toISOString() },
+        }).then(() => undefined, () => undefined);
+      }
       const gravaDireto = GRAVA_DIRETO_NO_CONECTOR.has(nome) && toolsByName[nome] !== undefined &&
         decisaoPelaOrigem(settings, pedidoDoDono, toolCtx.leuTextoDeFora) === "direto";
       const antes = gravaDireto ? await rascunhosAbertosDoPainel(admin, usuario.id) : null;
