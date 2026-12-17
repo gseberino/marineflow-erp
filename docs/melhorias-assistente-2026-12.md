@@ -135,3 +135,28 @@ autorização do dono.
 **Integração (itens 2–7 e 9 neste branch):** suíte de `_shared`, ai-agent, erp-mcp, ai-daily-briefing, email-imap,
 banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-audio e whatsapp-repescar-audios:
 4947 ok, 0 falhas; `deno check` limpo nas 9 funções.
+
+---
+
+## Item 8 — Ler anexo de nota/orçamento de fornecedor no e-mail e propor custo, para aprovação
+
+- O que mudou: e-mail de fornecedor com anexo vira uma proposta em `propostas_de_custo`, sem gravar nada sozinho. NF-e
+  XML para a HBR: leitura na hora, sem IA (o XML vence o DANFE). PDF sem XML: texto extraído no servidor e lido pelo
+  Claude do PC (claude-local, sem reserva, prazo 24 h; o anexo vai só como dado); PC fora → espera até o prazo e vira
+  `falhou`; rodada caída retomada até 3 vezes. Foto/escaneado/boleto/nota de outro destinatário: registrado com o motivo,
+  sem proposta. A proposta casa cada item com o cadastro (código do fornecedor, SKU, apelido, nome), mostra custo de
+  hoje, última compra, variação, rateio de frete/impostos e a OS provável; por padrão só entra item casado por
+  código/apelido com variação entre −60% e +100%. Ferramentas: `listar_propostas_de_custo` (leitura, texto de fora),
+  `aprovar_proposta_de_custo` (cartão com o "sim", nunca autônoma; grava pelo caminho de sempre, `update_product` e, só
+  se o dono pedir, `add_service_order_expense`), `recusar_proposta_de_custo`; admin e financeiro. Aviso ao dono só com a
+  chave em 'ligado', guardado para a mensagem fixa. Migration `20270318200000_propostas_de_custo_do_email.sql`; chave
+  `email_anexo_custo` nasce 'sombra' (monta a proposta, não avisa).
+- Observação: nos últimos 60 dias todo anexo de fornecedor foi NF-e XML + DANFE; nenhum orçamento em PDF. Foto de
+  orçamento fica como ilegível (o leitor de imagem do PC só aceita comprovantes).
+- Testes: `_shared/email` + `email-imap` 206 ok (com checagem de tipos); +7 em `_shared/ai`; `deno check` ok.
+- Commit: `9f27bc33` (branch `session/anexo-fornecedor`). Migration NÃO aplicada (o CLI pede confirmação humana).
+
+**Integração de todos os itens (2–9) neste branch:** conflitos só de acréscimo (`tools/index.ts`,
+`perfil-operacao_test.ts`, `email-imap/index.ts`), os dois lados mantidos. `deno test supabase/functions` inteiro
+(o `test:edge` do CI): 5693 ok, 0 falhas; `deno check` limpo em ai-agent, erp-mcp, ai-daily-briefing, email-imap,
+banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-audio e whatsapp-repescar-audios.
