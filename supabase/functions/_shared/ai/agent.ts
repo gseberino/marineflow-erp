@@ -65,6 +65,8 @@ import { construirFerramentaExtra, NOME_DA_FERRAMENTA_EXTRA } from "./ferramenta
 // financeiro (07/10/2026): títulos e resumos das ferramentas novas (anotação, estorno, cobrança, favorecido).
 import { RESUMO_QUE_RESOLVE_DO_FINANCEIRO, resumirDoFinanceiro, TITULOS_DO_FINANCEIRO } from "./tools/resumos-do-financeiro.ts";
 import { resumirClienteConfirmado } from "./tools/finance-rules.ts";
+// Custo do anexo do fornecedor no e-mail (17/12/2026): o cartão de aprovar_proposta_de_custo.
+import { resumirAprovacaoDeCusto } from "./tools/custo-do-email.ts";
 import { nomeDaUnidade, TERMO_GERAL, TERMO_GERAL_PLURAL } from "../unidade.ts";
 // aprovação em lote, Fase 1 (29/10/2026): títulos e rótulos do cartão para tudo que pode virar "sim"; cadastro de serviço
 // com resumo próprio (recusa nome que já está no catálogo).
@@ -77,6 +79,7 @@ import { resumirAplicacaoDoPreco } from "./tools/quotes.ts";
 import { FALHA_AO_CONFERIR_O_CLIENTE, resumirTrocaDeContato } from "./tools/clients.ts";
 // pacote 1, S4 (24/11/2026): o cartão da nota global mostra o texto inteiro da regra.
 import { resumirNotaGlobal } from "./tools/memory.ts";
+import { resumirRevisaoDeNotas } from "./memoria/notas-para-aprovar.ts";
 // pacote 1, S6 (24/11/2026): o turno que leu texto de fora (conversa, e-mail, fornecedor) e depois grava cadastro, contato,
 // preço ou memória.
 import { leuTextoDeFora, LEITURAS_DE_TEXTO_DE_FORA, LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA, riscoDepoisDeTextoDeFora } from "./texto-de-fora.ts";
@@ -259,6 +262,7 @@ const TOOL_LABELS_PT: Record<string, string> = {
   // As que pedem confirmação quando chegam pela rede de segurança (perfil-operacao.ts,
   // SO_PELA_REDE): sem rótulo, o dono aprovava um nome técnico em inglês às cegas.
   review_entity_note: "Aprovar ou rejeitar anotação da memória",
+  revisar_notas: "Aprovar/recusar notas da memória", // item 9 (17/12/2026)
   convert_external_quote_to_so: "Converter orçamento externo em OS",
   remove_service_order_step: "Remover passo do roteiro",
   reopen_service_order_step: "Reabrir passo do roteiro",
@@ -586,6 +590,8 @@ RESUMO_QUE_RESOLVE.add("ligar_regua_de_cobranca");
 // "Sim, é do X" (leva 8, revisão de 23/10/2026): entrada confirmada sem cliente sugerido, cliente fora do cadastro ou
 // leitura que falha — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
 RESUMO_QUE_RESOLVE.add("aprovar_propostas_de_lancamento");
+// custo do anexo do fornecedor (17/12/2026): proposta decidida, item sem produto ou sem preço, despesa sem OS — "⚠️": recusa.
+RESUMO_QUE_RESOLVE.add("aprovar_proposta_de_custo");
 // aprovação em lote (29/10/2026): serviço com o nome de um que já está no catálogo — o resumo diz desde quando, numa linha
 // "⚠️": é recusa, não pendência (o dono aprovaria um segundo "Realocação do banco de baterias").
 RESUMO_QUE_RESOLVE.add("create_service");
@@ -642,6 +648,9 @@ export async function buildPendingSummary(
   // valor) e, nas confirmadas, "cliente: <nome> (<motivo>)" — nunca uuid. Os outros argumentos (vínculo, categoria, OS…)
   // seguem no formato de sempre, abaixo. Id sem sugestão ou leitura que falha: uma linha "⚠️" (recusa). Sem
   // cliente_confirmado, o resumo genérico de sempre.
+  // custo do anexo do fornecedor (17/12/2026): os produtos pelo nome do CADASTRO, o custo de antes e o de depois e a despesa
+  // na OS; nunca a descrição do documento do fornecedor. Problema: uma linha "⚠️" (recusa).
+  if (toolName === "aprovar_proposta_de_custo") return await resumirAprovacaoDeCusto(admin, args);
   if (toolName === "aprovar_propostas_de_lancamento") {
     let r: string | null;
     try {
@@ -692,6 +701,8 @@ export async function buildPendingSummary(
   // Nota global da memória (pacote 1, S4, 24/11/2026): a regra entra no texto de todo turno, então o "sim" é sobre o
   // texto INTEIRO dela, sem corte, e o assunto.
   if (toolName === "remember_note") return resumirNotaGlobal(args);
+  // Notas para aprovar (item 9, 17/12/2026): o "sim" é sobre o texto de cada nota, lido do banco pelo número.
+  if (toolName === "revisar_notas") return await resumirRevisaoDeNotas(admin, args);
   // Resposta a e-mail (08/10/2026): o "sim" é sobre o texto EXATO que vai sair, de qual caixa e
   // para quem — lido do rascunho guardado, não do que o modelo diz.
   if (toolName === "enviar_resposta_email") {

@@ -912,7 +912,14 @@ Deno.test("retrato que falhou na hora da pendência: o cartão vira recusa em ve
 });
 
 Deno.test("ensino: o prompt e as descrições mandam 'cobra o Fulano' ao cliente inteiro e o lembrete a uma cobrança", async () => {
-  const fonte = await Deno.readTextFile(new URL("../prompt.ts", import.meta.url));
+  // Item 10 (17/12/2026): o texto do prompt mora em prompt.ts + prompt/*.ts + prompt/secoes/*.ts — lê todos (sem os testes).
+  let fonte = await Deno.readTextFile(new URL("../prompt.ts", import.meta.url));
+  for (const dir of ["../prompt/", "../prompt/secoes/"]) {
+    const base = new URL(dir, import.meta.url);
+    for await (const e of Deno.readDir(base)) {
+      if (e.isFile && e.name.endsWith(".ts") && !e.name.endsWith("_test.ts")) fonte += "\n" + await Deno.readTextFile(new URL(e.name, base));
+    }
+  }
   for (const trecho of [
     "cobrar_juntas SÓ COM O CLIENTE",
     "LEMBRETE CURTO de UMA cobrança",

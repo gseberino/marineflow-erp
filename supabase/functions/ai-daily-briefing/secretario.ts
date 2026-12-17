@@ -24,6 +24,8 @@ import { impressoraNoAr } from "../_shared/impressao/fila.ts";
 import { osDaAgendaDoDia } from "../_shared/impressao/agenda.ts";
 import { comPagamentos, lerPagamentosDaManha, type PagamentosDaSemana, pagamentosDaManha } from "../_shared/pagamentos/semana.ts";
 import { comRecebidosPeloBoleto, lerRecebidosPeloBoleto, linhaDosRecebidosPeloBoleto, type RecebidoPeloBoleto } from "./secretario-boleto.ts";
+// Memória por cliente (item 9, 17/12/2026): uma linha com quantas notas esperam o OK do dono (só com memoria_cliente 'on').
+import { comNotasParaAprovar, contarNotasParaAprovar } from "../_shared/ai/memoria/notas-para-aprovar.ts";
 
 // deno-lint-ignore no-explicit-any
 type Admin = any;
@@ -389,11 +391,15 @@ export async function montarManhaNova(admin: Admin, p: {
   // (24/11/2026) o que foi baixado sozinho pelo boleto desde a última manhã ENTREGUE ao dono (por isso o telefone: a janela
   // vem da fila do WhatsApp, não do calendário); lerRecebidosPeloBoleto nunca lança (erro = null = sem a linha)
   const recebidosPeloBoleto = tipoDoDia(p.hoje) === "util" ? await lerRecebidosPeloBoleto(admin, p.hoje, p.dono.phone) : null;
-  return montarDosDados({
+  // (17/12/2026, item 9) as notas sobre clientes esperando o OK do dono; contarNotasParaAprovar nunca lança (erro ou chave fora
+  // de 'on' = 0 = o texto de antes, byte a byte). Só em dia útil, como as outras linhas do fim.
+  const notasParaAprovar = tipoDoDia(p.hoje) === "util" ? await contarNotasParaAprovar(admin) : 0;
+  const manha = montarDosDados({
     hoje: p.hoje, agora: p.agora, ...lido, escritorio: p.escritorio,
     opcoes: { semanaVoltaComFatoNovo: portao.regras.semana_volta_com_fato_novo }, guardado, retorno, retornoExtra, viasParaImprimir, aprovacoes,
     pagamentos, recebidosPeloBoleto,
   });
+  return notasParaAprovar > 0 ? { ...manha, texto: comNotasParaAprovar(manha.texto, notasParaAprovar) } : manha;
 }
 
 /**

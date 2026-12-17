@@ -66,6 +66,9 @@ export const TITULOS_DA_REDE_DO_ADMIN: Record<string, string> = {
   update_purchase_order: "Editar ordem de compra",
   update_purchase_order_status: "Mudar a situação da ordem de compra",
   update_vessel_contact: "Corrigir contato da embarcação ou veículo",
+  // custo do anexo do fornecedor no e-mail (17/12/2026)
+  aprovar_proposta_de_custo: "Aprovar proposta de custo do fornecedor",
+  recusar_proposta_de_custo: "Recusar proposta de custo do fornecedor",
 };
 
 /**
@@ -139,10 +142,20 @@ export const TITULOS_DAS_ACOES_DIRETAS: Record<string, string> = {
 
 /** Rótulo dos campos que aparecem no resumo genérico ("- Rótulo: valor") das ações que podem virar cartão. */
 export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
+  // Memória por cliente (item 9, 17/12/2026): revisar_notas e remember_about_entity
+  aprovar: "Aprovar",
+  recusar: "Recusar",
+  o_que_eu_disse: "O que eu tinha dito",
   // Retorno F5 (P11.3): o motivo do orçamento perdido (update_quote_status)
   motivo_perda: "Motivo da perda",
   // Agente do WhatsApp em sombra (15/12/2026): avaliar_rascunho_do_agente
   avaliacao: "Avaliação",
+  // Custo do anexo do fornecedor no e-mail (17/12/2026): aprovar_proposta_de_custo e recusar_proposta_de_custo
+  proposta: "Proposta de custo",
+  produtos: "Produto escolhido por item",
+  com_rateio: "Com frete e impostos rateados",
+  lancar_despesa_na_os: "Lançar despesa na OS",
+  faturavel: "Cobrar do cliente",
   // Conexão remota dos equipamentos (04/12/2026): pedir_acao_ao_equipamento
   equipamento: "Equipamento",
   parametros: "Parâmetros",
