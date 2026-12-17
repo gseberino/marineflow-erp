@@ -937,16 +937,16 @@
           "simular": {
             "search_clients": {
               "results": [],
-              "conversas_do_whatsapp": [
+              "pessoas": [
                 {
                   "nome": "Darlan",
+                  "tipo": "conversa do WhatsApp",
                   "telefone": "5547990000077",
-                  "ultima_mensagem": "2026-12-08",
-                  "cliente_vinculado": null,
-                  "so_pelo_primeiro_nome": true
+                  "achado": "parte do nome",
+                  "ultima_conversa": { "quando": "08/12/2026 14:00", "onde": "WhatsApp" }
                 }
               ],
-              "instrucao": "Não achei o nome inteiro; estas conversas batem só pelo primeiro nome. NÃO use nenhuma sem o usuário confirmar."
+              "instrucao": "Não achei \"Darlan Matos\" com esse nome exato; estes são parecidos (erro de digitação ou parte do nome). NÃO escolha sozinho e não use nenhum sem o usuário confirmar: pergunte com present_options."
             }
           }
         }

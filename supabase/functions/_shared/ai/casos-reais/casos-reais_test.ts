@@ -102,7 +102,7 @@ const CENARIOS: Record<string, (caso: Caso) => Promise<void>> = {
     const r = await ferramenta("search_clients").execute({ query: "Carlson" }, ctxDe(b.db)) as Record<string, unknown>;
     assertEquals(r.results, [], "nenhum cliente com o nome Carlson");
     assert(!JSON.stringify(r).includes("cliente-rodrigo-ficticio"), "a busca pelo nome nunca devolve o cliente de outro nome");
-    assertEquals(r.conversas_do_whatsapp, undefined, "nenhuma conversa com o nome");
+    assertEquals(r.pessoas, undefined, "ninguém com o nome (nem parecido)");
   },
 
   /** Darlan (11/12): só conversa no WhatsApp da HBR, salvo como "Darlan". A busca pelo nome inteiro acha a conversa pelo
@@ -111,11 +111,13 @@ const CENARIOS: Record<string, (caso: Caso) => Promise<void>> = {
     const b = bancoFalso(cadastrosBase(), {}, semParceiros);
     const r = await ferramenta("search_clients").execute({ query: "Darlan Matos" }, ctxDe(b.db)) as Record<string, unknown>;
     assertEquals(r.results, []);
-    const conversas = r.conversas_do_whatsapp as Array<Record<string, unknown>> | undefined;
-    assertEquals(conversas?.length, 1, `a conversa do Darlan aparece: ${JSON.stringify(r)}`);
-    assertEquals(conversas![0].telefone, "5547990000077");
-    assertEquals(conversas![0].so_pelo_primeiro_nome, true);
-    assertStringIncludes(String(r.instrucao), "NÃO use");
+    // 17/12/2026 (item 2): a busca de pessoa (procurar-pessoa.ts) devolve `pessoas`; a conversa salva só como "Darlan"
+    // bate como parte do nome e a instrução manda perguntar antes de usar.
+    const pessoas = r.pessoas as Array<Record<string, unknown>> | undefined;
+    assertEquals(pessoas?.length, 1, `a conversa do Darlan aparece: ${JSON.stringify(r)}`);
+    assertEquals(pessoas![0].telefone, "5547990000077");
+    assertEquals(pessoas![0].achado, "parte do nome");
+    assertStringIncludes(String(r.instrucao), "NÃO escolha sozinho");
   },
 
   /** "me mostra antes de mandar": a mensagem vira cartão com o "sim"; nada sai ao cliente. */
