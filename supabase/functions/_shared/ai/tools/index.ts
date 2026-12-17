@@ -99,6 +99,8 @@ import { equipamentosRemotosTools } from "./equipamentos-remotos.ts";
 import { cancelarItemTools } from "./cancelar-item.ts";
 // Previsão de caixa, fase 1 em sombra (09/12/2026): previsao_de_caixa, quem_cobrar e contas_da_semana (só leitura).
 import { previsaoDeCaixaTools } from "./previsao-de-caixa.ts";
+// Chave Pix e dados bancários só quando pedidos (17/12/2026): saíram do prompt fixo.
+import { dadosParaReceberTools } from "./dados-para-receber.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -196,6 +198,8 @@ export const allTools: ToolDef[] = [
   ...cancelarItemTools,
   // previsão de caixa em sombra (09/12/2026)
   ...previsaoDeCaixaTools,
+  // chave Pix e dados bancários só quando pedidos (17/12/2026)
+  ...dadosParaReceberTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**
