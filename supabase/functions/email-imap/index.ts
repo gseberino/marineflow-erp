@@ -52,6 +52,11 @@
 // sem triaged_at. No fim da rodada a função espera até 45 s pelas respostas dos pedidos dela e aplica todas as prontas
 // (também as das rodadas anteriores) pelo mesmo gravarTriagem: mesma trava, mesmo teto, mesmo "não repetir", mesmo portão.
 // PC fora do ar: o pedido vence (6 h; 30 min com a regra forte do golpe) e o e-mail sai como na falha de antes. Sem reserva.
+//
+// Proposta de custo do anexo do fornecedor (item 8, 17/12/2026): no fim da rodada (e em `?custo=1`), custo.ts lê a NF-e
+// XML ou o PDF de nota/orçamento do e-mail de fornecedor e monta a proposta de custo para o dono aprovar (o PDF vai ao
+// Claude do PC). Chave app_settings.email_anexo_custo (desligado | sombra | ligado). Nunca derruba a leitura; nada grava
+// custo nem despesa sem o "sim" do dono.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -70,6 +75,7 @@ import { extrairDados, fornecedorPelaNota } from "../_shared/email/dados.ts";
 import type { InboundEmail } from "../_shared/email/types.ts";
 import { registrarRemessas, relerRemessas, temNotaParaEmpresa } from "./remessas.ts";
 import { registrarContas, temBoleto } from "./contas.ts";
+import { rodarCustoDosAnexos } from "./custo.ts";
 import { avisoDoEmail } from "../_shared/uma-voz/fontes.ts";
 import { textoDoGolpe } from "../_shared/uma-voz/acorde.ts";
 import {
@@ -297,6 +303,8 @@ async function gravarTriagem(
 const ESPERA_PELO_PC_MS = 45_000;
 /** A espera não passa disto, contado do começo da rodada (o teto da função é 150 s). */
 const TETO_DA_RODADA_MS = 125_000;
+/** (17/12/2026) A proposta de custo do anexo só começa antes disto (o teto da função é 150 s). */
+const TETO_DO_CUSTO_MS = 132_000;
 
 /**
  * (12/12/2026) As respostas do PC. Primeiro espera um pouco as desta rodada (o PC costuma responder em segundos, e o
@@ -395,6 +403,10 @@ servirComCors(async (req) => {
     } catch (e) {
       return jr({ error: String((e as Error)?.message ?? e) }, 500);
     }
+  }
+  // (17/12/2026) A proposta de custo do anexo do fornecedor, sem ir à caixa (respostas do PC, e-mails novos, avisos).
+  if (new URL(req.url).searchParams.get("custo") === "1") {
+    return jr({ ok: true, custo: await rodarCustoDosAnexos(admin, { lerPdf }), ms: Date.now() - inicio });
   }
   // Fase 4 (P3): as NF-e dos últimos remessa_dias que ainda não viraram remessa (repetir até "nada a reler").
   if (new URL(req.url).searchParams.get("remessas") === "1") {
@@ -567,6 +579,11 @@ servirComCors(async (req) => {
     }
   }
 
+  // (17/12/2026) A proposta de custo do anexo do fornecedor. Nunca lança; com a rodada perto do teto (150 s), fica para a
+  // próxima (o que ela faz é pequeno: leituras, no máximo 2 PDFs e a linha da proposta).
+  let custo: Record<string, unknown> | null = null;
+  if (!diagnostico && Date.now() - inicio < TETO_DO_CUSTO_MS) custo = await rodarCustoDosAnexos(admin, { lerPdf });
+
   const comErro = resultados.filter((x) => x.erro);
-  return jr({ ok: comErro.length === 0, diagnostico, resultados, pc, ms: Date.now() - inicio }, comErro.length && comErro.length === resultados.length ? 502 : 200);
+  return jr({ ok: comErro.length === 0, diagnostico, resultados, pc, custo, ms: Date.now() - inicio },comErro.length && comErro.length === resultados.length ? 502 : 200);
 });
