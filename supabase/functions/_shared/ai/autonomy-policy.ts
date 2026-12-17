@@ -127,6 +127,9 @@ export const NEVER_AUTONOMOUS = new Set<string>([
   // Defesa (24/11/2026): liberar autonomia é, ela própria, ação forte ("sim" e PIN). Com a chave 'auto' nela, o
   // assistente liberaria as outras sem o dono ver. Hoje já fica fora do WhatsApp e do perfil enxuto; aqui é o teto.
   "set_tool_autonomy",
+  // Custo do anexo do fornecedor (17/12/2026, item 8): o custo do produto e a despesa na OS saem de documento de TERCEIRO;
+  // sempre com o "sim" do dono, nunca liberável.
+  "aprovar_proposta_de_custo",
 ]);
 
 /**

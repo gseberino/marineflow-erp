@@ -25,6 +25,7 @@ import { type LinhaDoExtrato, type LinhaGuardada, separarReenvios } from "../_sh
 import { avisoDeFalhas, gravarEmLotes, type ResultadoDaGravacao } from "../_shared/banking/gravar-em-lotes.ts";
 import { eventosQueFaltam, semToken } from "../_shared/banking/aviso-do-pluggy.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
+import { desfechoDoExtrato, registrarRotina } from "../_shared/rotinas/registrar.ts";
 
 type DbClient = SupabaseClient<any, "public", any>;
 
@@ -87,13 +88,17 @@ servirComCors(async (req) => {
     userId = data.user.id;
   }
 
+  const body: SyncBody = await req.json().catch(() => ({}));
+  // (17/12/2026) Vigia das rotinas: só a sincronização do cron (todas as conexões, janela normal) diz como foi. O botão
+  // do painel, o list_items, o backfill e o cadastro do aviso não contam. Registrar nunca lança nem muda a resposta.
+  const daRotina = isCron && (body.action ?? "sync") === "sync" && !body.connection_id && !body.full;
+
   const clientId = Deno.env.get("PLUGGY_CLIENT_ID");
   const clientSecret = Deno.env.get("PLUGGY_CLIENT_SECRET");
   if (!clientId || !clientSecret) {
+    if (daRotina) await registrarRotina(admin, "banking-sync", { ok: false, detalhe: "provedor sem credenciais nos secrets" });
     return jr({ error: "provider_not_configured", detail: "PLUGGY_CLIENT_ID/SECRET ausentes nos secrets." }, 500);
   }
-
-  const body: SyncBody = await req.json().catch(() => ({}));
 
   try {
     // Descobrir o Item ID sem sair do sistema: o código não existe em lugar nenhum do
@@ -145,6 +150,7 @@ servirComCors(async (req) => {
     if (connErr) throw connErr;
 
     if (!conexoes || conexoes.length === 0) {
+      if (daRotina) await registrarRotina(admin, "banking-sync", desfechoDoExtrato([]));
       return jr({
         ok: true,
         message: "Nenhuma conexão bancária cadastrada.",
@@ -189,6 +195,7 @@ servirComCors(async (req) => {
     // a linha do banco (caso real do dono, 06/10/2026: o Pix ao Roberto das 18:06 só entraria no
     // dia seguinte). Rodar a mais é inofensivo: o motor só olha o que está sem proposta.
     if (importadas > 0) dispararMotorDoExtrato();
+    if (daRotina) await registrarRotina(admin, "banking-sync", desfechoDoExtrato(resultados), { importadas, conexoes: resultados.length });
 
     return jr({
       ok: comErro === 0,
@@ -197,6 +204,7 @@ servirComCors(async (req) => {
     });
   } catch (e) {
     console.error("[banking-sync] erro:", e);
+    if (daRotina) await registrarRotina(admin, "banking-sync", { ok: false, detalhe: String((e as Error)?.message ?? e) });
     return jr({ error: "unexpected_error", detail: String((e as Error)?.message ?? e) }, 500);
   }
 });

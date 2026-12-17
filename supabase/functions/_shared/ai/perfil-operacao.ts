@@ -118,6 +118,9 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   "resultado_do_periodo",
   "get_top_clients",
   "listar_categorias_financeiras",
+  // 17/12/2026: a chave Pix e os dados do banco saíram do prompt fixo; o modelo lê quando o dono pede. Leitura (consultar_):
+  // no admin enxuto (teto de PERFIL_ADMIN) chega pela ferramenta_extra e roda direto.
+  "consultar_dados_para_receber",
 
   // — Extrato, conciliação e propostas de lançamento —
   "sugerir_conciliacao",
@@ -128,6 +131,11 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   "reclassificar_propostas_de_lancamento",
   "classificar_propostas_com_ia",
   "desfazer_propostas_ignoradas",
+  // — Custo do anexo do fornecedor no e-mail (17/12/2026, item 8): ler, aprovar (com o "sim") e recusar a proposta de
+  //   custo. Fora de PERFIL_ADMIN (teto de 113): o admin chega pela rede (a leitura roda direto; as escritas pedem o "sim"). —
+  "listar_propostas_de_custo",
+  "aprovar_proposta_de_custo",
+  "recusar_proposta_de_custo",
   "sugerir_regras_financeiras",
   "listar_regras_financeiras",
   "criar_regra_financeira",
@@ -405,6 +413,12 @@ export const SO_PELA_REDE: ReadonlySet<string> = new Set([
   "remember_about_entity",
   "review_entity_note",
   "list_entity_notes",
+  // — Memória por cliente (item 9, 17/12/2026): as notas pendentes numeradas e a decisão de várias de uma vez. Só com
+  //   app_settings.memoria_cliente = 'on' (ligadaPor) e só admin. Gesto de uma vez por dia (a manhã diz quantas esperam) e
+  //   o perfil enxuto do admin está no teto: ficam na rede. Listar é leitura pelo nome e roda direto; revisar_notas é
+  //   escrita fora de ESCRITAS_VERIFICADAS_DA_REDE e vira o cartão com o texto de cada nota (aprovar é o portão humano). —
+  "listar_notas_para_aprovar",
+  "revisar_notas",
 
   // — CRM proativo: listas frias que o dono pede de vez em quando, nunca no fluxo do dia —
   "list_maintenance_due",
@@ -678,7 +692,8 @@ export const ESCRITAS_VERIFICADAS_DA_REDE: Readonly<Record<string, string>> = {
   enviar_arquivo_do_dropbox:
     "envio para o PRÓPRIO WhatsApp de quem pede (telefone do cadastro, nunca de texto), só PDF que já é dele no Dropbox; o arquivo fica 3 min no bucket privado e é apagado — como send_document_pdf_to_self",
   remember_about_entity:
-    "sugestão: a nota nasce 'candidate' e só entra no contexto do agente depois que o dono aprova (review_entity_note, que pela rede pede confirmação)",
+    "sugestão: a nota nasce 'candidate' e só entra no contexto do agente depois que o dono aprova (review_entity_note, que pela rede pede confirmação)" +
+    "; com memoria_cliente ligada, a correção do dono fica registrada também em ai_correction_patterns (só o que foi dito × o que vale)",
   interpret_customer_reply:
     "análise: classifica o texto; com entity_id, só marca responded_at/reply_intent no último toque de ai_comms_log",
   // 24/10/2026 (Agenda de Produção, Fase 1): pela rede, cada item da rodada viraria uma pendência — o dono daria um "sim"

@@ -5,6 +5,8 @@ import { contatosDasEmbarcacoes } from "./vessels.ts";
 import { STATUS_OS_ATIVAS } from "../../service-order-status.ts";
 // LGPD (leva 8): a descrição da conta a pagar pode ser o nome que o banco escreve com o CPF — sai mascarada.
 import { nomeSemCpf as mascararCpfNoTexto } from "../../banking/contraparte.ts";
+// Item 9 (17/12/2026): o resumo do cliente (feito das notas aprovadas pelo Claude do PC) no lugar das notas soltas.
+import { manterResumoDoCliente, memoriaAtiva, memoriaLigada, podeVerOResumo } from "../memoria/resumo-do-cliente.ts";
 
 // Ficha 360 — visão unificada por entidade (Fase 3 · Etapa 1).
 // Ver plans/marineflow-contexto-unificado-escopo.md
@@ -215,6 +217,14 @@ export const entity360Tools: ToolDef[] = [
         .eq("verification_status", "verified")
         .limit(TETO);
 
+      // Item 9: com memoria_cliente 'sombra' o resumo é mantido sem aparecer; com 'on', quem pode vê-lo recebe o resumo
+      // (e as notas aprovadas que chegaram depois dele) no lugar da lista de notas. Sem resumo, a lista de antes.
+      // Técnico e vendedor externo: nada muda. Nunca lança (falha = como antes).
+      const resumo = memoriaAtiva(ctx.settings) && podeVerOResumo(ctx.userRole)
+        ? await manterResumoDoCliente(ctx.admin, cli.id, ctx.settings)
+        : null;
+      const mostraResumo = memoriaLigada(ctx.settings) && !!resumo?.texto;
+
       return {
         cliente: {
           id: cli.id, nome: cli.name, tipo: cli.type, documento: cli.cpf_cnpj,
@@ -242,7 +252,16 @@ export const entity360Tools: ToolDef[] = [
         conversa_recente: mensagens,
         ...(foraCliente ? { nota: FRASE_FORA_DO_ASSISTENTE } : {}),
         notas_fiscais: financeiroOk ? notas : "(oculto para o seu cargo)",
-        memoria: ((notasMem as any[]) || []).map((n) => ({ titulo: n.title, nota: n.body, assunto: n.topic })),
+        ...(mostraResumo
+          ? {
+            resumo_do_cliente: {
+              texto: resumo!.texto,
+              feito_em: resumo!.gerado_em,
+              regra: "Feito das notas aprovadas. Se contradisser o que está acima (o banco), o banco vence.",
+              ...(resumo!.notasNovas.length ? { notas_aprovadas_depois: resumo!.notasNovas.map((n) => `${n.title}: ${n.body}`) } : {}),
+            },
+          }
+          : { memoria: ((notasMem as any[]) || []).map((n) => ({ titulo: n.title, nota: n.body, assunto: n.topic })) }),
       };
     },
   },

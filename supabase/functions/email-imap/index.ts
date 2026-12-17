@@ -52,6 +52,11 @@
 // sem triaged_at. No fim da rodada a função espera até 45 s pelas respostas dos pedidos dela e aplica todas as prontas
 // (também as das rodadas anteriores) pelo mesmo gravarTriagem: mesma trava, mesmo teto, mesmo "não repetir", mesmo portão.
 // PC fora do ar: o pedido vence (6 h; 30 min com a regra forte do golpe) e o e-mail sai como na falha de antes. Sem reserva.
+//
+// Proposta de custo do anexo do fornecedor (item 8, 17/12/2026): no fim da rodada (e em `?custo=1`), custo.ts lê a NF-e
+// XML ou o PDF de nota/orçamento do e-mail de fornecedor e monta a proposta de custo para o dono aprovar (o PDF vai ao
+// Claude do PC). Chave app_settings.email_anexo_custo (desligado | sombra | ligado). Nunca derruba a leitura; nada grava
+// custo nem despesa sem o "sim" do dono.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -70,6 +75,7 @@ import { extrairDados, fornecedorPelaNota } from "../_shared/email/dados.ts";
 import type { InboundEmail } from "../_shared/email/types.ts";
 import { registrarRemessas, relerRemessas, temNotaParaEmpresa } from "./remessas.ts";
 import { registrarContas, temBoleto } from "./contas.ts";
+import { rodarCustoDosAnexos } from "./custo.ts";
 import { avisoDoEmail } from "../_shared/uma-voz/fontes.ts";
 import { textoDoGolpe } from "../_shared/uma-voz/acorde.ts";
 import {
@@ -77,6 +83,7 @@ import {
 } from "../_shared/uma-voz/registrar.ts";
 import type { Dono } from "../_shared/whatsapp/dono.ts";
 import { registrarFalhaDeRotina } from "../_shared/ai/falhas-do-assistente.ts";
+import { desfechoDaLeitura, desfechoDaTriagem, registrarRotina } from "../_shared/rotinas/registrar.ts";
 import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
 
 const corsHeaders = {
@@ -230,6 +237,8 @@ async function avisarUrgente(
 interface RodadaDoAviso {
   jaAvisados: number;
   golpesDaRegraHoje: number | null;
+  /** (17/12/2026) A classe do erro de cada e-mail que ficou sem triagem nesta rodada: o desfecho para o vigia das rotinas. */
+  falhasDaTriagem: string[];
   portao: PortaoDaRodada;
   dono: Dono | null;
 }
@@ -264,6 +273,8 @@ async function gravarTriagem(
   if (p.soSeEsperando) gravar = gravar.is("triaged_at", null);
   const { data: gravado, error: gErr } = await gravar.select("id");
   if (p.soSeEsperando && (gErr || !(gravado ?? []).length)) return;
+  // (17/12/2026) conta para o vigia das rotinas só o que esta rodada gravou (a resposta que outra rodada já aplicou, não)
+  if (t.falha && !p.provisoria) rodada.falhasDaTriagem.push(t.falha);
   if (p.provisoria) {
     r.no_pc = Number(r.no_pc ?? 0) + 1;
     return;
@@ -297,6 +308,8 @@ async function gravarTriagem(
 const ESPERA_PELO_PC_MS = 45_000;
 /** A espera não passa disto, contado do começo da rodada (o teto da função é 150 s). */
 const TETO_DA_RODADA_MS = 125_000;
+/** (17/12/2026) A proposta de custo do anexo só começa antes disto (o teto da função é 150 s). */
+const TETO_DO_CUSTO_MS = 132_000;
 
 /**
  * (12/12/2026) As respostas do PC. Primeiro espera um pouco as desta rodada (o PC costuma responder em segundos, e o
@@ -383,7 +396,10 @@ servirComCors(async (req) => {
     // Mais antiga primeiro (12/11/2026): a caixa nova (Gmail hbr.boats@) lê o histórico por último, sem
     // tirar o tempo da rodada das caixas que já estão em dia.
     .order("created_at", { ascending: true });
-  if (cErr) return jr({ error: `não li as caixas: ${cErr.message}` }, 500);
+  if (cErr) {
+    if (!diagnostico) await registrarRotina(admin, "email-imap", { ok: false, detalhe: `não li as caixas: ${cErr.message}` });
+    return jr({ error: `não li as caixas: ${cErr.message}` }, 500);
+  }
 
   const { data: regras } = await admin.from("email_sender_rules").select("pattern, action");
   const { data: cfgCnpj } = await admin.from("app_settings").select("value").eq("key", "cnpj").maybeSingle();
@@ -395,6 +411,10 @@ servirComCors(async (req) => {
     } catch (e) {
       return jr({ error: String((e as Error)?.message ?? e) }, 500);
     }
+  }
+  // (17/12/2026) A proposta de custo do anexo do fornecedor, sem ir à caixa (respostas do PC, e-mails novos, avisos).
+  if (new URL(req.url).searchParams.get("custo") === "1") {
+    return jr({ ok: true, custo: await rodarCustoDosAnexos(admin, { lerPdf }), ms: Date.now() - inicio });
   }
   // Fase 4 (P3): as NF-e dos últimos remessa_dias que ainda não viraram remessa (repetir até "nada a reler").
   if (new URL(req.url).searchParams.get("remessas") === "1") {
@@ -411,6 +431,7 @@ servirComCors(async (req) => {
     jaAvisados: diagnostico ? 0 : await avisadosHoje(admin),
     // (Revisão, 24/11/2026) a cota própria do alerta de golpe da regra fixa: só é lida quando a regra casa
     golpesDaRegraHoje: null,
+    falhasDaTriagem: [],
     portao,
     // (20/10/2026, P4.5) o dono só é lido com a voz ligada de verdade (sombra/desligada: nada a mais)
     dono: portao.modo === "ligado" ? await lerDonoDaVoz(admin) : null,
@@ -567,6 +588,20 @@ servirComCors(async (req) => {
     }
   }
 
+  // (17/12/2026) Vigia das rotinas: a leitura das caixas e a triagem dizem como foi a rodada (nunca lança; o que a
+  // rodada fez não muda). A triagem que falha em todo e-mail aparece aqui mesmo com a função respondendo 200.
+  if (!diagnostico) {
+    await registrarRotina(admin, "email-imap", desfechoDaLeitura(resultados));
+    const triados = resultados.reduce((s, x) => s + Number(x.triados ?? 0), 0) + Number(pc?.triados ?? 0);
+    await registrarRotina(admin, "triagem-email",
+      desfechoDaTriagem({ falhas: rodada.falhasDaTriagem, triados, erroDoPc: pc?.erro }),
+      { triados, sem_triagem: rodada.falhasDaTriagem.length, no_pc: Number(pc?.ainda_no_pc ?? 0) });
+  }
+  // (17/12/2026) A proposta de custo do anexo do fornecedor. Nunca lança; com a rodada perto do teto (150 s), fica para a
+  // próxima (o que ela faz é pequeno: leituras, no máximo 2 PDFs e a linha da proposta).
+  let custo: Record<string, unknown> | null = null;
+  if (!diagnostico && Date.now() - inicio < TETO_DO_CUSTO_MS) custo = await rodarCustoDosAnexos(admin, { lerPdf });
+
   const comErro = resultados.filter((x) => x.erro);
-  return jr({ ok: comErro.length === 0, diagnostico, resultados, pc, ms: Date.now() - inicio }, comErro.length && comErro.length === resultados.length ? 502 : 200);
+  return jr({ ok: comErro.length === 0, diagnostico, resultados, pc, custo, ms: Date.now() - inicio },comErro.length && comErro.length === resultados.length ? 502 : 200);
 });

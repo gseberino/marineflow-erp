@@ -11,8 +11,7 @@ import {
   traduzirIndicadorIE,
 } from "../busca-cadastro.ts";
 import { mesmoTelefone } from "../phone.ts";
-import { conversasPorNome, instrucaoDasConversas } from "../conversa-por-nome.ts";
-import { chavesForaDoAssistente, foraDoAssistente } from "../parceiro-fora-da-ia.ts";
+import { AVISO_TEXTO_DE_TERCEIRO, instrucaoDaBusca, procurarPessoa } from "../procurar-pessoa.ts";
 
 // Campos de endereço/fiscais aceitos no cadastro e na atualização do cliente.
 // NÃO são cosméticos: sem documento e endereço completo a SEFAZ rejeita a NF-e — um cliente
@@ -301,7 +300,7 @@ export const clientTools: ToolDef[] = [
     name: "search_clients",
     description:
       "Busca clientes por nome (sem precisar de acento: 'Joao' acha 'João'; todas as palavras, em qualquer ordem), e-mail, telefone ou CPF/CNPJ (com ou sem pontos/traço; telefone com ou sem DDD/+55). Por padrão só ativos; incluir_inativos=true para achar quem foi inativado (ex.: para reativar). " +
-      "Nenhum cliente com o nome: a resposta traz em conversas_do_whatsapp quem conversa no WhatsApp da HBR com esse nome sem ter cadastro (com o telefone) — para mandar mensagem a essa pessoa, use o telefone dela.",
+      "Nenhum cliente com o nome: a resposta traz em `pessoas` quem tem o nome igual ou PARECIDO (erro de digitação, parte do nome) entre clientes, fornecedores (também pelo contato), equipe, conversas do WhatsApp da HBR e remetentes de e-mail, com telefone e a última conversa; siga a `instrucao` (um achado exato → use e diga o número; vários ou só parecido → pergunte).",
     input_schema: {
       type: "object",
       properties: {
@@ -327,25 +326,21 @@ export const clientTools: ToolDef[] = [
         { texto: ["name", "display_name", "email"], documento: ["cpf_cnpj"], telefone: ["phone", "whatsapp"] },
         { limite: limit, iguais: args.incluir_inativos === true ? {} : { active: true } },
       );
-      // Conversa do WhatsApp só para quem pode lê-las (os mesmos cargos de get_whatsapp_conversation; técnico não).
-      if (data.length > 0 || termoNumerico(q) || !["admin", "financial", "seller"].includes(String(userRole))) {
-        return { results: data };
-      }
-      // 11/12/2026: nenhum cliente com o nome — quem só conversa no WhatsApp da HBR com esse nome (o "Darlan Mafra" do
-      // pedido de mensagem). Só quando o cadastro não achou: com cliente achado, a lista de sempre. Leitura das conversas
-      // que falha não derruba a busca de clientes: volta sem elas e diz que não conferiu.
-      try {
-        const fora = await chavesForaDoAssistente(admin ?? sb);
-        const conversas = (await conversasPorNome(sb, q))
-          .filter((c) => !c.cliente_vinculado && !foraDoAssistente(fora, c.telefone));
-        if (conversas.length === 0) return { results: data };
-        return { results: data, conversas_do_whatsapp: conversas, instrucao: instrucaoDasConversas(conversas) };
-      } catch (_e) {
-        return {
-          results: data,
-          aviso: "Não consegui conferir as conversas do WhatsApp; para quem não tem cadastro, tente get_whatsapp_conversation com nome.",
-        };
-      }
+      if (data.length > 0 || termoNumerico(q)) return { results: data };
+      // Nenhum cliente com o nome (11/12: o "Darlan Mafra"; 17/12: o "Carlson", que só conversava no WhatsApp e virou o
+      // motorhome do Rodrigo): procura a pessoa em todo lugar (procurar-pessoa.ts), com nome parecido e erro de digitação.
+      // Com cliente achado, a lista de sempre. Conversas e e-mails só para os cargos que os leem; fonte que falha não
+      // derruba a busca de clientes (sai em nao_conferi).
+      const busca = await procurarPessoa(sb, admin, q, {
+        papel: String(userRole), incluirInativos: args.incluir_inativos === true,
+      });
+      return {
+        results: data,
+        ...(busca.pessoas.length ? { pessoas: busca.pessoas } : {}),
+        ...(busca.nao_conferi.length ? { nao_conferi: busca.nao_conferi } : {}),
+        instrucao: instrucaoDaBusca(q, busca),
+        ...(busca.pessoas.some((p) => p.ultima_conversa) ? { aviso_seguranca: AVISO_TEXTO_DE_TERCEIRO } : {}),
+      };
     },
   },
   {

@@ -288,11 +288,12 @@ Deno.test("duas conversas com o mesmo nome: pergunta qual, com telefone e últim
   assertEquals(r.ambiguo, true);
   assertEquals(r.candidatos.length, 2);
   assertEquals(r.candidatos.map((c: any) => c.telefone).sort(), ["5547988445584", "5548977776666"]);
-  assertEquals(r.candidatos[0].ultima_mensagem, "2026-12-08");
+  // A última conversa vem em horário de Brasília (19:03 UTC = 16:03), para o dono reconhecer quem é.
+  assertEquals(r.candidatos[0].ultima_conversa.quando, "08/12/2026 16:03");
   assertStringIncludes(r.instrucao, "present_options");
 });
 
-Deno.test("achado só pelo primeiro nome nunca é usado sozinho: pergunta mesmo sendo um", async () => {
+Deno.test("achado só por parte do nome nunca é usado sozinho: pergunta mesmo sendo um", async () => {
   // A conversa está como "Darlan" e o pedido diz "Darlan Mafra".
   const r: any = await tool.execute({ nome: "Darlan Mafra" }, ctxAdmin({
     whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
@@ -301,8 +302,8 @@ Deno.test("achado só pelo primeiro nome nunca é usado sozinho: pergunta mesmo 
 
   assertEquals(r.ambiguo, true);
   assertEquals(r.candidatos.length, 1);
-  assertEquals(r.candidatos[0].so_pelo_primeiro_nome, true);
-  assertStringIncludes(r.pergunta, "primeiro nome");
+  assertEquals(r.candidatos[0].achado, "parte do nome");
+  assertStringIncludes(r.pergunta, "parte do nome");
 });
 
 Deno.test("cliente e conversa com o mesmo número: um candidato só (o do cadastro)", async () => {
@@ -330,4 +331,20 @@ Deno.test("ninguém no cadastro nem nas conversas: diz que procurou nos dois e p
     whatsapp_messages: [], clients: [], suppliers: [], app_users: [], whatsapp_leads: [],
   }) as any);
   assertStringIncludes(r.error, "nem nas conversas do WhatsApp da HBR");
+});
+
+Deno.test("item 7: foto/PDF não lido de terceiro vem com o message_id e a nota de como ler (como texto de fora)", async () => {
+  const r: any = await tool.execute({ phone: "5547999159654" }, ctxAdmin({
+    whatsapp_messages: [
+      { ...msg("inbound", "2026-12-17T13:01:00Z", "orcamento.pdf", "document"), id: "m-pdf" },
+      { ...msg("inbound", "2026-12-17T13:00:00Z", "[image]", "image"), id: "m-foto" },
+      { ...msg("inbound", "2026-12-17T12:59:00Z", "Bom dia"), id: "m-texto" },
+    ],
+    clients: [], suppliers: [], app_users: [],
+  }) as any);
+  assertEquals(r.mensagens.map((m: any) => m.message_id ?? null), [null, "m-foto", "m-pdf"]);
+  assertEquals(r.mensagens[2].texto, "📎 arquivo (não lido): orcamento.pdf");
+  assertStringIncludes(r.nota, "2 foto(s)/arquivo(s)");
+  assertStringIncludes(r.nota, "read_supplier_media(message_id)");
+  assert(r.aviso_seguranca);
 });

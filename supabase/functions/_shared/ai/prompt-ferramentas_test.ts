@@ -103,13 +103,14 @@ NAO_SAO_TOOLS.add("vencendo_30");
 NAO_SAO_TOOLS.add("voltar_para_em_elaboracao");
 NAO_SAO_TOOLS.add("fora_da_lista");
 NAO_SAO_TOOLS.add("impedimento_se_voltar");
+// conferência do total da OS (17/12/2026): campos do retorno das ferramentas que mexem em conta a receber
+NAO_SAO_TOOLS.add("aviso_do_total");
+NAO_SAO_TOOLS.add("o_que_fazer_com_o_aviso");
 // compras (24/10/2026, Agenda de Produção P5): campo do retorno de get_purchase_needs (pedido em OC de
 // texto livre da OS, ainda não chegou)
 NAO_SAO_TOOLS.add("a_caminho");
 // cotação (04/12/2026): campos do retorno de get_quote_comparison (melhor_compra, calculado pelo sistema)
 for (const c of ["melhor_compra", "tudo_num_lugar", "onde_buscar", "sem_preco", "fornecedores_sem_resposta"]) NAO_SAO_TOOLS.add(c);
-// busca pelo nome (11/12/2026): campo do retorno de search_clients sem cliente (quem só conversa no WhatsApp da HBR)
-NAO_SAO_TOOLS.add("conversas_do_whatsapp");
 // agenda (revisão de 23/10/2026): campos do retorno de list_team_agenda (OS do dia sem técnico) e de
 // check_technician_availability (OS de vários dias que cobre o horário proposto)
 NAO_SAO_TOOLS.add("os_sem_responsavel");
@@ -152,12 +153,17 @@ NAO_SAO_TOOLS.add("receivable_id");
 NAO_SAO_TOOLS.add("contato_id");
 // quando o dono já cobrou à mão, na régua de cobrança (02/12/2026)
 NAO_SAO_TOOLS.add("cobrado_a_mao_em");
+// memória por cliente (item 9, 17/12/2026): valores e argumento de remember_about_entity e o campo do get_client_360
+for (const c of ["correcao_do_dono", "texto_de_terceiro", "o_que_eu_disse", "resumo_do_cliente"]) NAO_SAO_TOOLS.add(c);
 
 /** A conversa dos comprovantes ligada (F2): as linhas dos CMPs só entram no prompt assim. */
 const CONVERSA_LIGADA = { comprovante_fluxo: "dono", comprovante_conversa: "on" };
 
-/** Item cancelado (F5): o bloco "TIRAR um item" só entra ligado; o padrão daqui liga, para as regras de nomes cobrirem. */
-const TUDO_LIGADO = { ...CONVERSA_LIGADA, item_cancelado: "on" };
+/**
+ * Item cancelado (F5): o bloco "TIRAR um item" só entra ligado; o padrão daqui liga, para as regras de nomes cobrirem.
+ * Memória por cliente (item 9): as linhas novas da seção MEMÓRIA também só entram ligadas.
+ */
+const TUDO_LIGADO = { ...CONVERSA_LIGADA, item_cancelado: "on", memoria_cliente: "on" };
 
 function textoDoPrompt(settings: Record<string, string> = TUDO_LIGADO): string {
   // Os dois canais: o bloco estável é o mesmo, mas o volátil do WhatsApp tem texto próprio. Com a

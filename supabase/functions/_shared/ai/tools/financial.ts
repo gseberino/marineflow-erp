@@ -5,6 +5,7 @@ import { pixEsperandoNoExtrato } from "./pix-esperando.ts";
 import { descreverSaldo, parcelasDoSaldo } from "./saldo-do-sinal.ts";
 import { SITUACOES_ABERTAS } from "./cobrancas.ts";
 import { contaAPagarDita } from "./favorecidos.ts";
+import { anexarConferenciaDoTotal, prepararConferenciaDoTotal } from "./total-da-os.ts";
 import {
   COLUNAS_DO_FLUXO, FUNCAO_DA_RAIZ_DA_EMPRESA, ROTULO_DO_DESTINO, hojeEmBrasilia, mesesInteirosDoPeriodo, somarDias,
   somarFluxoDoPeriodo, type DestinoDeFora, type LinhaDoFluxo, type OpcoesDoFluxo,
@@ -466,13 +467,15 @@ export const financialTools: ToolDef[] = [
       const blocked = blockTechnician(ctx);
       if (blocked) return blocked;
       const { admin } = ctx;
+      // Conferência do total da OS (17/12/2026, caso Sérgio): só avisa se as contas deixam de somar o total.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { osIds: [args.service_order_id] });
       const { data, error } = await admin
         .from("receivables")
         .insert({ ...args, balance_amount: args.amount, paid_amount: 0, status: "pending" })
         .select()
         .single();
       if (error) throw error;
-      return { ok: true, receivable: data };
+      return await anexarConferenciaDoTotal(ctx, conferencia, { ok: true, receivable: data });
     },
   },
   {
@@ -587,6 +590,8 @@ export const financialTools: ToolDef[] = [
       // O saldo vira conta a receber junto, como no "Receber sinal" da tela (06/10/2026).
       const saldo = await parcelasDoSaldo(ctx, String(args.service_order_id), Number(args.amount), dataDoSinal);
       if ("error" in saldo) return { error: saldo.error };
+      // Conferência do total da OS (17/12/2026): sinal + parcelas do saldo têm de somar o total.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { osIds: [args.service_order_id] });
       const { data, error } = await admin.rpc("register_deposit_and_convert", {
         p_service_order_id: args.service_order_id,
         p_amount: args.amount,
@@ -598,7 +603,7 @@ export const financialTools: ToolDef[] = [
         p_create_collections: true,
       });
       if (error) return { error: error.message };
-      return { ok: true, result: data, saldo: descreverSaldo(saldo.parcelas) };
+      return await anexarConferenciaDoTotal(ctx, conferencia, { ok: true, result: data, saldo: descreverSaldo(saldo.parcelas) });
     },
   },
   {
@@ -632,7 +637,11 @@ export const financialTools: ToolDef[] = [
         "client_id", "service_order_id", "category", "description", "issue_date", "due_date", "amount", "cost_center_id", "notes",
       ]);
       if ("error" in r) return r;
-      return await corrigirPeloBanco(ctx, "receivable", String(args.receivable_id), r.campos, args.motivo);
+      // Conferência do total da OS (17/12/2026, caso Sérgio: 1.200 → 800 sem a conta dos 400). A OS de antes (pela conta)
+      // e a nova, se a conta mudou de OS. Só avisa.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { receivableIds: [args.receivable_id], osIds: [args.service_order_id] });
+      const feito = await corrigirPeloBanco(ctx, "receivable", String(args.receivable_id), r.campos, args.motivo);
+      return await anexarConferenciaDoTotal(ctx, conferencia, feito);
     },
   },
   {
