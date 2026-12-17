@@ -14,6 +14,7 @@ import { blockTechnician, NON_TECHNICIAN_ROLES, type ToolCtx, type ToolDef } fro
 // função que financeiro-comum.ts reexporta como mascararCpfNoTexto): financeiro-comum importa caixa.ts, e este arquivo
 // é importado por quase todas as tools do financeiro — sem ciclo de import.
 import { nomeSemCpf as mascararCpfNoTexto } from "../../banking/contraparte.ts";
+import { anexarConferenciaDoTotal, prepararConferenciaDoTotal } from "./total-da-os.ts";
 
 export type TipoDeLancamento = "payable" | "receivable";
 
@@ -308,9 +309,11 @@ export const lancamentoTools: ToolDef[] = [
       if (typeof args.receivable_id !== "string" || !args.receivable_id) {
         return { error: "Informe a conta a receber (receivable_id, de buscar_lancamentos)." };
       }
-      return await chamar(ctx, "ajustar_ao_valor_do_banco", {
+      // O valor da conta muda para o do banco: conferência do total da OS (17/12/2026), só avisa.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { receivableIds: [args.receivable_id] });
+      return await anexarConferenciaDoTotal(ctx, conferencia, await chamar(ctx, "ajustar_ao_valor_do_banco", {
         p_tipo: "receivable", p_id: args.receivable_id, p_motivo: typeof args.motivo === "string" ? args.motivo : null,
-      });
+      }));
     },
   },
 
@@ -361,11 +364,16 @@ export const lancamentoTools: ToolDef[] = [
           return { error: "Cada item precisa de receivable_id e valor maior que zero, ou de pagamento_id." };
         }
       }
-      return await chamar(ctx, "aplicar_entrada_em_contas", {
+      // A aplicação pode mudar o valor da conta (acréscimo até R$ 10, quitar com desconto): conferência do total da OS
+      // (17/12/2026), só avisa.
+      const conferencia = await prepararConferenciaDoTotal(ctx, {
+        receivableIds: aplicacoes.map((a) => a.receivable_id), paymentIds: aplicacoes.map((a) => a.pagamento_id),
+      });
+      return await anexarConferenciaDoTotal(ctx, conferencia, await chamar(ctx, "aplicar_entrada_em_contas", {
         p_transacao: args.bank_transaction_id,
         p_aplicacoes: aplicacoes,
         p_motivo: typeof args.motivo === "string" ? args.motivo : null,
-      });
+      }));
     },
   },
 
@@ -389,9 +397,11 @@ export const lancamentoTools: ToolDef[] = [
       if (typeof args.payment_id !== "string" || !args.payment_id) {
         return { error: "Informe o pagamento (payment_id, de get_os_receivables)." };
       }
-      return await chamar(ctx, "desfazer_aplicacao", {
+      // Desfazer volta o acréscimo ou o desconto da aplicação (o valor da conta muda): conferência do total da OS, só avisa.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { paymentIds: [args.payment_id] });
+      return await anexarConferenciaDoTotal(ctx, conferencia, await chamar(ctx, "desfazer_aplicacao", {
         p_pagamento: args.payment_id, p_motivo: typeof args.motivo === "string" ? args.motivo : null,
-      });
+      }));
     },
   },
 
@@ -418,7 +428,13 @@ export const lancamentoTools: ToolDef[] = [
       if (typeof args.motivo !== "string" || args.motivo.trim().length < 3) {
         return { error: "Pergunte à pessoa por que o lançamento deve ser cancelado." };
       }
-      return await chamar(ctx, "cancelar_lancamento", { p_tipo: alvo.tipo, p_id: alvo.id, p_motivo: args.motivo.trim() });
+      if (alvo.tipo === "payable") {
+        return await chamar(ctx, "cancelar_lancamento", { p_tipo: alvo.tipo, p_id: alvo.id, p_motivo: args.motivo.trim() });
+      }
+      // Conta a receber cancelada sai da soma da OS: conferência do total (17/12/2026), só avisa.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { receivableIds: [alvo.id] });
+      return await anexarConferenciaDoTotal(ctx, conferencia,
+        await chamar(ctx, "cancelar_lancamento", { p_tipo: alvo.tipo, p_id: alvo.id, p_motivo: args.motivo.trim() }));
     },
   },
 

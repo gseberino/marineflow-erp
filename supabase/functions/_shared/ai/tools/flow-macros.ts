@@ -3,6 +3,7 @@ import { ESQUEMA_DA_FORMA, formaDePagamento, validarForma } from "./forma-de-pag
 import { horariosDeBrasilia } from "../fuso.ts";
 import { sendWhatsapp } from "./whatsapp.ts";
 import { descreverSaldo, parcelasDoSaldo } from "./saldo-do-sinal.ts";
+import { anexarConferenciaDoTotal, prepararConferenciaDoTotal } from "./total-da-os.ts";
 import { registrarEnvioDaCobranca, SITUACOES_ABERTAS } from "./cobrancas.ts";
 // O lote de lembretes (25/11/2026): cada item passa pela conferência do lembrete individual (valor e vencimento da conta,
 // travas, retrato) e pelo mesmo portão e a mesma chave do dia.
@@ -254,6 +255,8 @@ export const flowMacroTools: ToolDef[] = [
       if ("error" in saldo) {
         return { ok: false, passos: [{ passo: "sinal+conversão", status: "✖", erro: saldo.error }], nota: "Nada foi feito." };
       }
+      // Conferência do total da OS (17/12/2026): sinal + parcelas do saldo têm de somar o total. Só avisa, no passo.
+      const conferencia = await prepararConferenciaDoTotal(ctx, { osIds: [args.service_order_id] });
       const { error: convErr } = await admin.rpc("register_deposit_and_convert", {
         p_service_order_id: args.service_order_id,
         p_amount: args.deposit_amount,
@@ -267,7 +270,7 @@ export const flowMacroTools: ToolDef[] = [
       if (convErr) {
         return { ok: false, passos: [{ passo: "sinal+conversão", status: "✖", erro: convErr.message }], nota: "Nada foi agendado — a conversão falhou." };
       }
-      passos.push({ passo: "sinal+conversão", status: "✔", saldo: descreverSaldo(saldo.parcelas) });
+      passos.push(await anexarConferenciaDoTotal(ctx, conferencia, { passo: "sinal+conversão", status: "✔", saldo: descreverSaldo(saldo.parcelas) }));
 
       // nº atual da OS (mesma linha; ganha novo número ao converter)
       // O status vem junto, lido DEPOIS da conversão: é dele que o passo 3 decide se a OS vira agendada.

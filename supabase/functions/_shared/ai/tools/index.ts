@@ -101,6 +101,8 @@ import { cancelarItemTools } from "./cancelar-item.ts";
 import { previsaoDeCaixaTools } from "./previsao-de-caixa.ts";
 // Agente do WhatsApp HBR em sombra, etapa 1 (15/12/2026): ler e avaliar os rascunhos (nada é enviado).
 import { agenteSombraTools } from "./agente-sombra.ts";
+// Chave Pix e dados bancários só quando pedidos (17/12/2026): saíram do prompt fixo.
+import { dadosParaReceberTools } from "./dados-para-receber.ts";
 
 export type { ToolDef, ToolCtx, RiskLevel, Role } from "./registry.ts";
 
@@ -199,6 +201,8 @@ export const allTools: ToolDef[] = [
   // previsão de caixa em sombra (09/12/2026)
   ...previsaoDeCaixaTools,
   ...agenteSombraTools,
+  // chave Pix e dados bancários só quando pedidos (17/12/2026)
+  ...dadosParaReceberTools,
 ].sort((a, b) => a.name.localeCompare(b.name));
 
 /**
