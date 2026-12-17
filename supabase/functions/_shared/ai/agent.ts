@@ -65,6 +65,8 @@ import { construirFerramentaExtra, NOME_DA_FERRAMENTA_EXTRA } from "./ferramenta
 // financeiro (07/10/2026): títulos e resumos das ferramentas novas (anotação, estorno, cobrança, favorecido).
 import { RESUMO_QUE_RESOLVE_DO_FINANCEIRO, resumirDoFinanceiro, TITULOS_DO_FINANCEIRO } from "./tools/resumos-do-financeiro.ts";
 import { resumirClienteConfirmado } from "./tools/finance-rules.ts";
+// Custo do anexo do fornecedor no e-mail (17/12/2026): o cartão de aprovar_proposta_de_custo.
+import { resumirAprovacaoDeCusto } from "./tools/custo-do-email.ts";
 import { nomeDaUnidade, TERMO_GERAL, TERMO_GERAL_PLURAL } from "../unidade.ts";
 // aprovação em lote, Fase 1 (29/10/2026): títulos e rótulos do cartão para tudo que pode virar "sim"; cadastro de serviço
 // com resumo próprio (recusa nome que já está no catálogo).
@@ -588,6 +590,8 @@ RESUMO_QUE_RESOLVE.add("ligar_regua_de_cobranca");
 // "Sim, é do X" (leva 8, revisão de 23/10/2026): entrada confirmada sem cliente sugerido, cliente fora do cadastro ou
 // leitura que falha — o resumo diz por quê numa linha "⚠️": é recusa, não pendência.
 RESUMO_QUE_RESOLVE.add("aprovar_propostas_de_lancamento");
+// custo do anexo do fornecedor (17/12/2026): proposta decidida, item sem produto ou sem preço, despesa sem OS — "⚠️": recusa.
+RESUMO_QUE_RESOLVE.add("aprovar_proposta_de_custo");
 // aprovação em lote (29/10/2026): serviço com o nome de um que já está no catálogo — o resumo diz desde quando, numa linha
 // "⚠️": é recusa, não pendência (o dono aprovaria um segundo "Realocação do banco de baterias").
 RESUMO_QUE_RESOLVE.add("create_service");
@@ -644,6 +648,9 @@ export async function buildPendingSummary(
   // valor) e, nas confirmadas, "cliente: <nome> (<motivo>)" — nunca uuid. Os outros argumentos (vínculo, categoria, OS…)
   // seguem no formato de sempre, abaixo. Id sem sugestão ou leitura que falha: uma linha "⚠️" (recusa). Sem
   // cliente_confirmado, o resumo genérico de sempre.
+  // custo do anexo do fornecedor (17/12/2026): os produtos pelo nome do CADASTRO, o custo de antes e o de depois e a despesa
+  // na OS; nunca a descrição do documento do fornecedor. Problema: uma linha "⚠️" (recusa).
+  if (toolName === "aprovar_proposta_de_custo") return await resumirAprovacaoDeCusto(admin, args);
   if (toolName === "aprovar_propostas_de_lancamento") {
     let r: string | null;
     try {

@@ -131,6 +131,11 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   "reclassificar_propostas_de_lancamento",
   "classificar_propostas_com_ia",
   "desfazer_propostas_ignoradas",
+  // — Custo do anexo do fornecedor no e-mail (17/12/2026, item 8): ler, aprovar (com o "sim") e recusar a proposta de
+  //   custo. Fora de PERFIL_ADMIN (teto de 113): o admin chega pela rede (a leitura roda direto; as escritas pedem o "sim"). —
+  "listar_propostas_de_custo",
+  "aprovar_proposta_de_custo",
+  "recusar_proposta_de_custo",
   "sugerir_regras_financeiras",
   "listar_regras_financeiras",
   "criar_regra_financeira",
