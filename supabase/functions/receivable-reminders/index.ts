@@ -48,6 +48,8 @@ import { portaoDasConfiguracoes, registrarNoPortao } from "../_shared/uma-voz/re
 import { pedirSimAoDono, proporLembretesDePromessa, proporLembretesDeVencimento, proporLembretesDoSinal } from "./propor.ts";
 // Confirmação pela origem (seguimento de 081e31dd): com a chave ligada o dono aprova o lembrete só com o *sim*.
 import { confirmacaoPelaOrigemLigada } from "../_shared/ai/confirmacao-pela-origem.ts";
+// Vigia das rotinas (17/12/2026): a régua e a rodada dos lembretes dizem como foram (nunca lança, não muda a resposta).
+import { desfechoDaRegua, registrarRotina } from "../_shared/rotinas/registrar.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": ORIGEM_PADRAO,
@@ -98,6 +100,12 @@ servirComCors(async (req) => {
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  // Vigia das rotinas: a rodada dos lembretes que chegou ao fim (o ?dry=1 não conta). Desligado, fora do dia útil e fora
+  // da janela não registram nada (não é execução).
+  const concluiu = async (b: Record<string, unknown>, ok = true, detalhe: string | null = null) => {
+    await registrarRotina(admin, "receivable-reminders", { ok, detalhe });
+    return jr(b);
+  };
   try {
     const { data: linhas, error: eS } = await admin.from("app_settings").select("key, value");
     if (eS) throw new Error(`Falha ao ler as configurações: ${eS.message}`);
@@ -133,6 +141,7 @@ servirComCors(async (req) => {
       if (erros.length && !dry) {
         await logEdgeError(admin, { context: "receivable-reminders", action: "regua_cobranca", message: `régua de cobrança: ${erros.join(" | ")}`.slice(0, 1000), details: {} });
       }
+      if (!dry) await registrarRotina(admin, "regua-cobranca", desfechoDaRegua(regua));
     }
     const reguaResumo = resumoDaRegua(regua, dry);
     // As rodadas das 9h, 13h e 17h: só a régua.
@@ -166,7 +175,7 @@ servirComCors(async (req) => {
     // A promessa primeiro (é de hoje ou de amanhã), depois o sinal; o vencimento tem a janela de N dias.
     const todas = [...promessas.propostas, ...sinais.propostas, ...rodada.propostas];
     if (!todas.length) {
-      return jr({
+      return concluiu({
         ok: true, regua: reguaResumo, propostas: 0, pulados: rodada.pulados.length, ja_pedidas: rodada.jaPedidas, nasceram_no_dia: rodada.nasceramNoDia,
         promessas_puladas: promessas.pulados.length, promessas_ja_pedidas: promessas.jaPedidas,
         sinais_pulados: sinais.pulados.length, sinais_ja_pedidos: sinais.jaPedidas,
@@ -174,7 +183,10 @@ servirComCors(async (req) => {
     }
 
     // Quem aprova: o dono (lerDono, lido antes da régua).
-    if (!dono) return jr({ ok: true, regua: reguaResumo, sem_dono: true, propostas: todas.length });
+    if (!dono) {
+      return concluiu({ ok: true, regua: reguaResumo, sem_dono: true, propostas: todas.length }, false,
+        `${todas.length} lembrete(s) sem dono habilitado no WhatsApp para aprovar`);
+    }
 
     const sessao = await resolveOrCreateWhatsAppSession(admin, dono.phone, dono.id);
     const { data: s } = await admin.from("ai_operator_sessions").select("metadata").eq("id", sessao).maybeSingle();
@@ -183,7 +195,7 @@ servirComCors(async (req) => {
     const conversaLigada = conversaDosComprovantesLigada(settings);
     const ocupado = await donoOcupadoParaPerguntar(admin, { phone: dono.phone, metadata, ligada: conversaLigada, agora });
     if (ocupado.ocupado) {
-      return jr({ ok: true, regua: reguaResumo, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
+      return concluiu({ ok: true, regua: reguaResumo, adiado_por_pergunta: true, por: ocupado.por, propostas: todas.length, pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length });
     }
 
     const ids = await pedirSimAoDono(admin, dono, sessao, metadata, todas, {
@@ -194,13 +206,17 @@ servirComCors(async (req) => {
       avisoDosLembretesDeVencimento(hoje, agora, ids.length, promessas.propostas.length || sinais.propostas.length
         ? `Lembretes a clientes para aprovar: ${ids.length}.`
         : `Lembretes antes do vencimento para aprovar: ${ids.length}.`), agora);
-    return jr({
+    return concluiu({
       ok: true, regua: reguaResumo, propostas: ids.length, promessas: promessas.propostas.length, sinais: sinais.propostas.length,
       pulados: rodada.pulados.length + promessas.pulados.length + sinais.pulados.length,
       ja_pedidas: rodada.jaPedidas,
     });
   } catch (e) {
     console.error("[receivable-reminders] erro", e);
+    if (!dry) {
+      await registrarRotina(admin, soRegua ? "regua-cobranca" : "receivable-reminders",
+        { ok: false, detalhe: String((e as Error)?.message ?? e) });
+    }
     return jr({ error: String((e as Error)?.message ?? e) }, 500);
   }
 });

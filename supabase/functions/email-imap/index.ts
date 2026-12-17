@@ -77,6 +77,7 @@ import {
 } from "../_shared/uma-voz/registrar.ts";
 import type { Dono } from "../_shared/whatsapp/dono.ts";
 import { registrarFalhaDeRotina } from "../_shared/ai/falhas-do-assistente.ts";
+import { desfechoDaLeitura, desfechoDaTriagem, registrarRotina } from "../_shared/rotinas/registrar.ts";
 import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
 
 const corsHeaders = {
@@ -230,6 +231,8 @@ async function avisarUrgente(
 interface RodadaDoAviso {
   jaAvisados: number;
   golpesDaRegraHoje: number | null;
+  /** (17/12/2026) A classe do erro de cada e-mail que ficou sem triagem nesta rodada: o desfecho para o vigia das rotinas. */
+  falhasDaTriagem: string[];
   portao: PortaoDaRodada;
   dono: Dono | null;
 }
@@ -264,6 +267,8 @@ async function gravarTriagem(
   if (p.soSeEsperando) gravar = gravar.is("triaged_at", null);
   const { data: gravado, error: gErr } = await gravar.select("id");
   if (p.soSeEsperando && (gErr || !(gravado ?? []).length)) return;
+  // (17/12/2026) conta para o vigia das rotinas só o que esta rodada gravou (a resposta que outra rodada já aplicou, não)
+  if (t.falha && !p.provisoria) rodada.falhasDaTriagem.push(t.falha);
   if (p.provisoria) {
     r.no_pc = Number(r.no_pc ?? 0) + 1;
     return;
@@ -383,7 +388,10 @@ servirComCors(async (req) => {
     // Mais antiga primeiro (12/11/2026): a caixa nova (Gmail hbr.boats@) lê o histórico por último, sem
     // tirar o tempo da rodada das caixas que já estão em dia.
     .order("created_at", { ascending: true });
-  if (cErr) return jr({ error: `não li as caixas: ${cErr.message}` }, 500);
+  if (cErr) {
+    if (!diagnostico) await registrarRotina(admin, "email-imap", { ok: false, detalhe: `não li as caixas: ${cErr.message}` });
+    return jr({ error: `não li as caixas: ${cErr.message}` }, 500);
+  }
 
   const { data: regras } = await admin.from("email_sender_rules").select("pattern, action");
   const { data: cfgCnpj } = await admin.from("app_settings").select("value").eq("key", "cnpj").maybeSingle();
@@ -411,6 +419,7 @@ servirComCors(async (req) => {
     jaAvisados: diagnostico ? 0 : await avisadosHoje(admin),
     // (Revisão, 24/11/2026) a cota própria do alerta de golpe da regra fixa: só é lida quando a regra casa
     golpesDaRegraHoje: null,
+    falhasDaTriagem: [],
     portao,
     // (20/10/2026, P4.5) o dono só é lido com a voz ligada de verdade (sombra/desligada: nada a mais)
     dono: portao.modo === "ligado" ? await lerDonoDaVoz(admin) : null,
@@ -565,6 +574,16 @@ servirComCors(async (req) => {
     } catch (e) {
       pc = { erro: String((e as Error)?.message ?? e).slice(0, 300) };
     }
+  }
+
+  // (17/12/2026) Vigia das rotinas: a leitura das caixas e a triagem dizem como foi a rodada (nunca lança; o que a
+  // rodada fez não muda). A triagem que falha em todo e-mail aparece aqui mesmo com a função respondendo 200.
+  if (!diagnostico) {
+    await registrarRotina(admin, "email-imap", desfechoDaLeitura(resultados));
+    const triados = resultados.reduce((s, x) => s + Number(x.triados ?? 0), 0) + Number(pc?.triados ?? 0);
+    await registrarRotina(admin, "triagem-email",
+      desfechoDaTriagem({ falhas: rodada.falhasDaTriagem, triados, erroDoPc: pc?.erro }),
+      { triados, sem_triagem: rodada.falhasDaTriagem.length, no_pc: Number(pc?.ainda_no_pc ?? 0) });
   }
 
   const comErro = resultados.filter((x) => x.erro);
