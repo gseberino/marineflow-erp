@@ -118,6 +118,9 @@ export const PERFIL_OPERACAO: ReadonlySet<string> = new Set([
   "resultado_do_periodo",
   "get_top_clients",
   "listar_categorias_financeiras",
+  // 17/12/2026: a chave Pix e os dados do banco saíram do prompt fixo; o modelo lê quando o dono pede. Leitura (consultar_):
+  // no admin enxuto (teto de PERFIL_ADMIN) chega pela ferramenta_extra e roda direto.
+  "consultar_dados_para_receber",
 
   // — Extrato, conciliação e propostas de lançamento —
   "sugerir_conciliacao",

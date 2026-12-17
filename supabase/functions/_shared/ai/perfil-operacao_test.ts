@@ -105,6 +105,8 @@ ACRESCENTADAS.push("cobrar_juntas");
 ACRESCENTADAS.push("saida_da_equipe");
 // item cancelado, F5 (04/12/2026, PLANO D9-a): o cliente recusou o item → fica riscado (cancelar_item_do_orcamento, com o "sim").
 ACRESCENTADAS.push("cancelar_item_do_orcamento");
+// 17/12/2026: a chave Pix e os dados do banco saíram do prompt fixo; o modelo lê quando o dono pede.
+ACRESCENTADAS.push("consultar_dados_para_receber");
 // 06/10/2026: levantamento e roteiro de execução — escondidos da tela em 05/10 (chave
 // roteiro_execucao_visivel); o prompt deixou de ensinar as duas seções.
 const REMOVIDAS = ["registrar_jornada", "fechar_jornada", "minhas_horas", "apurar_pagamento",
