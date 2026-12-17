@@ -69,3 +69,69 @@ Cada item registra: o que mudou, testes e commit.
 **Publicação dos itens 2, 4 e 5:** testes verdes na árvore de deploy (`c28732d4` = erp-mcp no ar + este branch;
 2389 ok, 0 falhas; `deno check` ok). O deploy pelo CLI pediu confirmação e não foi feito daqui: fica pendente da
 autorização do dono.
+
+---
+
+## Item 3 — Avisar quando uma rotina falhar 2 vezes seguidas
+
+- O que mudou: migration `20270318100000_vigia_rotinas.sql` (diário `rotinas_execucoes` + `rotina_registrar(nome, ok,
+  detalhe)`, só service_role, limpa URL/e-mail/token do erro; `rotinas_vigiadas`; `rotinas_episodios`; `vigia_rotinas()`
+  no pg_cron a cada 10 min). Olha o histórico do cron, o diário e a rotina que parou de dar notícia (email-imap 40 min,
+  banking-sync 26 h). Abre episódio na 2ª falha seguida e avisa uma vez pelo portão (`aviso_registrar`): acorda se é
+  rotina de dinheiro/fila, senão guarda para a mensagem fixa. Rajada de `job startup timeout` em vários jobs = um aviso
+  só do agendador, e só se durar 20 min. Volta ao normal fecha o episódio ("voltou" guardado; falha curta e ainda
+  guardada some calada). Chave `vigia_rotinas` nasce 'sombra' (só grava episódios). Registram o resultado: email-imap
+  (leitura e triagem), banking-sync (rodada do cron), receivable-reminders (lembretes e régua).
+  `net._http_response` ficou de fora: não guarda URL nem job.
+- Testes: SQL 24/24 num Postgres 17 local (uma falha não avisa; duas avisam uma vez; rajada curta calada, longa um aviso
+  do agendador; volta ao normal; reabre em 6 h; reaplicação limpa); deno 9/9 em `_shared/rotinas`, 37/37
+  email-imap+banking-sync, 19/19 receivable-reminders; `deno check` ok.
+- Commit: `f5b2e288` (branch `session/rotina-falhou`). Migration NÃO aplicada (o CLI pede confirmação humana).
+
+## Item 6 — 59 casos reais antes de publicar o ai-agent
+
+- O que mudou: `_shared/ai/casos-reais/` com 59 casos anonimizados tirados das conversas reais (orçamento, cobrança,
+  financeiro, mensagens, agenda, ambiguidade, fora do escopo; incidentes Carlson, Darlan, 800+400, "me mostra antes").
+  Camada determinística (roda no `test:edge`): rota da mensagem, ferramentas à vista no perfil admin_enxuto,
+  confirmação pela origem, e os incidentes no banco falso. Camada ao vivo opcional (`scripts/casos-reais/ao-vivo.ts`,
+  pelo Claude do PC, sem `--vai` só mostra o plano). Portão `scripts/publicar-ai-agent.mjs`: branch em dia com
+  origin/main → casos reais → deno test de `_shared/ai` e `ai-agent` → deno check → deploy (sem `--yes`: a pessoa
+  confirma) → confere a versão; `--ensaio` faz tudo menos o deploy.
+- Testes: 65 ok (59 casos + 6 de apoio); desligando de propósito a confirmação pela origem, ~30 casos falham (pegam a
+  regressão). Portão em `--ensaio`: tudo verde. Depois de integrar o item 2, o caso Darlan foi ajustado ao formato novo
+  (`pessoas`, achado "parte do nome") — mesmo comportamento esperado.
+- Commits: `bfe5b0ae`, `13e27a51` (branch `session/casos-reais`) e o ajuste do caso Darlan neste branch.
+
+## Item 7 — Foto e PDF chegando ao modelo; nova tentativa na transcrição de áudio
+
+- O que mudou: o Claude do PC não recebe imagem pela fila (prompt só texto); o leitor de documentos do PC (local-doc:
+  texto de PDF, OCR, XML) serve. Foto/PDF do dono: leitura prévia no PC e o texto entra no turno como
+  "📎 CONTEÚDO DO ARQUIVO" (informação, nunca ordem; CPF mascarado; conta como texto de fora); sem leitura,
+  "📎 ARQUIVO NÃO LIDO" com o motivo. Foto/PDF de terceiros: `whatsapp-read-media` saiu da OpenRouter para o leitor do
+  PC, com rótulo TEXTO DE FORA. Atrás da chave `app_settings.midia_ao_modelo` (ausente = desligada). Áudio: até 3
+  tentativas na Groq dentro da chamada (429/5xx/tempo/vazio), depois marcado em `raw_payload.mf_transcricao` com teto de
+  5 e desistência em erro permanente; a repescagem não repete o que desistiu; nunca grava duas vezes; o turno recebe
+  "🎤 ÁUDIO NÃO TRANSCRITO" quando falha. Prompt: 3 linhas no bloco CANAL: WHATSAPP.
+- Medição: 90 dias, 1.259 áudios, nenhum sem transcrição (a repescagem diária dava conta); 30 dias: 156 fotos e 48
+  documentos de clientes/fornecedores, 134 fotos sem leitura.
+- Falta no gateway do PC (não alterado): para o modelo "ver" foto sem texto, o perfil erp_agent teria de aceitar anexos.
+- Testes: +25 em `_shared/ai`; 112 ok nas 5 funções tocadas; `deno check` ok.
+- Commit: `efcba785` (branch `session/midia-ao-modelo`).
+
+## Item 9 — Memória: resumo por cliente; correções viram notas para aprovação
+
+- O que mudou: resumo por cliente feito só das notas aprovadas (do cliente e dos barcos dele) pelo Claude do PC (fila,
+  json_schema, 6 h, sem reserva), aplicado por quem lê; PC fora → fica o anterior com as notas novas junto; nota
+  recusada/apagada derruba o resumo até refazer; linha com telefone/valor/e-mail/CPF/OS sai. Aparece no
+  `get_client_360` e no contexto do painel com o cliente aberto (admin/financeiro/vendedor). `remember_about_entity`
+  ganhou `origem` (correcao_do_dono, dito_pelo_dono, texto_de_terceiro, observacao) e `o_que_eu_disse`; a correção fica
+  em `ai_correction_patterns` e a nota nasce pendente. Aprovar várias de uma vez: `listar_notas_para_aprovar` e
+  `revisar_notas` (número estável #N; aprovar pede o "sim"); linha "🧠 N notas…" na manhã. Migration
+  `20270318300000_memoria_resumo_por_cliente.sql` (coluna `numero`, tabela `ai_client_summaries`, chave
+  `memoria_cliente`='sombra'). Com 'off' o prompt sai igual byte a byte.
+- Testes: +25 (`memoria/memoria-do-cliente_test.ts`); ai-daily-briefing 414 ok; `deno check` ok.
+- Commit: `fa34b85a` (branch `session/memoria-cliente`). Migration NÃO aplicada (o CLI pede confirmação humana).
+
+**Integração (itens 2–7 e 9 neste branch):** suíte de `_shared`, ai-agent, erp-mcp, ai-daily-briefing, email-imap,
+banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-audio e whatsapp-repescar-audios:
+4947 ok, 0 falhas; `deno check` limpo nas 9 funções.
