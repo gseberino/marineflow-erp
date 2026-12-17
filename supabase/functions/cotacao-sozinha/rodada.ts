@@ -24,7 +24,7 @@ import {
   textoDaProntaParaFechar, textoLegivel, type TotalDoFornecedor,
 } from "../_shared/compras/cotacao-sozinha.ts";
 import {
-  type Candidato, COBRANCAS_MAXIMAS_DO_COMPRADOR, compraDecidida, type FornecedorDoJuizo, horaDeCobrar, type Juizo,
+  type Candidato, COBRANCAS_MAXIMAS_DO_COMPRADOR, comNomes, compraDecidida, type FornecedorDoJuizo, horaDeCobrar, type Juizo,
   juizoConferido, juizoDoBanco, juizoParaOBanco, linhaDoPedidoDeJuizo, NOVA_TENTATIVA_DO_JUIZO_MS, quemCobrar,
   TENTATIVAS_DO_JUIZO, TEXTO_NEUTRO, textoDaCobranca, textoDaCompraDecidida, textoDaCompraIncerta, textoDasCobrancas,
   textoDoPagamento, textoDoQuePrecisaDoDono,
@@ -473,7 +473,7 @@ interface JuizoNoBanco {
   base: string;
   situacao: string;
   criado_em: string;
-  refs: Array<{ supplier_id: string; ultima_recebida_id: string | null }>;
+  refs: Array<{ ref?: string; supplier_id: string; ultima_recebida_id: string | null }>;
   juizo: Juizo | null;
 }
 
@@ -644,6 +644,8 @@ async function avisosDoJuizo(
     const assunto = assuntoDaCotacao(e.q.itens);
     const nome = (sid: string) => nomeDoFornecedor(ctx.fornecedores.get(sid) ?? null);
     const ultima = (sid: string) => e.j!.refs.find((x) => x.supplier_id === sid)?.ultima_recebida_id ?? "-";
+    const nomes = new Map(e.j.refs.filter((x) => x.ref).map((x) => [x.ref as string, nome(x.supplier_id)]));
+    const legivel = (t: string) => comNomes(t, nomes);
     if (e.q.status === "open" && compraDecidida(jz)) {
       const n = await avisar(admin, r, modo, sMap, {
         aviso: {
@@ -659,7 +661,7 @@ async function avisosDoJuizo(
       await avisar(admin, r, modo, sMap, {
         aviso: {
           fonte: "cotacao_incerta", chave: `cotacao_incerta:${qid}`, assunto: `cotacao:${e.q.codigo}`, destino: "proxima_fixa",
-          texto: textoDaCompraIncerta(e.q.codigo, assunto, jz.motivo), dados: { cotacao: e.q.codigo, quote_request_id: qid },
+          texto: textoDaCompraIncerta(e.q.codigo, assunto, legivel(jz.motivo)), dados: { cotacao: e.q.codigo, quote_request_id: qid },
         },
         refId: qid, source: "aviso_cotacao",
       }, agora);
@@ -674,13 +676,13 @@ async function avisosDoJuizo(
         await avisar(admin, r, modo, sMap, {
           aviso: {
             fonte: "cotacao_pagamento", chave: `cotacao_pagar:${qid}:${sid}:${ultima(sid)}`, assunto: `cotacao:${sid}`, destino: "acorde",
-            texto: textoDoPagamento(nome(sid), e.q.codigo, f.motivo_do_dono), dados: { cotacao: e.q.codigo, supplier_id: sid },
+            texto: textoDoPagamento(nome(sid), e.q.codigo, legivel(f.motivo_do_dono)), dados: { cotacao: e.q.codigo, supplier_id: sid },
           },
           refId: qid, source: "aviso_cotacao", supplierId: sid,
         }, agora);
         continue;
       }
-      linhas.push(`${nome(sid)}: ${f.motivo_do_dono}`);
+      linhas.push(`${nome(sid)}: ${legivel(f.motivo_do_dono)}`);
       marcas.push(`${sid}:${ultima(sid)}`);
     }
     if (e.q.status === "open" && !e.decidida) {

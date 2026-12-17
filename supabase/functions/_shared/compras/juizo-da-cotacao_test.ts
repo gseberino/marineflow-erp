@@ -268,10 +268,10 @@ Deno.test("rodada: o que só o dono decide vai numa mensagem por cotação (com 
 Deno.test("rodada: incerto dito pela IA vai na próxima fixa uma vez; incerto por trecho inventado não avisa", async () => {
   const b = bancoFalso(tabelas("ligado"), RPC);
   await rodada(b.db, Date.parse("2026-12-17T14:00:00Z"));
-  juizoDoPc(b, { ...COMPRADA_COM_ATRIUM, compra: { situacao: "incerto", fornecedor: null, prova: "nenhuma", trecho: null, motivo: "aprovou a Atrium e também pediu à Setprint." } });
+  juizoDoPc(b, { ...COMPRADA_COM_ATRIUM, compra: { situacao: "incerto", fornecedor: null, prova: "nenhuma", trecho: null, motivo: "aprovou a F1 e também pediu à F3." } });
   await rodada(b.db, Date.parse("2026-12-17T14:10:00Z"));
   const aoDono = b.fila().filter((f) => f.phone_normalized === DONO).map((f) => String(f.message));
   assertEquals(aoDono.length, 1, JSON.stringify(aoDono));
-  assertStringIncludes(aoDono[0], "não está claro como ficou a compra — aprovou a Atrium e também pediu à Setprint.");
+  assertStringIncludes(aoDono[0], "não está claro como ficou a compra — aprovou a Atrium Laser e também pediu à Setprint.");
   assertEquals(b.fila().filter((f) => f.phone_normalized !== DONO).length, 0);
 });

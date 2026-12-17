@@ -386,3 +386,8 @@ export function juizoDoBanco(v: unknown): Juizo | null {
     fornecedores: new Map(fs.filter((f) => f && typeof f.supplier_id === "string").map((f) => [f.supplier_id, f])),
   };
 }
+
+/** Troca as referências F1, F2… do juízo pelos nomes dos fornecedores (o dono não sabe quem é "F1"). */
+export function comNomes(texto: string, nomes: Map<string, string>): string {
+  return texto.replace(/\bF\d+\b/g, (ref) => nomes.get(ref) ?? ref);
+}
