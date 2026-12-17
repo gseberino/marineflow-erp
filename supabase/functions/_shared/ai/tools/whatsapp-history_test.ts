@@ -331,3 +331,19 @@ Deno.test("ninguém no cadastro nem nas conversas: diz que procurou nos dois e p
   }) as any);
   assertStringIncludes(r.error, "nem nas conversas do WhatsApp da HBR");
 });
+
+Deno.test("item 7: foto/PDF não lido de terceiro vem com o message_id e a nota de como ler (como texto de fora)", async () => {
+  const r: any = await tool.execute({ phone: "5547999159654" }, ctxAdmin({
+    whatsapp_messages: [
+      { ...msg("inbound", "2026-12-17T13:01:00Z", "orcamento.pdf", "document"), id: "m-pdf" },
+      { ...msg("inbound", "2026-12-17T13:00:00Z", "[image]", "image"), id: "m-foto" },
+      { ...msg("inbound", "2026-12-17T12:59:00Z", "Bom dia"), id: "m-texto" },
+    ],
+    clients: [], suppliers: [], app_users: [],
+  }) as any);
+  assertEquals(r.mensagens.map((m: any) => m.message_id ?? null), [null, "m-foto", "m-pdf"]);
+  assertEquals(r.mensagens[2].texto, "📎 arquivo (não lido): orcamento.pdf");
+  assertStringIncludes(r.nota, "2 foto(s)/arquivo(s)");
+  assertStringIncludes(r.nota, "read_supplier_media(message_id)");
+  assert(r.aviso_seguranca);
+});

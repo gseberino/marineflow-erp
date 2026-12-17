@@ -36,7 +36,7 @@ function jr(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
 
-import { DIAS_DA_JANELA as DIAS, TETO_POR_EXECUCAO as TETO, aindaMudo, repescar, temMidiaPedivel } from "./logica.ts";
+import { DIAS_DA_JANELA as DIAS, TETO_POR_EXECUCAO as TETO, aindaMudo, aindaNaFila, repescar, temMidiaPedivel } from "./logica.ts";
 
 servirComCors(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -64,9 +64,12 @@ servirComCors(async (req) => {
     if (error) return jr({ ok: false, error: error.message }, 500);
 
     // Sem a key no payload não há o que pedir ao Evolution — pular evita uma ida inútil.
+    // Item 7 (17/12/2026): o que a transcrição abandonou (teto) ou está transcrevendo agora fica de fora.
+    const agora = Date.now();
     const alvos = ((data as any[]) || [])
       .filter((m) => aindaMudo(m?.body))
       .filter(temMidiaPedivel)
+      .filter((m) => aindaNaFila(m, agora))
       .slice(0, TETO);
     if (alvos.length === 0) return jr({ ok: true, candidatos: 0, transcritos: 0, nota: "nada pendente na janela" });
 

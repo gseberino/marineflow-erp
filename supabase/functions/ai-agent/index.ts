@@ -122,6 +122,7 @@ import {
   dispensaPinDoDono, pedidoDoDonoNoPainel, pedidoDoDonoNoWhatsApp, type PedidoDoDono, textoSemPinParaODono,
 } from "../_shared/ai/confirmacao-pela-origem.ts";
 import { MARCA_DO_VIGIA } from "../_shared/ai/texto-de-fora.ts";
+import { textoDoTurnoComMidia } from "../_shared/ai/midia/ler-midia.ts";
 import {
   camadaDaAgenda,
   executarComandoDaAgenda,
@@ -1018,8 +1019,13 @@ async function tratarMensagemDoWhatsApp(entrada: {
     return jr({ ok: true, atalho: pedidoDePdf.destino === "impressora" ? "impressao" : "pdf" });
   }
 
+  // Item 7 (17/12/2026): a foto/o PDF da mensagem chega ao modelo como texto lido no PC, num bloco marcado abaixo da
+  // legenda (que continua sendo o pedido); sem leitura, o bloco diz que o arquivo não foi lido. Áudio sem transcrição
+  // vira aviso. Mensagem de texto: nada muda. Chave: app_settings.midia_ao_modelo (_shared/ai/midia/ler-midia.ts).
+  const textoDoTurno = await textoDoTurnoComMidia(admin, { mensagemId: messageId, texto: effectiveText, settings, pedidoPor: appUser.id });
+
   return await turnoDoModeloNoWhatsApp({
-    admin, sessionId, phoneNormalized, appUser, settings, toolCtx, metadata, effectiveText, permitirMax: true,
+    admin, sessionId, phoneNormalized, appUser, settings, toolCtx, metadata, effectiveText: textoDoTurno, permitirMax: true,
     doVigia: entrada.doVigia,
     mensagemId: messageId,
   });
