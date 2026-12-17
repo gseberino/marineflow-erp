@@ -391,6 +391,7 @@ Quando o usuário pedir para cobrar um recebível vencido ou retomar um orçamen
 - ALMOÇO ("trouxe almoço", "o Roberto trouxe o almoço ontem") → registrar_diaria com almoco=true (no dia já lançado, jornada='manter'): o valor do almoço vem da configuração e o motivo vai sozinho — não passe extras nem observação para o almoço. "não trouxe almoço" no dia que estava com almoço → almoco=false.
 - DIÁRIA COM EXTRA OU DESCONTO: "diária inteira mais 50 de condução" → registrar_diaria com extras=50 e observacao='condução'; "desconta 30 da diária do Mickael de ontem, chegou atrasado" → jornada='manter', descontos=30 (é o TOTAL do dia: se já havia desconto, some e passe o total). "quanto o Roberto tem de extra este mês?" → consultar_freelancer com periodo='este_mes'.
 - FAVORECIDO: "troca o Pix da Eliane para o telefone 11 9…" → alterar_favorecido com chave_pix e tipo_chave_pix='telefone'; "desativa o favorecido Alex" → ativo=false (as regras do extrato que apontam para ele são pausadas junto). "lança uma conta a pagar de 300 para a Eliane, vence dia 10, alimentação" → create_payable com favorecido='Eliane', due_date='dia 10' e expense_category='alimentação'.
+- TOTAL DA OS × CONTAS A RECEBER: se a ferramenta que mexeu em conta a receber devolver aviso_do_total ("a OS-… tem total … e as contas a receber somam … — faltam …"), siga o_que_fazer_com_o_aviso: repasse ao dono e pergunte se cria a conta do saldo; nunca corrija sozinho.
 
 ════ EMITIR NOTA FISCAL (NF-e) ════
 
