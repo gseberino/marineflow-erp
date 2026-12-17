@@ -220,3 +220,58 @@ Deno.test("rodada seca: nada sai para ninguém, nada é gravado em cotação; o 
   assert(diario.some(([t, s]) => t === "nao_cobra" && s === "s-b"), JSON.stringify(diario));
   assert((b.tabelas.cotacao_acoes ?? []).every((a) => String(a.chave).startsWith("seco:") && a.modo === "seco"));
 });
+
+Deno.test("rodada: o que só o dono decide vai numa mensagem por cotação (com o orçamento em PDF sem preço); pagamento acorda à parte", async () => {
+  const conversas = [
+    msg("a0", FA, "outbound", "Olá! Preciso de orçamento da placa em acrílico preto (COT-00006)", "2026-12-15T18:11:00Z"),
+    msg("a1", FA, "inbound", "Só tenho em 4 mm, serve?", "2026-12-16T10:00:00Z"),
+    msg("b0", FB, "outbound", "Olá! Preciso de orçamento da placa em acrílico preto (COT-00006)", "2026-12-15T18:11:00Z"),
+    msg("b1", FB, "inbound", "orcamento_placa.pdf", "2026-12-16T11:00:00Z", "document"),
+    msg("c0", FC, "outbound", "Olá! Preciso de orçamento da placa em acrílico preto (COT-00006)", "2026-12-15T18:12:00Z"),
+    msg("c1", FC, "inbound", "Fica R$80. Pode mandar o pix na chave 47999", "2026-12-16T12:00:00Z"),
+  ];
+  const rpc = (nome: string) =>
+    nome === "cotacoes_em_aberto"
+      ? [
+        { cotacao: "COT-00006", quote_request_id: "q6", supplier_id: "s-b", fornecedor: "Allaser", fone: FB, situacao: "sem_preco", pedido_em: "2026-12-15T18:11:00Z", parado_desde: "2026-12-16T11:00:00Z" },
+      ]
+      : null;
+  const b = bancoFalso(tabelas("ligado", conversas), rpc);
+  let r = await rodada(b.db, Date.parse("2026-12-17T14:00:00Z"));
+  // Sem o juízo, o PDF não acorda ninguém (pode ser cotação já fechada).
+  assertEquals(b.fila().length, 0, JSON.stringify(r));
+  const sem = { espera_ate: null, pergunta_sobre_pedido: false, trecho_pergunta: null };
+  juizoDoPc(b, {
+    compra: { situacao: "em_andamento", fornecedor: null, prova: "nenhuma", trecho: null, motivo: "comparando" },
+    fornecedores: [
+      { ref: "F1", pode_cobrar: false, motivo: "respondeu", ...sem, precisa_do_dono: true, motivo_do_dono: "só tem em 4 mm, pergunta se serve", pagamento: false },
+      { ref: "F2", pode_cobrar: false, motivo: "mandou PDF", ...sem, precisa_do_dono: false, motivo_do_dono: null, pagamento: false },
+      { ref: "F3", pode_cobrar: false, motivo: "respondeu", ...sem, precisa_do_dono: true, motivo_do_dono: "pede o pagamento de R$80 por pix", pagamento: true },
+    ],
+  });
+  r = await rodada(b.db, Date.parse("2026-12-17T14:10:00Z"));
+  const aoDono = b.fila().filter((f) => f.phone_normalized === DONO).map((f) => String(f.message));
+  assertEquals(aoDono.length, 2, JSON.stringify(aoDono));
+  const pagar = aoDono.find((m) => m.startsWith("💰"))!;
+  assertEquals(pagar, "💰 *Setprint* (COT-00006): pede o pagamento de R$80 por pix");
+  const resumo = aoDono.find((m) => m.startsWith("📦"))!;
+  assertStringIncludes(resumo, "*COT-00006* (placa em acrílico preto 5 mm");
+  assertStringIncludes(resumo, "• Atrium Laser: só tem em 4 mm, pergunta se serve");
+  assertStringIncludes(resumo, "• Allaser: mandou o orçamento em foto ou PDF");
+  assert(!resumo.includes("Setprint"));
+  // Nada vai aos fornecedores e a rodada seguinte não repete.
+  assert(!b.fila().some((f) => f.phone_normalized !== DONO));
+  await rodada(b.db, Date.parse("2026-12-17T14:15:00Z"));
+  assertEquals(b.fila().filter((f) => f.phone_normalized === DONO).length, 2);
+});
+
+Deno.test("rodada: incerto dito pela IA vai na próxima fixa uma vez; incerto por trecho inventado não avisa", async () => {
+  const b = bancoFalso(tabelas("ligado"), RPC);
+  await rodada(b.db, Date.parse("2026-12-17T14:00:00Z"));
+  juizoDoPc(b, { ...COMPRADA_COM_ATRIUM, compra: { situacao: "incerto", fornecedor: null, prova: "nenhuma", trecho: null, motivo: "aprovou a Atrium e também pediu à Setprint." } });
+  await rodada(b.db, Date.parse("2026-12-17T14:10:00Z"));
+  const aoDono = b.fila().filter((f) => f.phone_normalized === DONO).map((f) => String(f.message));
+  assertEquals(aoDono.length, 1, JSON.stringify(aoDono));
+  assertStringIncludes(aoDono[0], "não está claro como ficou a compra — aprovou a Atrium e também pediu à Setprint.");
+  assertEquals(b.fila().filter((f) => f.phone_normalized !== DONO).length, 0);
+});

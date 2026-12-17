@@ -417,8 +417,3 @@ export function textoDaDuvida(fornecedor: string, codigos: string[], motivo: str
     `Preço e prazo que ele mandou já estão registrados; respondi que já retorno.`;
 }
 
-/** O aviso de orçamento em foto ou PDF que a leitura automática não abre (puro). */
-export function textoDaMidia(fornecedor: string, codigos: string[]): string {
-  return `📦 *${fornecedor}* respondeu ${codigos.join(", ")} com foto, PDF ou vídeo, que eu não leio sozinho. ` +
-    `Não vou cobrar ele por isso. Abra a conversa em Compras ou me mande os valores.`;
-}

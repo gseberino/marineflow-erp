@@ -66,6 +66,7 @@ const INSTRUCAO = [
   "- precisa_do_dono = true se ele escreveu algo que só o dono resolve: pede dado técnico, propõe outra marca/modelo,",
   "  quantidade mínima, frete, condição de pagamento, ou (o fornecedor com quem já comprou) avisa que está pronto, pede",
   "  pagamento, endereço ou retirada. motivo_do_dono = uma frase curta em português. Preço e prazo normais NÃO.",
+  "- pagamento = true só se o que ele pede ao dono é PAGAR (valor final para pagar, dados de pix, link de pagamento).",
   "",
   "Nunca invente trecho: copie do texto. Hoje é a data indicada em 'agora'.",
 ].join("\n");
@@ -92,7 +93,7 @@ export const ESQUEMA_DO_JUIZO = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["ref", "pode_cobrar", "motivo", "espera_ate", "pergunta_sobre_pedido", "trecho_pergunta", "precisa_do_dono", "motivo_do_dono"],
+        required: ["ref", "pode_cobrar", "motivo", "espera_ate", "pergunta_sobre_pedido", "trecho_pergunta", "precisa_do_dono", "motivo_do_dono", "pagamento"],
         properties: {
           ref: { type: "string" },
           pode_cobrar: { type: "boolean" },
@@ -102,6 +103,7 @@ export const ESQUEMA_DO_JUIZO = {
           trecho_pergunta: { type: ["string", "null"] },
           precisa_do_dono: { type: "boolean" },
           motivo_do_dono: { type: ["string", "null"] },
+          pagamento: { type: "boolean" },
         },
       },
     },
@@ -166,6 +168,8 @@ export interface FornecedorJulgado {
   /** O trecho conferido da pergunta dele sobre o pedido (null = não perguntou ou o trecho não confere). */
   pergunta: string | null;
   motivo_do_dono: string | null;
+  /** O que ele pede ao dono é pagar (acorda o dono); senão vai junto no resumo da cotação. */
+  pagamento: boolean;
 }
 
 export interface Juizo {
@@ -240,6 +244,7 @@ export function juizoConferido(dado: unknown, fornecedores: FornecedorDoJuizo[],
       espera_ate: espera,
       pergunta: x.pergunta_sobre_pedido === true ? trechoConfere(x.trecho_pergunta, textoDe(f.conversa, "inbound")) : null,
       motivo_do_dono: x.precisa_do_dono === true && motivoDono ? motivoDono : null,
+      pagamento: x.precisa_do_dono === true && !!motivoDono && x.pagamento === true,
     });
   }
   return { situacao, vencedor, prova, trecho, motivo, fornecedores: julgados, rebaixado };
@@ -323,16 +328,33 @@ export function textoDaCobranca(p: { numero: number; pedido_em: string; assunto:
 export function textoDaCompraDecidida(p: { codigo: string; assunto: string; situacao: SituacaoDaCompra; vencedor: string | null; trecho: string | null }): string {
   const prova = p.trecho ? ` ("${p.trecho.length > 90 ? `${p.trecho.slice(0, 87)}…` : p.trecho}")` : "";
   if (p.situacao === "comprada") {
-    return `📦 *${p.codigo}* (${p.assunto}): pela conversa, a compra já foi fechada com *${p.vencedor}*${prova}. ` +
+    return `📦 *${p.codigo}* (${assuntoCurto(p.assunto)}): pela conversa, a compra já foi fechada com *${p.vencedor}*${prova}. ` +
       `Parei as cobranças e não mando nada aos outros. Para registrar: *fecha a ${p.codigo} com ${p.vencedor}*`;
   }
-  return `📦 *${p.codigo}* (${p.assunto}): pela conversa, você não vai mais comprar${prova}. ` +
+  return `📦 *${p.codigo}* (${assuntoCurto(p.assunto)}): pela conversa, você não vai mais comprar${prova}. ` +
     `Parei as cobranças. Para registrar: *cancela a ${p.codigo}*`;
 }
 
-/** Ao dono, quando um fornecedor escreveu algo que só ele resolve. */
-export function textoDoQuePrecisaDoDono(fornecedor: string, codigo: string, motivo: string): string {
-  return `📦 *${fornecedor}* (${codigo}) precisa de você: ${motivo}`;
+/** O assunto curto para o aviso (o primeiro item, até ~60 letras). */
+export function assuntoCurto(assunto: string, max = 60): string {
+  return assunto.length > max ? `${assunto.slice(0, max - 1).replace(/[\s,(]+\S*$/, "")}…` : assunto;
+}
+
+/** Ao dono, quando o fornecedor pede para PAGAR (o único aviso que acorda por conta própria). */
+export function textoDoPagamento(fornecedor: string, codigo: string, motivo: string): string {
+  return `💰 *${fornecedor}* (${codigo}): ${motivo}`;
+}
+
+/** Ao dono, uma mensagem por cotação com o que só ele decide (alternativa, dado técnico, orçamento em foto/PDF). */
+export function textoDoQuePrecisaDoDono(codigo: string, assunto: string, linhas: string[]): string {
+  return `📦 *${codigo}* (${assuntoCurto(assunto)}) — preciso de você:\n${linhas.map((l) => `• ${l}`).join("\n")}\n` +
+    `O resto sigo sozinho (confirmo, registro e cobro quem falta).`;
+}
+
+/** Ao dono, quando a conversa deixa a compra sem saber (ex.: aprovou dois fornecedores): ninguém é cobrado. */
+export function textoDaCompraIncerta(codigo: string, assunto: string, motivo: string): string {
+  return `📦 *${codigo}* (${assuntoCurto(assunto)}): não está claro como ficou a compra — ${motivo} Não cobro ninguém dela até ficar claro. ` +
+    `Se já resolveu: *fecha a ${codigo} com …* ou *cancela a ${codigo}*.`;
 }
 
 /** Ao dono, na próxima mensagem fixa: quem foi cobrado sozinho. */

@@ -326,7 +326,7 @@ Deno.test("mídia pelo tipo da mensagem: PDF com nome do arquivo e foto com lege
   assertStringIncludes(t.conversa, 'mandou o arquivo "orcamento_hbr.pdf", que não foi lido');
 });
 
-Deno.test("rodada: PDF com texto ao lado = o dono é avisado uma vez e o texto ainda é lido; só PDF = não pede leitura", async () => {
+Deno.test("rodada: PDF com texto ao lado = o texto ainda é lido e o dono não é acordado; só PDF = não pede leitura", async () => {
   const msgs = [
     { id: "m0", phone_normalized: FORN, direction: "outbound", body: "Gostaríamos de uma cotação (COT-00007)", occurred_at: "2026-12-16T12:00:00Z" },
     { id: "m1", phone_normalized: FORN, direction: "inbound", body: "orcamento.pdf", message_type: "document", occurred_at: "2026-12-17T13:50:00Z" },
@@ -337,10 +337,9 @@ Deno.test("rodada: PDF com texto ao lado = o dono é avisado uma vez e o texto a
       ? [{ cotacao: "COT-00007", quote_request_id: "q7", supplier_id: "s-m", fornecedor: "Marine Center", situacao: "sem_preco" }]
       : null);
   const r = await rodada(b.db, Date.parse("2026-12-17T14:00:00Z"));
-  assertEquals([r.ok, r.pedidas, r.avisos], [true, 1, 1], JSON.stringify(r));
-  const aviso = b.inseridos.filter((i) => i.tabela === "whatsapp_send_queue");
-  assertEquals(aviso.map((a) => a.phone_normalized), [DONO]);
-  assertStringIncludes(String(aviso[0].message), "foto, PDF ou vídeo, que eu não leio sozinho");
+  assertEquals([r.ok, r.pedidas, r.avisos], [true, 1, 0], JSON.stringify(r));
+  // O dono não é acordado pelo PDF: ele entra no resumo da cotação depois do juízo (se ainda faltar o preço).
+  assertEquals(b.inseridos.filter((i) => i.tabela === "whatsapp_send_queue").length, 0);
   assertEquals(b.tabelas.cotacao_leituras[0].texto_do_fornecedor, "Segue o orçamento, entrega em 5 dias");
 
   const soPdf = bancoFalso(tabelasBase({ whatsapp_messages: msgs.slice(0, 2), app_users: [{ phone_normalized: DONO }], payees: [] }), (nome) =>
@@ -348,6 +347,6 @@ Deno.test("rodada: PDF com texto ao lado = o dono é avisado uma vez e o texto a
       ? [{ cotacao: "COT-00007", quote_request_id: "q7", supplier_id: "s-m", fornecedor: "Marine Center", situacao: "sem_resposta" }]
       : null);
   const r2 = await rodada(soPdf.db, Date.parse("2026-12-17T14:00:00Z"));
-  assertEquals([r2.ok, r2.pedidas, r2.avisos], [true, 0, 1], JSON.stringify(r2));
+  assertEquals([r2.ok, r2.pedidas, r2.avisos], [true, 0, 0], JSON.stringify(r2));
   assertEquals(soPdf.tabelas.cotacao_leituras[0].situacao, "sem_texto");
 });

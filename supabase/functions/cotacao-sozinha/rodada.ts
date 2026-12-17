@@ -20,13 +20,14 @@ import { chaveTelefone } from "../_shared/ai/phone.ts";
 import {
   assuntoDaCotacao, CHAVE_COTACAO_SOZINHA, type Cobrancas, CONVERSA_HUMANA_MS, type CotacaoAberta, ehMidia,
   type ItemDaCotacao, leituraDaResposta, linhaDoPedidoDeLeitura, type MensagemDaConversa, type ModoDaCotacao,
-  modoDaCotacaoSozinha, prontaParaFechar, SILENCIO_ANTES_DE_LER_MS, type SituacaoDoFornecedor, textoDaMidia,
+  modoDaCotacaoSozinha, prontaParaFechar, SILENCIO_ANTES_DE_LER_MS, type SituacaoDoFornecedor,
   textoDaProntaParaFechar, textoLegivel, type TotalDoFornecedor,
 } from "../_shared/compras/cotacao-sozinha.ts";
 import {
   type Candidato, COBRANCAS_MAXIMAS_DO_COMPRADOR, compraDecidida, type FornecedorDoJuizo, horaDeCobrar, type Juizo,
   juizoConferido, juizoDoBanco, juizoParaOBanco, linhaDoPedidoDeJuizo, NOVA_TENTATIVA_DO_JUIZO_MS, quemCobrar,
-  TENTATIVAS_DO_JUIZO, TEXTO_NEUTRO, textoDaCobranca, textoDaCompraDecidida, textoDasCobrancas, textoDoQuePrecisaDoDono,
+  TENTATIVAS_DO_JUIZO, TEXTO_NEUTRO, textoDaCobranca, textoDaCompraDecidida, textoDaCompraIncerta, textoDasCobrancas,
+  textoDoPagamento, textoDoQuePrecisaDoDono,
 } from "../_shared/compras/juizo-da-cotacao.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -567,7 +568,7 @@ function estados(ctx: Contexto, juizos: Map<string, JuizoNoBanco[]>): Estado[] {
 }
 
 export async function pedirLeituras(
-  admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, ctx: Contexto, est: Estado[], assinante: string, agora: number,
+  admin: Db, r: Resultado, ctx: Contexto, est: Estado[], assinante: string, agora: number,
 ): Promise<void> {
   // Um pedido por fornecedor (o número para onde a cotação saiu), com as cotações abertas e ainda não decididas.
   const vivas = new Set(est.filter((e) => e.q.status === "open" && !e.decidida).map((e) => e.q.quote_request_id));
@@ -598,7 +599,6 @@ export async function pedirLeituras(
       const fornecedor = nomeDoFornecedor(ctx.fornecedores.get(f.supplier_id) ?? null);
       const textoDoFornecedor = recebidas.map(textoLegivel).filter(Boolean).reverse().join("\n");
       const soMidia = !textoDoFornecedor.trim();
-      const temMidia = recebidas.some(ehMidia);
       const { data: linha, error: iErr } = await admin.from("cotacao_leituras").insert({
         supplier_id: f.supplier_id, phone_normalized: f.phone, fornecedor, ultima_recebida_id: ultima.id,
         ultima_recebida_em: ultima.occurred_at, cotacoes, texto_do_fornecedor: textoDoFornecedor,
@@ -606,18 +606,7 @@ export async function pedirLeituras(
       }).select("id").maybeSingle();
       if (iErr) { if (iErr.code !== "23505") r.erros.push(`gravar leitura: ${iErr.message}`); continue; }
       if (!linha?.id) continue;
-      const codigos = cotacoes.map((c) => c.codigo);
-      if (temMidia) {
-        // Foto, PDF ou vídeo: a leitura automática não abre (o texto ao lado, se houver, ainda é lido).
-        // O dono fica sabendo uma vez por fornecedor por dia.
-        await avisar(admin, r, modo, sMap, {
-          aviso: {
-            fonte: "cotacao_midia", chave: `cotacao_midia:${f.supplier_id}:${new Date(agora - 3 * 3600_000).toISOString().slice(0, 10)}`,
-            assunto: `cotacao:${f.supplier_id}`, destino: "acorde", texto: textoDaMidia(fornecedor, codigos), dados: { codigos },
-          },
-          refId: cotacoes[0].quote_request_id, source: "aviso_cotacao", supplierId: f.supplier_id,
-        }, agora);
-      }
+      // Só foto/PDF/vídeo: a leitura não abre. O dono fica sabendo no resumo da cotação (se ainda faltar o preço).
       if (soMidia) continue;
       const pedido = linhaDoPedidoDeLeitura({ leituraId: linha.id, assinante, fornecedor, cotacoes, conversa: conversa.filter((m) => m.occurred_at >= desde), agora });
       const { data: job, error: jErr } = await admin.from("ai_jobs").insert(pedido).select("id").single();
@@ -640,39 +629,78 @@ function humanaHaPouco(conversa: Mensagem[], agora: number): boolean {
   return conversa.some((m) => m.direction === "outbound" && agora - Date.parse(m.occurred_at) < CONVERSA_HUMANA_MS && (m.saida_humana === true || !!m.sent_by));
 }
 
-/** Avisos ao dono que o juízo pede: compra já fechada fora do sistema e o que só ele resolve. */
-async function avisosDoJuizo(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, ctx: Contexto, est: Estado[], agora: number) {
+/**
+ * Avisos ao dono que o juízo pede, sem espalhar: pagamento acorda (um por pedido do fornecedor); o que só ele decide
+ * (alternativa, dado técnico, orçamento em foto/PDF sem preço registrado) vai numa mensagem por cotação; compra já
+ * fechada fora do sistema e situação incerta vão na próxima mensagem fixa.
+ */
+async function avisosDoJuizo(
+  admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, ctx: Contexto, est: Estado[], sit: Linha[], agora: number,
+) {
   for (const e of est) {
     const jz = e.j?.juizo;
     if (!e.j || !jz) continue;
+    const qid = e.q.quote_request_id;
     const assunto = assuntoDaCotacao(e.q.itens);
+    const nome = (sid: string) => nomeDoFornecedor(ctx.fornecedores.get(sid) ?? null);
+    const ultima = (sid: string) => e.j!.refs.find((x) => x.supplier_id === sid)?.ultima_recebida_id ?? "-";
     if (e.q.status === "open" && compraDecidida(jz)) {
-      const vencedor = jz.vencedor ? nomeDoFornecedor(ctx.fornecedores.get(jz.vencedor) ?? null) : null;
       const n = await avisar(admin, r, modo, sMap, {
         aviso: {
-          fonte: "cotacao_decidida", chave: `cotacao_decidida:${e.q.quote_request_id}:${jz.situacao}:${jz.vencedor ?? "-"}`,
+          fonte: "cotacao_decidida", chave: `cotacao_decidida:${qid}:${jz.situacao}:${jz.vencedor ?? "-"}`,
           assunto: `cotacao:${e.q.codigo}`, destino: "proxima_fixa",
-          texto: textoDaCompraDecidida({ codigo: e.q.codigo, assunto, situacao: jz.situacao, vencedor, trecho: jz.trecho }),
-          dados: { cotacao: e.q.codigo, quote_request_id: e.q.quote_request_id, situacao: jz.situacao, vencedor: jz.vencedor },
+          texto: textoDaCompraDecidida({ codigo: e.q.codigo, assunto, situacao: jz.situacao, vencedor: jz.vencedor ? nome(jz.vencedor) : null, trecho: jz.trecho }),
+          dados: { cotacao: e.q.codigo, quote_request_id: qid, situacao: jz.situacao, vencedor: jz.vencedor },
         },
-        refId: e.q.quote_request_id, source: "aviso_cotacao",
+        refId: qid, source: "aviso_cotacao",
       }, agora);
-      if (n) r.decididas++;
-    }
-    for (const [sid, f] of jz.fornecedores) {
-      if (!f.motivo_do_dono) continue;
-      // Quem não foi escolhido e só perguntou pelo pedido recebe o neutro; não acorda o dono.
-      if (f.pergunta && e.decidida && sid !== e.vencedor) continue;
-      const ultima = e.j.refs.find((x) => x.supplier_id === sid)?.ultima_recebida_id ?? "-";
-      const nome = nomeDoFornecedor(ctx.fornecedores.get(sid) ?? null);
+      if (n || modo !== "ligado") r.decididas++;
+    } else if (e.q.status === "open" && jz.situacao === "incerto" && !jz.rebaixado && e.atual && jz.motivo) {
       await avisar(admin, r, modo, sMap, {
         aviso: {
-          fonte: "cotacao_duvida", chave: `cotacao_dono:${e.q.quote_request_id}:${sid}:${ultima}`, assunto: `cotacao:${sid}`, destino: "acorde",
-          texto: textoDoQuePrecisaDoDono(nome, e.q.codigo, f.motivo_do_dono), dados: { cotacao: e.q.codigo, supplier_id: sid },
+          fonte: "cotacao_incerta", chave: `cotacao_incerta:${qid}`, assunto: `cotacao:${e.q.codigo}`, destino: "proxima_fixa",
+          texto: textoDaCompraIncerta(e.q.codigo, assunto, jz.motivo), dados: { cotacao: e.q.codigo, quote_request_id: qid },
         },
-        refId: e.q.quote_request_id, source: "aviso_cotacao", supplierId: sid,
+        refId: qid, source: "aviso_cotacao",
       }, agora);
     }
+    const linhas: string[] = [];
+    const marcas: string[] = [];
+    for (const [sid, f] of jz.fornecedores) {
+      if (!f.motivo_do_dono) continue;
+      // Na compra decidida, só o vencedor fala com o dono (quem perdeu e perguntou recebe o neutro).
+      if (e.decidida && sid !== e.vencedor) continue;
+      if (f.pagamento) {
+        await avisar(admin, r, modo, sMap, {
+          aviso: {
+            fonte: "cotacao_pagamento", chave: `cotacao_pagar:${qid}:${sid}:${ultima(sid)}`, assunto: `cotacao:${sid}`, destino: "acorde",
+            texto: textoDoPagamento(nome(sid), e.q.codigo, f.motivo_do_dono), dados: { cotacao: e.q.codigo, supplier_id: sid },
+          },
+          refId: qid, source: "aviso_cotacao", supplierId: sid,
+        }, agora);
+        continue;
+      }
+      linhas.push(`${nome(sid)}: ${f.motivo_do_dono}`);
+      marcas.push(`${sid}:${ultima(sid)}`);
+    }
+    if (e.q.status === "open" && !e.decidida) {
+      // Orçamento em foto/PDF e nenhum preço registrado dele: o preço pode estar ali.
+      for (const l of sit.filter((x) => x.quote_request_id === qid && (x.situacao === "sem_preco" || x.situacao === "sem_preco_e_prazo"))) {
+        const conversa = l.fone ? ctx.conversas.get(l.fone) : undefined;
+        if (!conversa?.some((m) => m.direction === "inbound" && m.occurred_at >= l.pedido_em && ehMidia(m))) continue;
+        if (marcas.some((m) => m.startsWith(`${l.supplier_id}:`))) continue;
+        linhas.push(`${nome(l.supplier_id)}: mandou o orçamento em foto ou PDF, que eu não leio — me passe o valor (não vou cobrar ele)`);
+        marcas.push(`${l.supplier_id}:midia`);
+      }
+    }
+    if (!linhas.length) continue;
+    await avisar(admin, r, modo, sMap, {
+      aviso: {
+        fonte: "cotacao_duvida", chave: `cotacao_dono:${qid}:${marcas.sort().join(",")}`, assunto: `cotacao:${e.q.codigo}`, destino: "acorde",
+        texto: textoDoQuePrecisaDoDono(e.q.codigo, assunto, linhas), dados: { cotacao: e.q.codigo, quote_request_id: qid },
+      },
+      refId: qid, source: "aviso_cotacao",
+    }, agora);
   }
 }
 
@@ -698,18 +726,16 @@ async function neutros(admin: Db, r: Resultado, modo: ModoDaCotacao, ctx: Contex
 }
 
 /** A cobrança: a regra fixa escolhe os candidatos; o juízo atual da conversa pode vetar; texto fixo. */
-async function cobrancas(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, ctx: Contexto, est: Estado[], agora: number) {
+async function cobrancas(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, ctx: Contexto, est: Estado[], sit: Linha[], agora: number) {
   const abertas = est.filter((e) => e.q.status === "open");
   if (!abertas.length) return;
-  const { data: sit, error } = await admin.rpc("cotacoes_em_aberto", { p_agora: new Date(agora).toISOString() });
-  if (error) { r.erros.push(`situação das cotações: ${error.message}`); return; }
   const ids = abertas.map((e) => e.q.quote_request_id);
   const [{ data: cob }, { data: decl }] = await Promise.all([
     admin.from("cotacao_cobrancas").select("quote_request_id, supplier_id, numero, enviada_em").in("quote_request_id", ids),
     admin.from("cotacao_declinadas").select("quote_request_id, supplier_id").in("quote_request_id", ids),
   ]);
   for (const e of abertas) {
-    const linhas = ((sit ?? []) as Linha[]).filter((l) => l.quote_request_id === e.q.quote_request_id);
+    const linhas = sit.filter((l) => l.quote_request_id === e.q.quote_request_id);
     const candidatos: Candidato[] = [];
     for (const l of linhas) {
       if (l.situacao === "completo" || !l.fone || !l.parado_desde) continue;
@@ -768,11 +794,9 @@ async function cobrancas(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Rec
   }
 }
 
-export async function avisarProntas(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, est: Estado[], agora: number): Promise<void> {
+export async function avisarProntas(admin: Db, r: Resultado, modo: ModoDaCotacao, sMap: Record<string, unknown>, est: Estado[], sit: Linha[], agora: number): Promise<void> {
   const vivas = est.filter((e) => e.q.status === "open" && !e.decidida);
   if (!vivas.length) return;
-  const { data: sit, error } = await admin.rpc("cotacoes_em_aberto", { p_agora: new Date(agora).toISOString() });
-  if (error) { r.erros.push(`situação das cotações: ${error.message}`); return; }
   const ids = vivas.map((e) => e.q.quote_request_id);
   const [{ data: cob }, { data: resp }, { data: decl }] = await Promise.all([
     admin.from("cotacao_cobrancas").select("quote_request_id, supplier_id, numero, enviada_em").in("quote_request_id", ids),
@@ -782,7 +806,7 @@ export async function avisarProntas(admin: Db, r: Resultado, modo: ModoDaCotacao
   ]);
   for (const e of vivas) {
     const id = e.q.quote_request_id;
-    const daCot = ((sit ?? []) as SituacaoDoFornecedor[]).filter((l) => l.quote_request_id === id);
+    const daCot = (sit as SituacaoDoFornecedor[]).filter((l) => l.quote_request_id === id);
     if (!daCot.length) continue;
     const naoTem = new Set(((decl ?? []) as Linha[]).filter((d) => d.quote_request_id === id).map((d) => d.supplier_id as string));
     const cobs = new Map<string, Cobrancas>();
@@ -838,11 +862,17 @@ export async function rodada(admin: Db, agora = Date.now()): Promise<Resultado> 
     if (!assinante) r.sem_assinante = true;
     else await pedirJuizos(admin, r, ctx, assinante, agora);
     const est = estados(ctx, await juizosDasCotacoes(admin, [...ctx.cotacoes.keys()]));
-    if (assinante) await pedirLeituras(admin, r, r.modo, sMap, ctx, est, assinante, agora);
-    await avisosDoJuizo(admin, r, r.modo, sMap, ctx, est, agora);
+    if (assinante) await pedirLeituras(admin, r, ctx, est, assinante, agora);
+    let sit: Linha[] = [];
+    if (ctx.cotacoes.size) {
+      const { data, error } = await admin.rpc("cotacoes_em_aberto", { p_agora: new Date(agora).toISOString() });
+      if (error) r.erros.push(`situação das cotações: ${error.message}`);
+      else sit = (data ?? []) as Linha[];
+    }
+    await avisosDoJuizo(admin, r, r.modo, sMap, ctx, est, sit, agora);
     await neutros(admin, r, r.modo, ctx, est, agora);
-    await cobrancas(admin, r, r.modo, sMap, ctx, est, agora);
-    await avisarProntas(admin, r, r.modo, sMap, est, agora);
+    await cobrancas(admin, r, r.modo, sMap, ctx, est, sit, agora);
+    await avisarProntas(admin, r, r.modo, sMap, est, sit, agora);
   } catch (err) {
     r.ok = false;
     r.erros.push(err instanceof Error ? err.message : String(err));
