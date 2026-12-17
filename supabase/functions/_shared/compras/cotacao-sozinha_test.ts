@@ -264,7 +264,7 @@ Deno.test("rodada: pede a leitura depois de 3 min de silêncio; registra o preç
 
   r = await rodada(b.db, Date.parse("2026-12-17T14:05:00Z"));
   assertEquals([r.ok, r.pedidas, r.prontas], [true, 1, 0], JSON.stringify(r));
-  const job = b.tabelas.ai_jobs[0];
+  const job = b.tabelas.ai_jobs.find((j) => (j.metadata as Linha)?.tipo === "leitura_de_cotacao")!;
   assertEquals([job.provider, job.requested_by], ["claude-local", ASSINANTE]);
   // Na rodada seguinte, a mesma mensagem não é pedida de novo.
   r = await rodada(b.db, Date.parse("2026-12-17T14:06:00Z"));

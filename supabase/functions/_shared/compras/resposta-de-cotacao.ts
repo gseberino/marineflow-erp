@@ -141,6 +141,28 @@ export async function confirmarRecebimento(
   return 0;
 }
 
+/** As cotações cujo último juízo pronto diz comprada ou desistiu saem (erro na leitura = nenhuma sai: só a confirmação depende disso). */
+export async function semAsDecididas(
+  // deno-lint-ignore no-explicit-any
+  admin: any, esperando: CotacaoQueEspera[]): Promise<CotacaoQueEspera[]> {
+  try {
+    if (!esperando.length) return esperando;
+    const ids = [...new Set(esperando.map((c) => c.quote_request_id))];
+    const { data, error } = await admin.from("cotacao_juizos").select("quote_request_id, situacao, resultado, criado_em")
+      .in("quote_request_id", ids).eq("situacao", "pronto").limit(500);
+    if (error) return [];
+    const ultimo = new Map<string, { criado_em: string; decidida: boolean }>();
+    for (const j of (data ?? []) as Array<{ quote_request_id: string; resultado: { situacao?: string } | null; criado_em: string }>) {
+      const atual = ultimo.get(j.quote_request_id);
+      if (atual && atual.criado_em >= j.criado_em) continue;
+      ultimo.set(j.quote_request_id, { criado_em: j.criado_em, decidida: j.resultado?.situacao === "comprada" || j.resultado?.situacao === "desistiu" });
+    }
+    return esperando.filter((c) => !ultimo.get(c.quote_request_id)?.decidida);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Fornecedor respondeu uma cotação (04/12/2026): um aviso ao dono por fornecedor por dia, com a frase para o assistente
  * ler e lançar os preços (as funções acima). Só age se este número recebeu uma cotação ABERTA nos
@@ -162,7 +184,11 @@ export async function avisarRespostaDeCotacao(
     const sMap = Object.fromEntries((settings || []).map((s: { key: string; value: unknown }) => [s.key, s.value]));
     // Cotação sozinha (17/12/2026): o fornecedor recebe a confirmação e o dono não é chamado; a leitura, o registro e o
     // aviso de "pronta para fechar" são da edge cotacao-sozinha.
-    if (cotacaoSozinhaLigada(sMap[CHAVE_COTACAO_SOZINHA])) return await confirmarRecebimento(admin, phone, esperando, agora);
+    // Cotação que o juízo já viu decidida (comprada fora do sistema ou desistência) não recebe "já retorno": o
+    // comprador cuida (neutro a quem perguntar; recado do vencedor vai ao dono).
+    if (cotacaoSozinhaLigada(sMap[CHAVE_COTACAO_SOZINHA])) {
+      return await confirmarRecebimento(admin, phone, await semAsDecididas(admin, esperando), agora);
+    }
     if (String(sMap.whatsapp_aviso_resposta_cotacao ?? "true").toLowerCase() === "false") return 0;
     const recipients = destinatariosDoAviso(sMap.whatsapp_reminder_recipients, phone);
     if (recipients.length === 0) return 0;

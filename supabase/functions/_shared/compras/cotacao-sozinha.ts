@@ -12,9 +12,10 @@
 //    receber mensagens) e o dono NÃO é chamado.
 //  · edge cotacao-sozinha (a cada 5 min): pede ao Claude do PC que leia a conversa e devolva preço e prazo de cada item;
 //    o que bate com o trecho escrito pelo fornecedor é registrado em quote_responses (proposta, nunca custo). Quando a
-//    cotação fica pronta, um aviso ao dono com o comparativo e a frase para fechar. Dúvida do fornecedor que só o dono
-//    responde (item em falta, outra marca, condição de pagamento) também vira aviso.
-//  · vigia_cotacoes (SQL, dias úteis 9h40–17h40): cobra sozinho quem está parado há 24 h, até 2 vezes por fornecedor.
+//    cotação fica pronta, um aviso ao dono com o comparativo e a frase para fechar.
+//  · o juízo da cotação (juizo-da-cotacao.ts): antes de qualquer mensagem, o contexto inteiro — compra já fechada fora
+//    do sistema, desistência, quem pode ser cobrado, quem perguntou pelo pedido, o que só o dono resolve. A cobrança
+//    (dias úteis, 9h–18h, até 2 vezes) só sai com o juízo atual dizendo que pode.
 //
 // Os textos que vão ao fornecedor são FIXOS (nada que a IA escreva sai para fora). Desliga com
 // app_settings.cotacao_sozinha = 'desligado' (volta tudo ao jeito de antes).
@@ -22,8 +23,19 @@
 /** A chave que liga tudo. Ausente = desligado (o comportamento de antes). */
 export const CHAVE_COTACAO_SOZINHA = "cotacao_sozinha";
 
+/**
+ * 'desligado' (ou ausente): o jeito de antes. 'seco': o comprador lê, julga e anota em cotacao_acoes o que faria, sem
+ * gravar preço nem mandar nada a ninguém (simulação com os dados reais). 'ligado': age.
+ */
+export type ModoDaCotacao = "desligado" | "seco" | "ligado";
+
+export function modoDaCotacaoSozinha(valor: unknown): ModoDaCotacao {
+  const v = String(valor ?? "").replace(/"/g, "").trim().toLowerCase();
+  return v === "ligado" ? "ligado" : v === "seco" ? "seco" : "desligado";
+}
+
 export function cotacaoSozinhaLigada(valor: unknown): boolean {
-  return String(valor ?? "").replace(/"/g, "").trim().toLowerCase() === "ligado";
+  return modoDaCotacaoSozinha(valor) === "ligado";
 }
 
 /** O que o fornecedor recebe na hora em que responde uma cotação aberta. */
