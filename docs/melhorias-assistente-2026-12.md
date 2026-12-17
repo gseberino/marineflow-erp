@@ -160,3 +160,37 @@ banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-aud
 `perfil-operacao_test.ts`, `email-imap/index.ts`), os dois lados mantidos. `deno test supabase/functions` inteiro
 (o `test:edge` do CI): 5693 ok, 0 falhas; `deno check` limpo em ai-agent, erp-mcp, ai-daily-briefing, email-imap,
 banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-audio e whatsapp-repescar-audios.
+
+---
+
+## Item 10 — Prompt dividido por assunto
+
+- O que mudou: o texto do prompt saiu de `prompt.ts` para 17 arquivos em `_shared/ai/prompt/secoes/` (agenda de
+  produção, OS e cadastros, financeiro, orçamento, comportamento, envios, agenda, cobrança, freelancers, compras,
+  conversas, fiscal, CRM, memória, cartão do retorno, empresa e permissões, WhatsApp), mais `prompt/volatil.ts` e
+  `prompt/tipos.ts`. `prompt.ts` (7,7 KB) só monta as 48 seções na mesma ordem e exporta a mesma API. Nenhuma regra mudou:
+  as linhas foram copiadas por script. O que vai ao modelo: 116.529 caracteres no bloco estável com tudo desligado
+  (120.306 com tudo ligado) — iguais antes e depois.
+- Teste de equivalência (`prompt/equivalencia_test.ts` + snapshot), commitado ANTES da divisão e verde contra o prompt
+  antigo: 576 combinações do bloco estável e 432 do volátil, saída idêntica byte a byte; mudar texto de propósito pede
+  `ATUALIZAR_SNAPSHOT_DO_PROMPT=1` e o snapshot no mesmo commit.
+- Não feito, de propósito: mandar ao modelo só as seções do assunto do pedido. Perde o cache do prefixo único e, quando
+  o roteador erra, a regra some em silêncio. Fica para depois, medido na bancada de casos reais.
+- Testes: `deno test supabase/functions` 5695 ok, 0 falhas; `deno check` ok (inclui os scripts ao-vivo).
+- Commits: `a7e84bbd` (teste de equivalência), `e09c2c9d` (divisão), branch `session/prompt-por-assunto`.
+
+---
+
+## Publicação (pendente da confirmação do dono)
+
+O CLI da Supabase pede o "sim" de uma pessoa para mexer em produção (funções e SQL), e a sessão de IA não pode dar esse
+"sim". Tudo está pronto em `scripts/publicar-melhorias-assistente.sh` (ensaio de 17/12: saída 0, 5695 ok):
+confere a main → testes e type-check → 3 migrations com o registro da versão (20270318100000 vigia_rotinas,
+20270318200000 propostas_de_custo_do_email, 20270318300000 memoria_resumo_por_cliente) → funções ai-agent, email-imap,
+banking-sync, receivable-reminders, whatsapp-read-media, whatsapp-transcribe-audio, whatsapp-repescar-audios,
+ai-daily-briefing → erp-mcp da árvore de deploy (`marineflow-erp--deploy-melhorias` = erp-mcp no ar `c28732d4`, com os PRs
+#10/#13/#14, + este branch; 5712 ok). Conferido: as versões no ar dessas funções são versões antigas da própria main,
+então publicar daqui não desfaz trabalho de outra sessão.
+
+Chaves novas e como nascem: `vigia_rotinas` = sombra, `email_anexo_custo` = sombra, `memoria_cliente` = sombra,
+`midia_ao_modelo` = ausente (desligada). Nada novo sai para cliente.
