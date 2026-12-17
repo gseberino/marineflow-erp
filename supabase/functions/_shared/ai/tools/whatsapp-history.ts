@@ -25,7 +25,7 @@
 import { blockTechnician, type ToolDef } from "./registry.ts";
 import { chaveTelefone, padraoLikeTelefone } from "../phone.ts";
 import { chavesForaDoAssistente, FRASE_FORA_DO_ASSISTENTE, foraDoAssistente } from "../parceiro-fora-da-ia.ts";
-import { conversasPorNome } from "../conversa-por-nome.ts";
+import { instrucaoDaBusca, procurarPessoa } from "../procurar-pessoa.ts";
 
 /** Cargos que podem ler conversa. Igual à RLS de `whatsapp_messages`, que recusa o
  *  vendedor externo — divergir aqui daria a ele uma tool que sempre volta vazia, e
@@ -61,7 +61,6 @@ async function lerTudo(sb: any, tabela: string, colunas: string, tetoLinhas = 50
 }
 
 type Dono = { tipo: "cliente" | "fornecedor" | "equipe" | "conversa do WhatsApp"; nome: string; id: string };
-type Candidato = { nome: string; tipo: string; telefone: string; ultima_mensagem?: string | null; so_pelo_primeiro_nome?: true };
 
 /**
  * De quem é cada número, indexado pela chave de 8 dígitos.
@@ -89,27 +88,6 @@ async function indiceDeContatos(sb: any): Promise<Map<string, Dono>> {
     if (u.active !== false) por(u.phone_normalized, { tipo: "equipe", nome: u.full_name || "(sem nome)", id: u.id });
   }
   return mapa;
-}
-
-/** Acha o telefone de alguém pelo nome, em cliente, fornecedor e equipe. */
-async function telefonesPorNome(sb: any, nome: string) {
-  const alvo = `%${nome.trim()}%`;
-  const achados: Array<{ nome: string; tipo: string; telefone: string }> = [];
-
-  const { data: cs } = await sb.from("clients").select("name, phone, whatsapp").ilike("name", alvo).limit(10);
-  for (const c of (cs as any[]) || []) {
-    const tel = c.whatsapp || c.phone;
-    if (tel) achados.push({ nome: c.name, tipo: "cliente", telefone: tel });
-  }
-  const { data: fs } = await sb.from("suppliers").select("name, phone").ilike("name", alvo).limit(10);
-  for (const f of (fs as any[]) || []) {
-    if (f.phone) achados.push({ nome: f.name, tipo: "fornecedor", telefone: f.phone });
-  }
-  const { data: us } = await sb.from("app_users").select("full_name, phone_normalized").ilike("full_name", alvo).limit(10);
-  for (const u of (us as any[]) || []) {
-    if (u.phone_normalized) achados.push({ nome: u.full_name, tipo: "equipe", telefone: u.phone_normalized });
-  }
-  return achados;
 }
 
 /**
@@ -180,7 +158,7 @@ export const whatsappHistoryTools: ToolDef[] = [
       type: "object",
       properties: {
         phone: { type: "string", description: "Telefone do contato, em qualquer formato." },
-        nome: { type: "string", description: "Nome (ou parte) do contato, quando não se sabe o telefone. Procura no cadastro (cliente, fornecedor, equipe) E nas conversas do WhatsApp da HBR (nome do contato), inclusive de quem não tem cadastro." },
+        nome: { type: "string", description: "Nome (ou parte) do contato, quando não se sabe o telefone. Procura no cadastro (cliente, fornecedor também pelo contato, equipe), nas conversas do WhatsApp da HBR (nome do contato, inclusive de quem não tem cadastro) e nos remetentes de e-mail; aceita nome parecido (erro de digitação, parte do nome), que volta para você perguntar." },
         client_id: { type: "string", description: "UUID do cliente, quando já identificado." },
         supplier_id: { type: "string", description: "UUID do fornecedor, quando já identificado." },
         contem: { type: "string", description: "Procura este texto nas mensagens. Sem contato informado, procura em TODAS as conversas." },
@@ -229,48 +207,42 @@ export const whatsappHistoryTools: ToolDef[] = [
 
       if (!telefone && args.nome) {
         const nome = String(args.nome);
-        const achados: Candidato[] = await telefonesPorNome(sb, nome);
-        // 11/12/2026: quem só conversa no WhatsApp da HBR (sem cadastro) também é achado pelo nome do contato — o "Darlan
-        // Mafra" existia só ali e a busca respondia "não achei". O que já veio do cadastro (mesmo número) não repete; o
-        // achado só pelo primeiro nome só entra quando o cadastro não achou ninguém.
-        let conversas;
-        try {
-          conversas = await conversasPorNome(sb, nome);
-        } catch (e) {
-          return { error: `Não consegui ler as conversas do WhatsApp para procurar "${nome}": ${(e as Error)?.message ?? e}` };
-        }
-        const jaAchados = new Set(achados.map((a) => chaveTelefone(a.telefone)));
-        for (const c of conversas) {
-          if (c.so_pelo_primeiro_nome && achados.length > 0) continue;
-          if (jaAchados.has(chaveTelefone(c.telefone)) || foraDoAssistente(fora, c.telefone)) continue;
-          jaAchados.add(chaveTelefone(c.telefone));
-          achados.push({
-            nome: c.nome, tipo: "conversa do WhatsApp", telefone: c.telefone, ultima_mensagem: c.ultima_mensagem,
-            ...(c.so_pelo_primeiro_nome ? { so_pelo_primeiro_nome: true as const } : {}),
-          });
-        }
-        if (achados.length === 0) {
+        // 11/12 (Darlan Mafra, só conversa) e 17/12 (Carlson; nome parecido, parte do nome, erro de digitação): a busca
+        // de pessoa olha cadastro, conversas do WhatsApp da HBR e e-mails (procurar-pessoa.ts). Números de parceiro fora do
+        // assistente e listas de transmissão já saem lá. Fonte que falha não derruba as outras: sai em nao_conferi.
+        const busca = await procurarPessoa(sb, ctx.admin, nome, { papel: ctx.userRole, incluirInativos: true });
+        const comTelefone = busca.pessoas.filter((p) => p.telefone);
+        const naoConferi = busca.nao_conferi.length ? { nao_conferi: busca.nao_conferi } : {};
+        if (comTelefone.length === 0) {
+          const soEmail = busca.pessoas.filter((p) => p.email);
           return {
-            error: `Não achei ninguém chamado "${nome}" no cadastro nem nas conversas do WhatsApp da HBR.`,
-            sugestao: "Peça o WhatsApp com DDD e informe o telefone direto em `phone`.",
+            error: soEmail.length
+              ? `"${nome}" só aparece por e-mail, sem telefone: não há conversa do WhatsApp para ler.`
+              : `Não achei ninguém chamado "${nome}" (nem parecido) no cadastro nem nas conversas do WhatsApp da HBR.`,
+            ...(soEmail.length ? { pessoas: soEmail } : {}),
+            ...naoConferi,
+            sugestao: busca.nao_conferi.length
+              ? `Não consegui conferir ${busca.nao_conferi.join(", ")}: diga isso ao usuário. Peça o WhatsApp com DDD e informe em \`phone\`.`
+              : "Peça o WhatsApp com DDD e informe o telefone direto em `phone`.",
           };
         }
-        // Mais de um, ou achado só pelo primeiro nome: quem decide é o usuário. Escolher sozinho aqui mostraria a
-        // conversa de outra pessoa com cara de resposta certa.
-        const distintos = new Set(achados.map((a) => chaveTelefone(a.telefone)));
-        const parcial = achados.some((a) => a.so_pelo_primeiro_nome);
-        if (distintos.size > 1 || parcial) {
+        // Mais de um, ou achado só por nome parecido/parte do nome: quem decide é o usuário. Escolher sozinho aqui mostraria
+        // a conversa de outra pessoa com cara de resposta certa.
+        const parecido = comTelefone.some((p) => p.achado !== "nome");
+        if (comTelefone.length > 1 || parecido) {
           return {
             ambiguo: true,
-            candidatos: achados,
-            pergunta: parcial
-              ? `Não achei "${nome}" com o nome inteiro, só pelo primeiro nome. É algum destes?`
+            candidatos: comTelefone,
+            pergunta: parecido
+              ? `Não achei "${nome}" com esse nome exato, só parecido (erro de digitação ou parte do nome). É algum destes?`
               : "Mais de um contato bate com esse nome. Qual deles?",
-            instrucao: "Pergunte com present_options (nome — telefone — última mensagem). Não escolha sozinho.",
+            instrucao: instrucaoDaBusca(nome, { ...busca, pessoas: comTelefone }),
+            ...naoConferi,
+            aviso_seguranca: AVISO,
           };
         }
-        telefone = achados[0].telefone;
-        donoInformado = { tipo: achados[0].tipo as Dono["tipo"], nome: achados[0].nome, id: "" };
+        telefone = comTelefone[0].telefone!;
+        donoInformado = { tipo: comTelefone[0].tipo as Dono["tipo"], nome: comTelefone[0].nome, id: "" };
       }
 
       if (!telefone && !procura) {

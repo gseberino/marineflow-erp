@@ -288,11 +288,12 @@ Deno.test("duas conversas com o mesmo nome: pergunta qual, com telefone e últim
   assertEquals(r.ambiguo, true);
   assertEquals(r.candidatos.length, 2);
   assertEquals(r.candidatos.map((c: any) => c.telefone).sort(), ["5547988445584", "5548977776666"]);
-  assertEquals(r.candidatos[0].ultima_mensagem, "2026-12-08");
+  // A última conversa vem em horário de Brasília (19:03 UTC = 16:03), para o dono reconhecer quem é.
+  assertEquals(r.candidatos[0].ultima_conversa.quando, "08/12/2026 16:03");
   assertStringIncludes(r.instrucao, "present_options");
 });
 
-Deno.test("achado só pelo primeiro nome nunca é usado sozinho: pergunta mesmo sendo um", async () => {
+Deno.test("achado só por parte do nome nunca é usado sozinho: pergunta mesmo sendo um", async () => {
   // A conversa está como "Darlan" e o pedido diz "Darlan Mafra".
   const r: any = await tool.execute({ nome: "Darlan Mafra" }, ctxAdmin({
     whatsapp_messages: [], clients: [], suppliers: [], app_users: [],
@@ -301,8 +302,8 @@ Deno.test("achado só pelo primeiro nome nunca é usado sozinho: pergunta mesmo 
 
   assertEquals(r.ambiguo, true);
   assertEquals(r.candidatos.length, 1);
-  assertEquals(r.candidatos[0].so_pelo_primeiro_nome, true);
-  assertStringIncludes(r.pergunta, "primeiro nome");
+  assertEquals(r.candidatos[0].achado, "parte do nome");
+  assertStringIncludes(r.pergunta, "parte do nome");
 });
 
 Deno.test("cliente e conversa com o mesmo número: um candidato só (o do cadastro)", async () => {

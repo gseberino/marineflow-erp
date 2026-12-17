@@ -124,6 +124,112 @@ export function notaDoCadastro(linha: Record<string, unknown>, termo: string, ca
   return melhor;
 }
 
+// ── Nome parecido (17/12/2026) ────────────────────────────────────────────────────────────────────────────────────────
+// POR QUE: "Carlsom", "Darlam", "Karlson", "Sergio Cordero" não achavam ninguém — a régua acima exige as palavras do termo
+// dentro do nome. E "Darlan Mafra" não achava a conversa gravada só como "Darlan". Estas funções são À PARTE de
+// notaDoCadastro: quem já usa a régua exata (search_clients, create_client, marinas) não muda. Só a busca de pessoa
+// (procurar-pessoa.ts) as usa, e o que vem por aqui sai marcado e nunca é usado sozinho.
+
+/** Palavras que não identificam ninguém ("da Silva", "dos Santos"). */
+const PALAVRAS_VAZIAS = new Set(["da", "de", "do", "das", "dos", "e", "di", "du", "del"]);
+
+/** Palavras do nome, sem acento, quebradas em tudo que não é letra ou número ("joao.silva@x" → joao, silva, x). */
+export function palavrasDoNome(s: unknown): string[] {
+  return semAcento(s).split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** As palavras do termo que servem para achar alguém: 3 letras ou mais, sem "da/de/dos". */
+export function palavrasSignificativas(termo: unknown): string[] {
+  return [...new Set(palavrasDoNome(termo).filter((p) => p.length >= 3 && !PALAVRAS_VAZIAS.has(p)))];
+}
+
+/** Grafias que soam igual viram uma só: K→C, Y→I, W→V, PH→F, Z→S e letra dobrada ("Karlsson" ≈ "Carlson"). */
+export function foneticoSimples(palavra: string): string {
+  return palavra
+    .replace(/ph/g, "f")
+    .replace(/k/g, "c")
+    .replace(/y/g, "i")
+    .replace(/w/g, "v")
+    .replace(/z/g, "s")
+    .replace(/(.)\1+/g, "$1");
+}
+
+/**
+ * Distância de edição (troca, falta, sobra ou duas letras invertidas contam 1). Para de contar acima de `max` e devolve
+ * max + 1: só interessa saber se está dentro da tolerância.
+ */
+export function distanciaDeEdicao(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const n = a.length, m = b.length;
+  let antes2: number[] = [];
+  let antes: number[] = Array.from({ length: m + 1 }, (_, j) => j);
+  for (let i = 1; i <= n; i++) {
+    const atual = [i];
+    let menor = i;
+    for (let j = 1; j <= m; j++) {
+      const custo = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(antes[j] + 1, atual[j - 1] + 1, antes[j - 1] + custo);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, antes2[j - 2] + 1);
+      atual.push(d);
+      if (d < menor) menor = d;
+    }
+    if (menor > max) return max + 1;
+    antes2 = antes;
+    antes = atual;
+  }
+  return antes[m];
+}
+
+/** Quantos erros de digitação a palavra do termo tolera: até 3 letras nenhum, até 8 um, acima disso dois. */
+export function toleranciaDaPalavra(tamanho: number): number {
+  if (tamanho <= 3) return 0;
+  if (tamanho <= 8) return 1;
+  return 2;
+}
+
+/** A palavra do termo bate com alguma do nome por aproximação (grafia que soa igual ou erro de digitação)? */
+function palavraParecida(p: string, doNome: string[]): boolean {
+  if (/\d/.test(p)) return false;
+  const fp = foneticoSimples(p);
+  const tol = toleranciaDaPalavra(p.length);
+  return doNome.some((w) => {
+    if (/\d/.test(w) || w.length < 3) return false;
+    const fw = foneticoSimples(w);
+    return fw === fp || (tol > 0 && distanciaDeEdicao(fp, fw, tol) <= tol);
+  });
+}
+
+export interface CasamentoAproximado {
+  /** aproximado = todas as palavras do termo batem, alguma com erro de digitação; parte do nome = só algumas batem. */
+  tipo: "aproximado" | "parte do nome";
+  /** Para ordenar: palavra longa identifica mais que curta; a exata vale mais que a aproximada. */
+  peso: number;
+}
+
+/**
+ * O nome (em uma ou mais colunas) parece com o termo, sem casar pela régua exata? Cada palavra significativa do termo
+ * procura uma do nome igual, que comece por ela (4+ letras) ou parecida. null = nada a ver.
+ */
+export function casamentoAproximado(valores: unknown[], termo: string): CasamentoAproximado | null {
+  const doTermo = palavrasSignificativas(termo);
+  if (doTermo.length === 0) return null;
+  const doNome = [...new Set(valores.flatMap((v) => palavrasDoNome(v)))];
+  if (doNome.length === 0) return null;
+  let casadas = 0;
+  let peso = 0;
+  for (const p of doTermo) {
+    if (doNome.some((w) => w === p || (p.length >= 4 && w.startsWith(p)))) {
+      casadas++;
+      peso += p.length;
+    } else if (palavraParecida(p, doNome)) {
+      casadas++;
+      peso += p.length * 0.7;
+    }
+  }
+  if (casadas === 0) return null;
+  return { tipo: casadas === doTermo.length ? "aproximado" : "parte do nome", peso };
+}
+
 const PAGINA = 1000; // teto do PostgREST: acima disso o .limit() corta em silêncio
 const MAX_PAGINAS = 20;
 
