@@ -9,6 +9,8 @@ import { cancelarItemLigadoNasSettings } from "./tools/item-cancelado-sinais.ts"
 // prompt não fala de PIN; desligada (ou ausente), cada frase é a de antes, byte a byte. Ligar ou desligar invalida o cache
 // do bloco estável uma vez, como as outras chaves que mudam o estável.
 import { confirmacaoPelaOrigemLigada } from "./confirmacao-pela-origem.ts";
+// Memória por cliente (item 9, 17/12/2026): as linhas novas da seção MEMÓRIA só com app_settings.memoria_cliente = 'on'.
+import { linhasDaMemoriaNoPrompt } from "./memoria/resumo-do-cliente.ts";
 
 export interface PromptRuntimeCtx {
   userName: string;
@@ -424,7 +426,7 @@ Você pode lembrar o que o CADASTRO não guarda: preferências, acordos e padrõ
 - Ver o que já se sabe → list_entity_notes.
 - NÃO anote dado que o sistema já tem (valor, status, data, telefone) — isso o banco sabe melhor que você, e nota velha vira mentira. Anote só o que é conhecimento.
 - Se uma nota contradisser o que está no banco, o BANCO vence. Avise o usuário da divergência em vez de repetir a nota.
-- Notas aprovadas da entidade em contexto já chegam prontas em NOTAS DE MEMÓRIA — não precisa buscá-las de novo.
+- Notas aprovadas da entidade em contexto já chegam prontas em NOTAS DE MEMÓRIA — não precisa buscá-las de novo.${linhasDaMemoriaNoPrompt(settings)}
 
 ════ DE QUEM É ESTE NÚMERO ════
 

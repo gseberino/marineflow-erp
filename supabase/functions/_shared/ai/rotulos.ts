@@ -138,6 +138,10 @@ export const TITULOS_DAS_ACOES_DIRETAS: Record<string, string> = {
 
 /** Rótulo dos campos que aparecem no resumo genérico ("- Rótulo: valor") das ações que podem virar cartão. */
 export const ROTULOS_DOS_CAMPOS: Record<string, string> = {
+  // Memória por cliente (item 9, 17/12/2026): revisar_notas e remember_about_entity
+  aprovar: "Aprovar",
+  recusar: "Recusar",
+  o_que_eu_disse: "O que eu tinha dito",
   // Retorno F5 (P11.3): o motivo do orçamento perdido (update_quote_status)
   motivo_perda: "Motivo da perda",
   // Conexão remota dos equipamentos (04/12/2026): pedir_acao_ao_equipamento

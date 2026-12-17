@@ -77,6 +77,7 @@ import { resumirAplicacaoDoPreco } from "./tools/quotes.ts";
 import { FALHA_AO_CONFERIR_O_CLIENTE, resumirTrocaDeContato } from "./tools/clients.ts";
 // pacote 1, S4 (24/11/2026): o cartão da nota global mostra o texto inteiro da regra.
 import { resumirNotaGlobal } from "./tools/memory.ts";
+import { resumirRevisaoDeNotas } from "./memoria/notas-para-aprovar.ts";
 // pacote 1, S6 (24/11/2026): o turno que leu texto de fora (conversa, e-mail, fornecedor) e depois grava cadastro, contato,
 // preço ou memória.
 import { leuTextoDeFora, LEITURAS_DE_TEXTO_DE_FORA, LINHA_DO_SIM_DEPOIS_DE_TEXTO_DE_FORA, riscoDepoisDeTextoDeFora } from "./texto-de-fora.ts";
@@ -259,6 +260,7 @@ const TOOL_LABELS_PT: Record<string, string> = {
   // As que pedem confirmação quando chegam pela rede de segurança (perfil-operacao.ts,
   // SO_PELA_REDE): sem rótulo, o dono aprovava um nome técnico em inglês às cegas.
   review_entity_note: "Aprovar ou rejeitar anotação da memória",
+  revisar_notas: "Aprovar/recusar notas da memória", // item 9 (17/12/2026)
   convert_external_quote_to_so: "Converter orçamento externo em OS",
   remove_service_order_step: "Remover passo do roteiro",
   reopen_service_order_step: "Reabrir passo do roteiro",
@@ -692,6 +694,8 @@ export async function buildPendingSummary(
   // Nota global da memória (pacote 1, S4, 24/11/2026): a regra entra no texto de todo turno, então o "sim" é sobre o
   // texto INTEIRO dela, sem corte, e o assunto.
   if (toolName === "remember_note") return resumirNotaGlobal(args);
+  // Notas para aprovar (item 9, 17/12/2026): o "sim" é sobre o texto de cada nota, lido do banco pelo número.
+  if (toolName === "revisar_notas") return await resumirRevisaoDeNotas(admin, args);
   // Resposta a e-mail (08/10/2026): o "sim" é sobre o texto EXATO que vai sair, de qual caixa e
   // para quem — lido do rascunho guardado, não do que o modelo diz.
   if (toolName === "enviar_resposta_email") {

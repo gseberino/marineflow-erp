@@ -152,12 +152,17 @@ NAO_SAO_TOOLS.add("receivable_id");
 NAO_SAO_TOOLS.add("contato_id");
 // quando o dono já cobrou à mão, na régua de cobrança (02/12/2026)
 NAO_SAO_TOOLS.add("cobrado_a_mao_em");
+// memória por cliente (item 9, 17/12/2026): valores e argumento de remember_about_entity e o campo do get_client_360
+for (const c of ["correcao_do_dono", "texto_de_terceiro", "o_que_eu_disse", "resumo_do_cliente"]) NAO_SAO_TOOLS.add(c);
 
 /** A conversa dos comprovantes ligada (F2): as linhas dos CMPs só entram no prompt assim. */
 const CONVERSA_LIGADA = { comprovante_fluxo: "dono", comprovante_conversa: "on" };
 
-/** Item cancelado (F5): o bloco "TIRAR um item" só entra ligado; o padrão daqui liga, para as regras de nomes cobrirem. */
-const TUDO_LIGADO = { ...CONVERSA_LIGADA, item_cancelado: "on" };
+/**
+ * Item cancelado (F5): o bloco "TIRAR um item" só entra ligado; o padrão daqui liga, para as regras de nomes cobrirem.
+ * Memória por cliente (item 9): as linhas novas da seção MEMÓRIA também só entram ligadas.
+ */
+const TUDO_LIGADO = { ...CONVERSA_LIGADA, item_cancelado: "on", memoria_cliente: "on" };
 
 function textoDoPrompt(settings: Record<string, string> = TUDO_LIGADO): string {
   // Os dois canais: o bloco estável é o mesmo, mas o volátil do WhatsApp tem texto próprio. Com a

@@ -107,6 +107,7 @@ import { aplicarCarona, caronaDoTurno, comCarona, juntarCarona, osDoJob, osDoTur
 import { caronaDoRetorno } from "../_shared/whatsapp/retorno-carona.ts";
 import { omitirResultadosDoRetorno } from "../_shared/ai/tools/retorno.ts";
 import { STATUS_INJETAVEL, colunaDaEntidade } from "../_shared/ai/memory-scope.ts";
+import { linhasDoClienteNoContexto } from "../_shared/ai/memoria/resumo-do-cliente.ts";
 import { podarHistoricoParaLLM } from "../_shared/ai/context-pruning.ts";
 import { filtrarPorCanal } from "../_shared/ai/channel-scope.ts";
 import { carregarJanela, marcarResultadosAnteriores } from "../_shared/ai/history-window.ts";
@@ -1945,7 +1946,14 @@ servirComCors(async (req) => {
     // A tela sabe qual entidade está aberta (context.entityType/entityId) — se for cliente,
     // ativo ou fornecedor, o que já aprendemos sobre ela entra sozinho no contexto.
     const colunaEntidade = colunaDaEntidade(context.entityType);
-    if (colunaEntidade && context.entityId) {
+    // Item 9 (17/12/2026): tela de CLIENTE com memoria_cliente 'on' e cargo que vê o resumo → o resumo (e as notas
+    // aprovadas que chegaram depois dele) no lugar das notas soltas. null = o caminho de antes.
+    const doResumo = context.entityType === "client" && context.entityId
+      ? await linhasDoClienteNoContexto(admin, context.entityId, settings, userRole)
+      : null;
+    if (doResumo) {
+      memoryNotes.push(...doResumo);
+    } else if (colunaEntidade && context.entityId) {
       try {
         const { data: entRows } = await admin
           .from("ai_operator_memory_notes")
