@@ -14,7 +14,7 @@
 //
 // Uso:
 //   node scripts/publicar-ai-agent.mjs --ensaio        ← faz tudo, menos o deploy (e diz a versão que está no ar)
-//   node scripts/publicar-ai-agent.mjs                 ← publica, se tudo passar
+//   node scripts/publicar-ai-agent.mjs                 ← publica, se tudo passar (o CLI pede a confirmação da pessoa)
 //   node scripts/publicar-ai-agent.mjs --com-ao-vivo   ← inclui a camada ao vivo (precisa de SUPABASE_URL e
 //                                                        SUPABASE_SERVICE_ROLE_KEY exportadas e do PC de pé)
 // Saída 0 = tudo verde (e, sem --ensaio, publicado e conferido). Qualquer outra = parou no passo que falhou.
@@ -126,9 +126,13 @@ if (ENSAIO) {
 }
 if (antes === null) parar("não consegui ler a versão no ar antes do deploy (sem ela não dá para conferir depois)");
 // --use-api: empacota no servidor, sem Docker (com o Docker parado o CLI fica pendurado sem erro — CLAUDE.md).
-// --yes: o CLI 3.x só aceita mudança no projeto hospedado com ele; a confirmação é rodar este script sem --ensaio.
-const deploy = rodar("npx", ["supabase", "functions", "deploy", FUNCAO, "--project-ref", PROJETO, "--use-api", "--yes"], { timeoutMs: 10 * 60_000 });
-if (deploy.status !== 0) parar(`o deploy saiu com ${deploy.status}${deploy.status === 124 ? " (tempo esgotado: o CLI travou)" : ""}`);
+// SEM --yes, de propósito: o CLI pergunta no terminal e a PESSOA confirma o deploy (o script não confirma por ela; em
+// modo agente, sem --yes, o CLI recusa — é o que se quer). Rode num terminal de verdade para poder responder.
+console.log("  o CLI vai pedir confirmação: responda no terminal para publicar (ou recuse para parar aqui).");
+const deploy = rodar("npx", ["supabase", "functions", "deploy", FUNCAO, "--project-ref", PROJETO, "--use-api"], { timeoutMs: 10 * 60_000 });
+if (deploy.status !== 0) {
+  parar(`o deploy saiu com ${deploy.status}${deploy.status === 124 ? " (tempo esgotado: o CLI travou)" : " (recusado na confirmação ou erro do CLI)"}`);
+}
 const depois = versaoNoAr();
 console.log(`  versão no ar: ${antes} → ${depois ?? "?"}`);
 if (depois === null || depois <= antes) parar(`a versão não subiu (${antes} → ${depois ?? "?"}): o deploy não pegou`);
