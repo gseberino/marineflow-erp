@@ -45,6 +45,7 @@
 //
 // Reverter: riscoDepoisDeTextoDeFora devolver o risco como veio (uma linha); o resto fica inerte.
 import { NOME_DA_FERRAMENTA_EXTRA } from "./ferramenta-extra.ts";
+import { MARCA_DO_ARQUIVO } from "./midia/conteudo-do-arquivo.ts";
 import type { RiscoNoServidor, RiskLevel } from "./tools/registry.ts";
 
 // ─── As três listas ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -170,6 +171,9 @@ export function nomeDaFerramentaUsada(entrada: string): string | null {
  */
 export function leuTextoDeFora(ferramentasUsadas: unknown, textoDoTurno?: unknown): boolean {
   if (typeof textoDoTurno === "string" && textoDoTurno.trimStart().startsWith(MARCA_DO_VIGIA)) return true;
+  // Item 7 (17/12/2026): o turno do dono que traz o conteúdo de uma foto/PDF (midia/ler-midia.ts). O arquivo pode ter
+  // sido escrito por outra pessoa (o orçamento do fornecedor encaminhado): vale como leitura de fora desde a 1ª chamada.
+  if (typeof textoDoTurno === "string" && textoDoTurno.includes(MARCA_DO_ARQUIVO)) return true;
   if (ferramentasUsadas === undefined || ferramentasUsadas === null) return false;
   if (!Array.isArray(ferramentasUsadas)) return true;
   return ferramentasUsadas.some((entrada) => {

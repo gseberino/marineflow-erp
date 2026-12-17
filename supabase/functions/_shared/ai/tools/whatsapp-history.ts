@@ -109,7 +109,18 @@ export function textoDaMensagem(m: { body?: string | null; message_type?: string
     if (tipo === "sticker") return "figurinha";
     return "(sem texto)";
   }
-  return b.length > TETO_TEXTO ? b.slice(0, TETO_TEXTO) + "…" : b;
+  // Item 7 (17/12/2026): foto com legenda e documento (o corpo é a legenda ou o nome do arquivo) não foram LIDOS.
+  // Sem o aviso, o nome "orcamento.pdf" parecia o conteúdo.
+  const prefixo = midiaNaoLida(m) ? (tipo === "image" ? "📷 imagem (não lida) — legenda: " : "📎 arquivo (não lido): ") : "";
+  const texto = prefixo + b;
+  return texto.length > TETO_TEXTO ? texto.slice(0, TETO_TEXTO) + "…" : texto;
+}
+
+/** Foto ou documento cujo conteúdo ainda não foi lido (o corpo lido começa com 📷 ou 📄). */
+export function midiaNaoLida(m: { body?: string | null; message_type?: string | null }): boolean {
+  if (m.message_type !== "image" && m.message_type !== "document") return false;
+  const b = String(m.body ?? "").trim();
+  return !b.startsWith("📷") && !b.startsWith("📄");
 }
 
 /** É áudio que ninguém transcreveu? Serve para contar o que ficou de fora. */
@@ -141,7 +152,17 @@ function linha(m: any, dono: Dono | undefined) {
     quem: m.direction === "inbound" ? (dono?.nome ?? "contato") : m.sent_by ? "nós (pelo MarineFlow)" : "nós",
     quando: quandoBR(m.occurred_at ?? m.created_at),
     texto: textoDaMensagem(m),
+    // Item 7: com o id, a foto/o PDF pode ser lido por read_supplier_media (serve para qualquer contato)
+    ...(m.id && midiaNaoLida(m) ? { message_id: m.id } : {}),
   };
+}
+
+/** A nota das fotos/PDFs não lidos de um trecho (null = nenhuma). */
+export function notaDasMidias(msgs: Array<{ body?: string | null; message_type?: string | null }>): string | null {
+  const n = msgs.filter(midiaNaoLida).length;
+  if (n === 0) return null;
+  return `${n} foto(s)/arquivo(s) deste trecho não foram lidos — o conteúdo é desconhecido, não suponha. Para ler, chame ` +
+    "read_supplier_media(message_id) (serve para foto e PDF de qualquer contato); o texto volta como texto de fora.";
 }
 
 export const whatsappHistoryTools: ToolDef[] = [
@@ -252,7 +273,7 @@ export const whatsappHistoryTools: ToolDef[] = [
         };
       }
 
-      const colunas = "direction, body, message_type, occurred_at, created_at, phone_normalized, sent_by";
+      const colunas = "id, direction, body, message_type, occurred_at, created_at, phone_normalized, sent_by";
 
       // ── Conversa de um contato ────────────────────────────────────────────
       if (telefone) {
@@ -289,9 +310,10 @@ export const whatsappHistoryTools: ToolDef[] = [
           em_ordem: "da mais antiga para a mais recente",
           mensagens: msgs.map((m) => linha(m, dono)),
           audios_sem_transcricao: mudos,
-          nota: mudos > 0
-            ? `${mudos} áudio(s) deste trecho não têm transcrição — o conteúdo deles é desconhecido, não suponha.`
-            : null,
+          nota: [
+            mudos > 0 ? `${mudos} áudio(s) deste trecho não têm transcrição — o conteúdo deles é desconhecido, não suponha.` : null,
+            notaDasMidias(msgs),
+          ].filter(Boolean).join(" ") || null,
           aviso_seguranca: AVISO,
         };
       }
