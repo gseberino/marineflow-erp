@@ -5872,3 +5872,11 @@ quatro estão latentes.
 - **Efeito:** com o túnel ou a Evolution pendurados (sem recusar a conexão), quem chama fica esperando até o limite da Edge Function. Na fila (`whatsapp-queue-worker`) isso segura o lote inteiro; num envio síncrono, o chamador só descobre pelo tempo esgotado da plataforma, sem gravar a falha.
 - **Na edge `pedido-de-ajuda`:** contornado sem mexer no provedor — cada envio corre com prazo próprio (`comPrazo` em `pedido-de-ajuda/logica.ts`: texto 20 s, imagem 15 s, link 10 s); estourou = falha incerta, grava `falhou` e responde 502.
 - **Menor mudança:** `signal: AbortSignal.timeout(<n> s)` no `fetch` de `post()`, com o `AbortError`/`TimeoutError` tratado como falha incerta (`excecaoIncerta` já classifica "timed out"/"aborted" como incerta). Não corrigido aqui: o provedor é de todas as funções que mandam WhatsApp.
+
+### [NOVO-grupo-01] Teste do `list_payables_due` depende da data de hoje e passou a falhar em 18/12/2026
+
+- **Encontrado em:** FASE 1 do grupo da oficina (18/12/2026), rodando a suíte inteira das edge functions.
+- **Onde:** `supabase/functions/_shared/pagamentos/semana-cartoes_test.ts:198` ("list_payables_due: as faturas de cartão à parte…"). Falha igual no ramo `session/melhorias-assistente` (a4b16877) e no checkout principal; em 17/12 a mesma suíte passava inteira — o teste usa o relógio de verdade.
+- **Causa (lida no código):** a ferramenta pede a fila até uma data-limite contada do relógio de verdade (`filaDePagamentos(admin, ate)`), e o banco falso do teste devolve esse `ate`. A partir de 18/12 a janela chega a 25/12, o vencimento da fatura ABERTA de R$ 120 do teste, e `cartaoNaJanela` (fatura com vencimento <= ate) passa a somá-la: 2370,78 × 2250,78 e 894,65 × 774,65. É o comportamento certo da regra; o defeito é o teste não fixar a data.
+- **Efeito:** a suíte inteira falha desde 18/12 — inclusive o passo 2 de `scripts/publicar-melhorias-assistente.sh` e de `scripts/publicar-grupo-oficina.sh`, que param nela.
+- **Menor mudança:** fixar a data no teste (o banco falso devolver `ate: "2026-11-29"` em vez de `args.p_ate`, ou injetar o "hoje" na ferramenta). Não corrigido aqui: arquivo de contas a pagar, fora do escopo do grupo.

@@ -3,6 +3,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { createWhatsAppProvider } from "../_shared/whatsapp/factory.ts";
 import { lerAtualizacoesDeStatus, statusQuePodemSerTrocados } from "../_shared/whatsapp/evolution-provider.ts";
+import { jidDoGrupo } from "../_shared/whatsapp/grupo/ler.ts";
+import { depsDoBanco, ouvirGrupo } from "../_shared/whatsapp/grupo/ouvir.ts";
 import { classificarResposta } from "../_shared/ai/comms/reply-router.ts";
 import { lerDataDaResposta } from "../_shared/revisao/data-da-resposta.ts";
 import { ORIGEM_PADRAO, servirComCors } from "../_shared/cors.ts";
@@ -320,6 +322,16 @@ export async function handler(req: Request): Promise<Response> {
         if (error) console.error("[whatsapp-webhook] status", id, status, error.message);
       }
       return jr({ ok: true, type: "status" });
+    }
+
+    // Grupo do WhatsApp — FASE 1, só ouvir (18/12/2026): ver _shared/whatsapp/grupo/ouvir.ts. Fora da lista
+    // (whatsapp_grupos_permitidos, vazia por padrão) descarta com a mesma resposta de sempre; da lista, grava como dado e
+    // PARA aqui: nada de ai-agent, transcrição, resposta, reação, "lida", nem whatsapp_messages.
+    if (jidDoGrupo(payload)) {
+      const waitUntilDoGrupo = (globalThis as any).EdgeRuntime?.waitUntil;
+      return jr(await ouvirGrupo(payload, depsDoBanco(admin, {
+        noFundo: typeof waitUntilDoGrupo === "function" ? (p) => waitUntilDoGrupo.call((globalThis as any).EdgeRuntime, p) : undefined,
+      })));
     }
 
     // Parse incoming message via active provider

@@ -196,3 +196,7 @@ verify_jwt = false
 # Agente remoto do Pi (04/12/2026): a chave do equipamento (sha256 em equipamentos_de_ajuda), não JWT.
 [functions.equipamento-remoto]
 verify_jwt = false
+
+# Resumo diário do grupo da oficina (FASE 1, só ouvir — 18/12/2026): chamado só pelo pg_cron, com x-cron-secret.
+[functions.whatsapp-grupo-resumo]
+verify_jwt = false
