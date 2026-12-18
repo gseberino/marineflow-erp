@@ -6,8 +6,18 @@
  * (ou se ele caiu), as tentativas seguintes vão falhar todas — insistir quarenta vezes
  * transforma um job silencioso numa carga inútil em cima de um serviço já em apuros.
  */
+import { marcaDoPayload, podeTentar } from "../_shared/whatsapp/marca-da-transcricao.ts";
 
 export const DIAS_DA_JANELA = 10;
+
+/**
+ * Item 7 (17/12/2026): o áudio ainda está na fila da repescagem? Fica de fora o que a transcrição já abandonou (teto de
+ * chamadas ou erro permanente, raw_payload.mf_transcricao.desistiu) e o que outra chamada está transcrevendo agora.
+ * Antes não havia teto: o mesmo áudio ruim era tentado toda noite enquanto estivesse na janela.
+ */
+export function aindaNaFila(m: { raw_payload?: unknown }, agora: number = Date.now()): boolean {
+  return podeTentar(marcaDoPayload(m?.raw_payload), agora).ok;
+}
 /**
  * Teto por execução, calibrado pelo tempo: 20 × (4s de pausa + ~2s de transcrição) ≈ 2min,
  * folgado dentro do limite de uma edge function. O que sobrar vem amanhã — é um job diário

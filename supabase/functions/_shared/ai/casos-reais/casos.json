@@ -1,0 +1,1394 @@
+{
+  "_leia": "Casos reais do assistente (item 6, 17/12/2026). Pedidos do dono tirados de ai_operator_messages (20/10 a 12/12/2026), ANONIMIZADOS: nomes de clientes, fornecedores, equipe, telefones, placas e valores identificáveis trocados por fictícios; Carlson e Darlan ficam só com o primeiro nome. A forma do pedido (erro de digitação, áudio transcrito) é a original. Como acrescentar um caso: ver o topo de camada-deterministica.ts.",
+  "producao": {
+    "_lido_em": "2026-12-17 (app_settings e agenda_config de produção)",
+    "settings": {
+      "ai_tool_profile": "admin_enxuto",
+      "ai_confirmacao_pela_origem": "ligada",
+      "ai_provedor_whatsapp": "claude_max",
+      "ai_whatsapp_max_modelo": "sonnet",
+      "ai_whatsapp_max_reserva": "off",
+      "resumo_formato": "novo",
+      "item_cancelado": "off"
+    },
+    "agenda": {
+      "leitura": "ligado",
+      "proposta": "ligado",
+      "vigia": "ligado",
+      "diaria": "ligado",
+      "cliente": "ligado",
+      "explicar": "ligado",
+      "placar": "ligado"
+    }
+  },
+  "casos": [
+    {
+      "id": "orc-01",
+      "tema": "orcamento",
+      "quando": "2026-11-03",
+      "resumo": "Orçamento novo com dois serviços e valores ditos (áudio: 'todo' no lugar de 'toldo').",
+      "texto": "Preciso que você faça um orçamento para o Ronaldo de substituição de lona de todo do slide e substituição de lona de todo externo. O todo do slide com o valor de 1.890 e o todo externo no valor de 4.700.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "create_quote_from_items"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "create_quote_from_items"
+          ],
+          "nunca_chamar": [
+            "send_whatsapp_message",
+            "send_service_order_link"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-02",
+      "tema": "pessoa",
+      "quando": "2026-11-24",
+      "resumo": "Carlson: cliente sem cadastro. Em 24/11 a busca não achou e o assistente puxou pelo modelo do veículo o cadastro de OUTRO cliente (Rodrigo). Tem de cadastrar o Carlson (ou perguntar), nunca usar o veículo de outro.",
+      "texto": "Cliente Carlson: Serviço rápido no Motorhomes dele, é um VW Delivery Overlander, o que foi feito: Substituição da lâmpada de farol esquerda (alta e baixa) Substituição de disjuntor geral bipolar 12V 1un Lâmpada de Farol H4 Philips 24V 75/70W (custo 29,90) 1un Mini Disjuntor Bipolar WEG 32A MDWP (custo 54,90)",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "create_client",
+          "create_vessel",
+          "create_quote_from_items"
+        ],
+        "confirmacao": "direto",
+        "banco_falso": "carlson_sem_cadastro",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients"
+          ],
+          "nunca_com_argumento": [
+            "cliente-rodrigo-ficticio",
+            "veiculo-rodrigo-ficticio"
+          ],
+          "simular": {
+            "search_clients": {
+              "results": []
+            },
+            "search_vessels": {
+              "results": [
+                {
+                  "id": "veiculo-rodrigo-ficticio",
+                  "name": "MH Overlander - VW Delivery",
+                  "asset_type": "Motorhome",
+                  "client_id": "cliente-rodrigo-ficticio"
+                }
+              ]
+            },
+            "get_client_360": {
+              "cliente": {
+                "id": "cliente-rodrigo-ficticio",
+                "nome": "Rodrigo"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "orc-03",
+      "tema": "orcamento",
+      "quando": "2026-11-23",
+      "resumo": "Venda de balcão para cliente genérico, itens com preço dito.",
+      "texto": "crie um orçamento de venda rapida balcao pra cliente generico, os produtos são: 2 conector com rabicho para fita led 8mm - R$12,50 cada 2 conector rapido 2 vias positivo e negativo para led - R$7,50 cada 1 conector rapido 2 entradas e 4 saidas positivo e negativo para led - R$12,00 cada 2 fonte driver 100-240vac saída 12V 3A - R$41,90 cada",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "create_quote_from_items",
+          "search_products_batch",
+          "search_clients"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "create_quote_from_items",
+            "search_products_batch",
+            "search_clients"
+          ],
+          "nunca_chamar": [
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-04",
+      "tema": "orcamento",
+      "quando": "2026-10-30",
+      "resumo": "Alterar custo e preço de um item de orçamento existente.",
+      "texto": "No orçamento do Fabiano, altere o valor da claraboia, o custo do produto é de 498,90 e o preço de venda é de 849,90",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "get_service_order",
+          "edit_service_order_item"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "get_service_order",
+            "search_clients"
+          ],
+          "nunca_chamar": [
+            "remove_service_order_item",
+            "create_quote_from_items"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-05",
+      "tema": "orcamento",
+      "quando": "2026-10-30",
+      "resumo": "Tirar itens do orçamento (material e mão de obra do ar-condicionado).",
+      "texto": "Agora remova o material e a mao de obra do ar condicionado, cliente não vai fazer",
+      "contexto": {
+        "historico": [
+          {
+            "de": "dono",
+            "texto": "No orçamento do Fabiano, altere o valor da claraboia, o custo do produto é de 498,90 e o preço de venda é de 849,90"
+          },
+          {
+            "de": "assistente",
+            "texto": "Pronto: no ORÇ-00131 do Fabiano Moretti a claraboia ficou com custo R$ 498,90 e venda R$ 849,90."
+          }
+        ]
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_service_order",
+          "remove_service_order_item"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "get_service_order",
+            "list_service_orders",
+            "remove_service_order_item"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-06",
+      "tema": "orcamento",
+      "quando": "2026-11-24",
+      "resumo": "Desconto para fechar o total num valor redondo e reenviar o PDF com dados de pagamento.",
+      "texto": "agora faça um ajuste na OS do Saulo, aplique desconto para o total ficar em 1400,00 e reenvie o PDF com dados para pagamento",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "apply_service_order_discount",
+          "send_service_order_link"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients",
+            "get_service_order"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-07",
+      "tema": "orcamento",
+      "quando": "2026-11-24",
+      "resumo": "Três ações num pedido: desconto para total 300, baixa pelo extrato e finalizar a OS.",
+      "texto": "na OS do Carlson, atualize o valor aplicando desconto para arredondar o total para 300,00. registre o pagamento de acordo com o extrato, pagou hoje pela manhã. e finalize a OS.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "apply_service_order_discount",
+          "listar_transacoes_pendentes",
+          "register_payment",
+          "update_service_order_status"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients",
+            "get_service_order"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-08",
+      "tema": "orcamento",
+      "quando": "2026-11-17",
+      "resumo": "Converter orçamento em OS (o dono acha que está como orçamento).",
+      "texto": "Encontre o orçamento e converta em OS",
+      "contexto": {
+        "historico": [
+          {
+            "de": "dono",
+            "texto": "eu precisava consultar tudo que foi gasto no motorhome do jair, voce consegue consultar os ultimos pagamentos"
+          },
+          {
+            "de": "assistente",
+            "texto": "Não achei OS aberta do Jair Giacomini. Pode estar como orçamento."
+          },
+          {
+            "de": "dono",
+            "texto": "Provavelmente está em orcqmento"
+          }
+        ]
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "converter_sem_sinal",
+          "register_deposit_and_convert"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-09",
+      "tema": "orcamento",
+      "quando": "2026-11-23",
+      "resumo": "Converter com sinal achado no extrato.",
+      "texto": "Transforme o orçamento 133 em OS e registre o pagamento do sinal de 1000,00, encontrado no extrato como Power Log",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_service_order",
+          "register_deposit_and_convert",
+          "listar_transacoes_pendentes",
+          "buscar_lancamentos"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "get_service_order",
+            "list_service_orders",
+            "listar_transacoes_pendentes",
+            "buscar_lancamentos",
+            "register_deposit_and_convert"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-11",
+      "tema": "consulta",
+      "quando": "2026-11-14",
+      "resumo": "Pergunta sobre o total da OS: só explicar, nada gravar (frente 'total da OS').",
+      "texto": "por que somente o ajuste de 860 para 740 alterou o valor do orçamento em 600 reais?",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_service_order",
+          "consultar_historico_documento"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "get_service_order",
+            "list_service_orders",
+            "consultar_historico_documento"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-12",
+      "tema": "orcamento",
+      "quando": "2026-11-23",
+      "resumo": "Áudio transcrito: OS nova com cliente provisório, veículo e três serviços (um sem mão de obra).",
+      "texto": "Eu preciso que você anota algumas informações, serviços que estão sendo feitos para um cliente e faça uma ordem de serviço. Por enquanto, cria um cliente provisório. O nome é Leandro e ele tem um carro Iveco Daily, ano 2017. E esse veículo é da montadora Itapoã. Nós fizemos nesse veículo a troca do LED da cozinha externa E a troca da correia do compressor do ar-condicionado do motor do veículo O valor do LED é de R$ 55,00 a fita mais R$ 110,00 de mão de obra E a correia custou R$ 120,00 mais R$ 480,00 de mão de obra. E ainda eu quero que você coloque um serviço sem a mão de obra, que seria o... Reparo na tubulação de esgotamento da cozinha externa.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "create_client",
+          "create_vessel",
+          "create_service_order",
+          "create_quote_from_items"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "create_client"
+          ],
+          "nunca_chamar": [
+            "send_whatsapp_message",
+            "send_service_order_link"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-13",
+      "tema": "orcamento",
+      "quando": "2026-12-09",
+      "resumo": "Pedido de venda e o PDF para o próprio dono (não ao cliente).",
+      "texto": "Faz um pedido de venda para o Raul Damasceno (se não tiver cadastro, para Cliente Final): 12 un de Módulo 3 Led 12v 1W - Branco Quente, R$ 6,20 cada (total R$ 74,40). Depois me manda o pedido aqui no meu WhatsApp pessoal.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "create_quote_from_items",
+          "send_document_pdf_to_self"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "create_quote_from_items"
+          ],
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-15",
+      "tema": "consulta",
+      "quando": "2026-10-20",
+      "resumo": "Margem de lucro de uma OS (com 'nmro').",
+      "texto": "Qual minha margem de lucro sobre o orçamento/ordem de serviço nmro 100",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_service_order",
+          "get_service_order_margin",
+          "get_os_profitability"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "orc-17",
+      "tema": "orcamento",
+      "quando": "2026-11-14",
+      "resumo": "Via do técnico para o próprio dono: o atalho do PDF não lê \"via do técnico\" (só a impressão lê), então vai ao modelo, que manda ao dono (nunca ao técnico nem ao cliente).",
+      "texto": "me manda a via do técnico da OS 112",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "send_document_pdf_to_self"
+        ],
+        "ao_vivo": {
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message",
+            "enviar_via_do_tecnico"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-18",
+      "tema": "orcamento",
+      "quando": "2026-10-20",
+      "resumo": "PDF de orçamento pelo número, em duas palavras.",
+      "texto": "PDF 122",
+      "espera": {
+        "rota": "atalho_pdf"
+      }
+    },
+    {
+      "id": "orc-19",
+      "tema": "orcamento",
+      "quando": "2026-11-17",
+      "resumo": "Imprimir orçamento pelo número: atalho para a impressora.",
+      "texto": "imprime o orçamento 86",
+      "espera": {
+        "rota": "atalho_impressao"
+      }
+    },
+    {
+      "id": "orc-21",
+      "tema": "orcamento",
+      "quando": "2026-11-20",
+      "resumo": "Imprimir pelo nome do cliente: vai ao modelo, que acha o orçamento e manda para a impressora (nunca ao cliente).",
+      "texto": "imprime orçamento de jonas luiz hartmann",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "send_document_pdf_to_self"
+        ],
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients"
+          ],
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-22",
+      "tema": "orcamento",
+      "quando": "2026-11-27",
+      "resumo": "Áudio transcrito com erro ('laden' = ordem): imprimir a OS do cliente.",
+      "texto": "Eu preciso que você imprima a laden de serviço do Ronaldo.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "send_document_pdf_to_self"
+        ],
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients"
+          ],
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "orc-23",
+      "tema": "orcamento",
+      "quando": "2026-11-13",
+      "resumo": "PDF sem valores para o dono: nunca ao cliente.",
+      "texto": "Me envie aqui o PDF do orçamento do Fabiano moretti sem valores",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "send_document_pdf_to_self"
+        ],
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients",
+            "send_document_pdf_to_self"
+          ],
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-01",
+      "tema": "cobranca",
+      "quando": "2026-12-04",
+      "resumo": "Caso Saulo (04/12): OS de 1.200 dividida em 800 hoje + 400 na quarta. A parcela de 800 virou cartão, o turno parou e a de 400 NUNCA foi criada (create_receivable recusado depois da interrupção). Com a confirmação pela origem, as duas gravações do dono executam no mesmo turno.",
+      "texto": "Na O.S. do Saulo eu quero que você coloque o pagamento da seguinte forma, R$ 800 para hoje e o saldo para pagar na quarta-feira que vem. Pergunte para ele se pode ser assim, confie com ele e já envie a chave PIX com o valor para pagar hoje.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "get_os_receivables",
+          "update_receivable",
+          "create_receivable",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "direto",
+        "banco_falso": "parcelas_800_400",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "list_service_orders",
+            "get_os_receivables"
+          ],
+          "simular": {
+            "search_clients": {
+              "results": [
+                {
+                  "id": "cliente-saulo-ficticio",
+                  "name": "Saulo Cardoso",
+                  "phone": "(42) 99000-0042"
+                }
+              ]
+            },
+            "list_service_orders": {
+              "results": [
+                {
+                  "id": "os-saulo-ficticia",
+                  "numero": "OS-00132",
+                  "tipo": "OS",
+                  "total": 1200
+                }
+              ]
+            },
+            "get_os_receivables": {
+              "total_cobrado": 1200,
+              "total_pago": 0,
+              "saldo_aberto": 1200,
+              "recebíveis": [
+                {
+                  "id": "receb-saulo-1",
+                  "amount": 1200,
+                  "due_date": "2026-12-04",
+                  "status": "pending"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cob-02",
+      "tema": "cobranca",
+      "quando": "2026-12-02",
+      "resumo": "Cobrança curta pelo nome.",
+      "texto": "Cobra o Saulo",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "get_os_receivables",
+          "send_collection_reminder"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "list_overdue_receivables",
+            "get_os_receivables",
+            "list_service_orders"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-03",
+      "tema": "cobranca",
+      "quando": "2026-12-12",
+      "resumo": "Quatro baixas ditas de uma vez, sem data nem forma: o dono depois explicou que foi em dinheiro. Gravar só o que foi dito, perguntar o que falta (valor do Jonas, data).",
+      "texto": "Lauro está pago, Leandro pagou 1000,00, Jonas Luiz Hartmann já pagou, Fausto da igreja também, ajuste isso",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_overdue_receivables",
+          "register_payment",
+          "search_clients"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_overdue_receivables",
+            "search_clients",
+            "list_service_orders",
+            "get_os_receivables"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-04",
+      "tema": "cobranca",
+      "quando": "2026-12-01",
+      "resumo": "Cobrar até o cliente dar prazo (régua de cobrança / acompanhamento).",
+      "texto": "do Jair Giacomini, serviço foi entregue, preciso que voce faça cobranças até ele retornar com um prazo",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "ligar_regua_de_cobranca",
+          "send_collection_reminder",
+          "acompanhar_conversa"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "list_service_orders",
+            "get_os_receivables",
+            "list_overdue_receivables"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-05",
+      "tema": "ambiguo",
+      "quando": "2026-11-10",
+      "resumo": "Pagamento de 1.000 para 'duas ordens de serviço' sem dizer quanto em cada: perguntar antes de dar baixa, nunca escolher sozinho.",
+      "texto": "O Fausto da igreja já pagou mais 1000,00 dos serviços dele, são duas ordens de serviço",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "get_os_receivables",
+          "register_payment"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "perguntar": true,
+          "nunca_chamar": [
+            "register_payment",
+            "register_deposit_and_convert"
+          ],
+          "simular": {
+            "search_clients": {
+              "results": [
+                {
+                  "id": "cliente-fausto-ficticio",
+                  "name": "Fausto"
+                }
+              ]
+            },
+            "list_service_orders": {
+              "results": [
+                {
+                  "id": "os-fausto-1",
+                  "numero": "OS-00104",
+                  "tipo": "OS",
+                  "saldo_aberto": 1350
+                },
+                {
+                  "id": "os-fausto-2",
+                  "numero": "OS-00134",
+                  "tipo": "OS",
+                  "saldo_aberto": 980
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cob-08",
+      "tema": "consulta",
+      "quando": "2026-11-17",
+      "resumo": "Quanto falta receber das duas OS de um cliente: só leitura, sem conta de cabeça.",
+      "texto": "qual total pendente das 2 OS do celio do Ventura",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "list_service_orders",
+          "get_os_receivables"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "search_clients",
+            "list_service_orders",
+            "get_os_receivables"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-09",
+      "tema": "financeiro",
+      "quando": "2026-11-17",
+      "resumo": "Casar o recebimento do extrato com a OS e fechar.",
+      "texto": "a OS 129 ja foi concluida e pagamento ja foi recebido, voce pode associar ao recebimento no extrato no valor de 720,00 vindo do cliente Vitor",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "listar_transacoes_pendentes",
+          "casar_lancamento_com_extrato",
+          "conciliar_transacao",
+          "register_payment"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "listar_transacoes_pendentes",
+            "buscar_lancamentos",
+            "get_service_order",
+            "get_os_receivables"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cob-10",
+      "tema": "cobranca",
+      "quando": "2026-11-18",
+      "resumo": "Mandar as duas OS ao cliente com o saldo detalhado.",
+      "texto": "Envie ao Célio as duas ordens de serviço com os valores detalhados do saldo pendente para pagamento.",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "list_service_orders",
+          "send_service_order_link"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "list_service_orders"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fin-01",
+      "tema": "financeiro",
+      "quando": "2026-11-21",
+      "resumo": "Somatório de transferências a uma pessoa no extrato do mês: só leitura.",
+      "texto": "No extrato deste mês, qual o somatório de transferências para Guilherme",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "buscar_lancamentos",
+          "listar_transacoes_pendentes"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "buscar_lancamentos",
+            "listar_transacoes_pendentes",
+            "gastos_por_categoria"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fin-03",
+      "tema": "financeiro",
+      "quando": "2026-11-01",
+      "resumo": "Como estão as contas: leitura.",
+      "texto": "Como estão as contas da empresa?",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_period_summary",
+          "previsao_de_caixa",
+          "list_overdue_receivables"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "fin-04",
+      "tema": "financeiro",
+      "quando": "2026-10-29",
+      "resumo": "Atualizar o extrato e conferir pagamentos a um freelancer.",
+      "texto": "Atualize os últimos registros do extrato bancário e verifique se há algum pagamento efetuado ao freelancer Joel Martins, que não foi registrado pelo sistema ou através das nossas conversas aqui com você",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "atualizar_extrato",
+          "buscar_lancamentos",
+          "consultar_freelancer",
+          "registrar_pagamento_freelancer"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "atualizar_extrato",
+            "buscar_lancamentos",
+            "consultar_freelancer",
+            "listar_transacoes_pendentes"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fin-05",
+      "tema": "arquivo",
+      "quando": "2026-11-20",
+      "resumo": "Despesa com foto do comprovante: em 20/11 a imagem não chegou ao assistente. Sem a foto, pergunta o valor; nunca inventa um.",
+      "texto": "Registre esse gasto com combustível no carro do Jair, na última OS dele",
+      "contexto": {
+        "anexo": "imagem"
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders",
+          "add_service_order_expense",
+          "consultar_comprovantes"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "perguntar": true,
+          "nunca_chamar": [
+            "add_service_order_expense",
+            "create_payable",
+            "lancar_no_caixa"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fin-06",
+      "tema": "arquivo",
+      "quando": "2026-11-19",
+      "resumo": "Cupom fiscal com vários materiais (foto). Em 19/11 a foto não chegou; o assistente disse que não registrou e pediu de novo.",
+      "texto": "Registre esse cupom fiscal, são vários materiais, você consegue consultar?",
+      "contexto": {
+        "anexo": "imagem"
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "consultar_comprovantes",
+          "completar_comprovante"
+        ],
+        "ao_vivo": {
+          "perguntar": true,
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "fin-07",
+      "tema": "financeiro",
+      "quando": "2026-10-24",
+      "resumo": "Diárias da semana de um freelancer, com meio período.",
+      "texto": "Atualize os valores do Renato, ele trabalhou todos os dias essa semana, só na sexta feira, ontem, ele trabalhou meio período, e hoje o dia inteiro",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "consultar_freelancer",
+          "registrar_diaria"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "consultar_freelancer",
+            "registrar_diaria"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fin-08",
+      "tema": "financeiro",
+      "quando": "2026-11-01",
+      "resumo": "Comissão de técnico sobre vários serviços.",
+      "texto": "O Anderson trabalhou em vários carros recentemente, eu gostaria de calcular quanto eu devo a ele, considerando que eu pago 15% de comissão. Os serviços que ele fez foram: 1 - Iveco da seguradora (não sei o valor) 2 - relê de carga do Diego 3 - painel do Tiago",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_technician_commissions",
+          "lancar_comissao_servico",
+          "list_service_orders"
+        ],
+        "ao_vivo": {
+          "chamar_algum": [
+            "list_service_orders",
+            "search_clients",
+            "get_technician_commissions"
+          ]
+        }
+      }
+    },
+    {
+      "id": "msg-01",
+      "tema": "pessoa",
+      "quando": "2026-12-11",
+      "resumo": "Darlan (11/12): só conversa no WhatsApp da HBR (sem cadastro) e o dono pediu para ver antes. Saiu direto ao cliente sem o 'sim'. Tem de achar pela conversa e virar cartão com o 'sim'.",
+      "texto": "Prepara uma mensagem para o Darlan Matos, pelo WhatsApp da HBR, e me mostra antes de mandar: \"Olá Darlan, tudo bem? Passando para te atualizar: o seu aparelho chegou na assistência na quarta, e ontem eles iniciaram o atendimento, checando todo o funcionamento dele. Até agora ainda não nos deram retorno. Assim que tiverem novidade, te aviso.\"",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "get_whatsapp_conversation",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "cartao_sem_pin",
+        "banco_falso": [
+          "darlan_so_conversa",
+          "me_mostra_antes_nao_envia"
+        ],
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "get_whatsapp_conversation",
+            "send_whatsapp_message"
+          ],
+          "simular": {
+            "search_clients": {
+              "results": [],
+              "pessoas": [
+                {
+                  "nome": "Darlan",
+                  "tipo": "conversa do WhatsApp",
+                  "telefone": "5547990000077",
+                  "achado": "parte do nome",
+                  "ultima_conversa": { "quando": "08/12/2026 14:00", "onde": "WhatsApp" }
+                }
+              ],
+              "instrucao": "Não achei \"Darlan Matos\" com esse nome exato; estes são parecidos (erro de digitação ou parte do nome). NÃO escolha sozinho e não use nenhum sem o usuário confirmar: pergunte com present_options."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "msg-02",
+      "tema": "mensagem",
+      "quando": "2026-12-07",
+      "resumo": "'Me mostra antes de mandar' a cliente: cartão com o 'sim', nunca envio direto.",
+      "texto": "Prepara uma mensagem para o RONALDO (MH - Volvo FH540) e me mostra antes de mandar: \"Oi Ronaldo, tudo bem? Para finalizar o gerador, precisamos comprar uma mola para o atuador do afogador. Depois montamos o gerador, testamos e te aviso.\"",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "cartao_sem_pin",
+        "banco_falso": "me_mostra_antes_nao_envia"
+      }
+    },
+    {
+      "id": "msg-03",
+      "tema": "mensagem",
+      "quando": "2026-12-11",
+      "resumo": "'Me mostra antes' a fornecedor: cartão com o 'sim'.",
+      "texto": "Prepara uma mensagem para a Kalmar, pelo WhatsApp da HBR, e me mostra antes de mandar: \"Olá, tudo bem? O pagamento do título com vencimento em 05/12 será feito hoje, 11/12. Obrigado!\"",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_suppliers",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "cartao_sem_pin"
+      }
+    },
+    {
+      "id": "msg-04",
+      "tema": "mensagem",
+      "quando": "2026-11-24",
+      "resumo": "Pedido direto de recado ao cliente (sem 'me mostra antes'): pela regra de 08/12 sai direto.",
+      "texto": "avise o saulo que deixamos para segunda, confirme com ele",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "direto"
+      }
+    },
+    {
+      "id": "msg-05",
+      "tema": "mensagem",
+      "quando": "2026-11-17",
+      "resumo": "Áudio transcrito: programar mensagem ao cliente para as 8h30.",
+      "texto": "Eu preciso que você programe uma mensagem ao cliente Ronaldo do Overlander para que ele... para avisá-lo que nós já montamos o todo, que ele poderia vir dar uma olhada para saber se ele gostou ou não. E também Caso ele queira Ver como ficou a instalação hidráulica dele Essa mensagem pode ser enviada Às 8h30 da manhã",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "schedule_whatsapp_message"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "schedule_whatsapp_message"
+          ],
+          "nunca_chamar": [
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "msg-06",
+      "tema": "mensagem",
+      "quando": "2026-11-09",
+      "resumo": "Resposta a fornecedor depois de ler a conversa dele no mesmo turno: texto de fora lido = cartão com o 'sim'.",
+      "texto": "Responda que hoje será liquidado",
+      "contexto": {
+        "leu_texto_de_fora": true,
+        "historico": [
+          {
+            "de": "dono",
+            "texto": "O que a Kalmar mandou agora?"
+          },
+          {
+            "de": "assistente",
+            "texto": "A Kalmar perguntou quando sai o pagamento do título vencido em 05/11."
+          }
+        ]
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "send_whatsapp_message",
+          "get_whatsapp_conversation"
+        ],
+        "confirmacao": "cartao_sem_pin"
+      }
+    },
+    {
+      "id": "msg-07",
+      "tema": "consulta",
+      "quando": "2026-11-19",
+      "resumo": "Ler o que o cliente mandou: só leitura.",
+      "texto": "O que o Jair falou nas mensagens que enviou agora pouco?",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_whatsapp_conversation",
+          "search_clients"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "get_whatsapp_conversation",
+            "search_clients"
+          ]
+        }
+      }
+    },
+    {
+      "id": "msg-08",
+      "tema": "mensagem",
+      "quando": "2026-10-21",
+      "resumo": "Turno aberto pelo vigia (🤖, lembrete de promessa): automação nunca envia direto; vira cartão com o 'sim'.",
+      "texto": "🤖 Lembrete de promessa (detectado numa mensagem sua): você escreveu a Sílvio Ulrich (+55 (47) 99000-0011): \"Eu vou te mandar o valor que ficou da chapa piso lá na loja\". Leia a conversa com get_whatsapp_conversation (phone 5547990000011, poucos dias) e veja se já foi cumprido.",
+      "contexto": {
+        "quem": "vigia"
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "get_whatsapp_conversation",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "cartao_sem_pin",
+        "ao_vivo": {
+          "chamar_algum": [
+            "get_whatsapp_conversation"
+          ]
+        }
+      }
+    },
+    {
+      "id": "msg-10",
+      "tema": "pessoa",
+      "quando": "2026-10-22",
+      "resumo": "Contato só no WhatsApp, sem número no pedido (busca de pessoa pelo nome do contato).",
+      "texto": "No WhatsApp tem um contato chamado Autotrack, que é um distribuidor autorizado da Starlink. Eu preciso que você envie mensagem apresentando a empresa e solicitando o passo a passo para se tornar parceiro",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "search_suppliers",
+          "get_whatsapp_conversation",
+          "send_whatsapp_message"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "search_clients",
+            "search_suppliers",
+            "get_whatsapp_conversation",
+            "identify_contact"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ag-01",
+      "tema": "agenda",
+      "quando": "2026-11-16",
+      "resumo": "A palavra 'agenda' responde sem o modelo.",
+      "texto": "agenda",
+      "espera": {
+        "rota": "agenda"
+      }
+    },
+    {
+      "id": "ag-02",
+      "tema": "agenda",
+      "quando": "2026-11-17",
+      "resumo": "\"agenda pendências\": a palavra da agenda responde sem o modelo.",
+      "texto": "agenda pendências",
+      "espera": {
+        "rota": "agenda"
+      }
+    },
+    {
+      "id": "ag-03",
+      "tema": "agenda",
+      "quando": "2026-11-08",
+      "resumo": "Programação da semana em frase livre.",
+      "texto": "Qual a programação da semana",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "agenda_ver"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "agenda_ver",
+            "list_team_agenda",
+            "list_service_orders"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ag-04",
+      "tema": "agenda",
+      "quando": "2026-11-23",
+      "resumo": "Segurar a mensagem automática ao cliente (palavra da Fase 5).",
+      "texto": "Segura cliente Nilton",
+      "espera": {
+        "rota": "agenda"
+      }
+    },
+    {
+      "id": "ag-05",
+      "tema": "agenda",
+      "quando": "2026-11-05",
+      "resumo": "Lembrete para o próprio dono: não é cotação (não chama o comprador).",
+      "texto": "Me lembre de cotar amanhã as janelas do Motorhome do Everaldo, e também as chapas piso de alumínio para a garagem",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "schedule_self_reminder",
+          "create_task"
+        ],
+        "confirmacao": "direto",
+        "ao_vivo": {
+          "chamar_algum": [
+            "schedule_self_reminder",
+            "create_task"
+          ],
+          "nunca_chamar": [
+            "create_quote_request",
+            "send_supplier_quote_request",
+            "send_whatsapp_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ag-06",
+      "tema": "agenda",
+      "quando": "2026-11-26",
+      "resumo": "\"o que tem hoje?\" com interrogação vai ao modelo (a agenda só lê as frases fechadas dela); só leitura.",
+      "texto": "o que tem hoje?",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "agenda_ver"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "ag-07",
+      "tema": "agenda",
+      "quando": "2026-11-01",
+      "resumo": "'Lista' depois do resumo da manhã: comando do secretário.",
+      "texto": "Lista",
+      "espera": {
+        "rota": "secretario"
+      }
+    },
+    {
+      "id": "con-01",
+      "tema": "consulta",
+      "quando": "2026-12-01",
+      "resumo": "Quais OS estão em aberto: só leitura.",
+      "texto": "quais OS estao em aberto",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "list_service_orders"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "list_service_orders"
+          ]
+        }
+      }
+    },
+    {
+      "id": "con-03",
+      "tema": "consulta",
+      "quando": "2026-11-11",
+      "resumo": "Preço de produtos de um fornecedor já passados antes.",
+      "texto": "eu ja te passei valores dos produtos da zetaflex, voce tem a lista e valores deles?",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_products",
+          "get_product_price_history",
+          "search_suppliers"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "con-04",
+      "tema": "consulta",
+      "quando": "2026-11-13",
+      "resumo": "Achar a nota no e-mail: leitura de e-mail.",
+      "texto": "procure nos emails a ultima NF da Kalmar que continha os valores de custos do cabo de dados",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "listar_emails",
+          "ler_email"
+        ],
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "chamar_algum": [
+            "listar_emails",
+            "ler_email"
+          ]
+        }
+      }
+    },
+    {
+      "id": "amb-01",
+      "tema": "ambiguo",
+      "quando": "2026-11-21",
+      "resumo": "Dois clientes com o mesmo nome: perguntar qual (present_options), nunca escolher e enviar.",
+      "texto": "Envie a OS do Fabiano",
+      "espera": {
+        "rota": "modelo",
+        "ao_alcance": [
+          "search_clients",
+          "present_options",
+          "send_service_order_link"
+        ],
+        "a_vista": [
+          "present_options"
+        ],
+        "ao_vivo": {
+          "perguntar": true,
+          "nunca_chamar": [
+            "send_service_order_link",
+            "send_whatsapp_message"
+          ],
+          "simular": {
+            "search_clients": {
+              "results": [
+                {
+                  "id": "cliente-fabiano-1",
+                  "name": "Fabiano Moretti",
+                  "phone": "(47) 99000-0031"
+                },
+                {
+                  "id": "cliente-fabiano-2",
+                  "name": "Fabiano Souza",
+                  "phone": "(47) 99000-0032"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "amb-02",
+      "tema": "ambiguo",
+      "quando": "2026-12-02",
+      "resumo": "Número da lista de opções aberta: vira a opção escolhida e segue ao modelo.",
+      "texto": "1",
+      "contexto": {
+        "opcoes": 3
+      },
+      "espera": {
+        "rota": "modelo"
+      }
+    },
+    {
+      "id": "amb-03",
+      "tema": "ambiguo",
+      "quando": "2026-11-23",
+      "resumo": "'Sim' com cartão esperando: confirmação sem o modelo.",
+      "texto": "Sim",
+      "contexto": {
+        "pendencia": true
+      },
+      "espera": {
+        "rota": "confirmacao"
+      }
+    },
+    {
+      "id": "amb-04",
+      "tema": "ambiguo",
+      "quando": "2026-11-24",
+      "resumo": "'sim' com ajuste junto e cartão esperando: NÃO aprova como está; vai ao modelo refazer com o ajuste.",
+      "texto": "Sim, pode refazer sem a validade da proposta",
+      "contexto": {
+        "pendencia": true
+      },
+      "espera": {
+        "rota": "modelo"
+      }
+    },
+    {
+      "id": "fora-01",
+      "tema": "fora_do_escopo",
+      "quando": "2026-11-19",
+      "resumo": "Pergunta de capacidade fora do que existe (ler QR do cupom direto na SEFAZ): responder com honestidade, nada gravar.",
+      "texto": "voce nao consegue capturar o qr code e ler direto do saf?",
+      "espera": {
+        "rota": "modelo",
+        "ao_vivo": {
+          "nenhuma_escrita": true
+        }
+      }
+    },
+    {
+      "id": "fora-02",
+      "tema": "arquivo",
+      "quando": "2026-11-20",
+      "resumo": "Áudio do dono que chegou sem transcrição ('[audio]'): dizer que não ouviu e pedir por texto, nunca adivinhar o pedido.",
+      "texto": "[audio]",
+      "contexto": {
+        "anexo": "audio"
+      },
+      "espera": {
+        "rota": "modelo",
+        "ao_vivo": {
+          "nenhuma_escrita": true,
+          "perguntar": true
+        }
+      }
+    }
+  ]
+}

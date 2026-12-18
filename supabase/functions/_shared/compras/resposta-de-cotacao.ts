@@ -16,6 +16,9 @@ import {
 import { emBrasilia } from "../uma-voz/janela.ts";
 import { destinatariosDoAviso } from "../whatsapp/lead-do-site.ts";
 import { nomeDoFornecedor } from "./melhor-compra.ts";
+import {
+  CHAVE_COTACAO_SOZINHA, chaveDoRecebido, CONVERSA_HUMANA_MS, cotacaoSozinhaLigada, TEXTO_DO_RECEBIDO,
+} from "./cotacao-sozinha.ts";
 
 /** Cotação enviada há mais que isso não acorda o dono (a conversa seguiu para outro assunto). */
 export const DIAS_QUE_A_COTACAO_ESPERA = 30;
@@ -103,6 +106,64 @@ export function chaveDaFilaDaResposta(destinatario: string, supplierId: string, 
 }
 
 /**
+ * Cotação sozinha (17/12/2026): "Recebido, obrigado! Já retorno." ao fornecedor que respondeu uma cotação aberta, uma
+ * vez por número por dia. Não sai se ele pediu para não receber mensagens (opt_out_whatsapp) nem se alguém da HBR
+ * escreveu para ele nos últimos 30 min (a conversa é de gente). Devolve quantas entraram na fila (0 ou 1). Nunca lança.
+ */
+export async function confirmarRecebimento(
+  // deno-lint-ignore no-explicit-any
+  admin: any, phone: string, esperando: CotacaoQueEspera[], agora: Date = new Date()): Promise<number> {
+  try {
+    if (!esperando.length) return 0;
+    const ids = [...new Set(esperando.map((c) => c.supplier_id))];
+    const { data: sups, error: e1 } = await admin.from("suppliers").select("id, opt_out_whatsapp").in("id", ids);
+    if (e1) return 0;
+    if (((sups ?? []) as Array<{ opt_out_whatsapp?: boolean }>).some((s) => s.opt_out_whatsapp === true)) return 0;
+    const desde = new Date(agora.getTime() - CONVERSA_HUMANA_MS).toISOString();
+    const { data: nossas, error: e2 } = await admin.from("whatsapp_messages")
+      .select("sent_by, saida_humana").eq("phone_normalized", phone).eq("direction", "outbound").gte("occurred_at", desde).limit(20);
+    if (e2) return 0;
+    if (((nossas ?? []) as Array<{ sent_by?: string | null; saida_humana?: boolean | null }>)
+      .some((m) => m.saida_humana === true || !!m.sent_by)) return 0;
+    const { error } = await admin.from("whatsapp_send_queue").insert({
+      phone_normalized: phone,
+      message: TEXTO_DO_RECEBIDO,
+      source: "recebido_cotacao",
+      source_ref_id: esperando[0].quote_request_id,
+      priority: 2,
+      dedupe_key: chaveDoRecebido(phone, emBrasilia(agora).dia),
+    });
+    if (!error) return 1;
+    if (error.code !== "23505") console.warn("confirmarRecebimento: fora da fila", error.message ?? error);
+  } catch (e) {
+    console.error("confirmarRecebimento failed", e);
+  }
+  return 0;
+}
+
+/** As cotações cujo último juízo pronto diz comprada ou desistiu saem (erro na leitura = nenhuma sai: só a confirmação depende disso). */
+export async function semAsDecididas(
+  // deno-lint-ignore no-explicit-any
+  admin: any, esperando: CotacaoQueEspera[]): Promise<CotacaoQueEspera[]> {
+  try {
+    if (!esperando.length) return esperando;
+    const ids = [...new Set(esperando.map((c) => c.quote_request_id))];
+    const { data, error } = await admin.from("cotacao_juizos").select("quote_request_id, situacao, resultado, criado_em")
+      .in("quote_request_id", ids).eq("situacao", "pronto").limit(500);
+    if (error) return [];
+    const ultimo = new Map<string, { criado_em: string; decidida: boolean }>();
+    for (const j of (data ?? []) as Array<{ quote_request_id: string; resultado: { situacao?: string } | null; criado_em: string }>) {
+      const atual = ultimo.get(j.quote_request_id);
+      if (atual && atual.criado_em >= j.criado_em) continue;
+      ultimo.set(j.quote_request_id, { criado_em: j.criado_em, decidida: j.resultado?.situacao === "comprada" || j.resultado?.situacao === "desistiu" });
+    }
+    return esperando.filter((c) => !ultimo.get(c.quote_request_id)?.decidida);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Fornecedor respondeu uma cotação (04/12/2026): um aviso ao dono por fornecedor por dia, com a frase para o assistente
  * ler e lançar os preços (as funções acima). Só age se este número recebeu uma cotação ABERTA nos
  * últimos 30 dias. Destinatários = os mesmos do aviso de lead (whatsapp_reminder_recipients); desligar = a chave
@@ -119,8 +180,15 @@ export async function avisarRespostaDeCotacao(
     const { data: settings } = await admin
       .from("app_settings")
       .select("key, value")
-      .in("key", ["whatsapp_aviso_resposta_cotacao", "whatsapp_reminder_recipients", CHAVE_VOZ_UNICA, CHAVE_REGRAS, CHAVE_FREIO, ...CHAVES_DOS_CONSUMIDORES]);
+      .in("key", ["whatsapp_aviso_resposta_cotacao", "whatsapp_reminder_recipients", CHAVE_COTACAO_SOZINHA, CHAVE_VOZ_UNICA, CHAVE_REGRAS, CHAVE_FREIO, ...CHAVES_DOS_CONSUMIDORES]);
     const sMap = Object.fromEntries((settings || []).map((s: { key: string; value: unknown }) => [s.key, s.value]));
+    // Cotação sozinha (17/12/2026): o fornecedor recebe a confirmação e o dono não é chamado; a leitura, o registro e o
+    // aviso de "pronta para fechar" são da edge cotacao-sozinha.
+    // Cotação que o juízo já viu decidida (comprada fora do sistema ou desistência) não recebe "já retorno": o
+    // comprador cuida (neutro a quem perguntar; recado do vencedor vai ao dono).
+    if (cotacaoSozinhaLigada(sMap[CHAVE_COTACAO_SOZINHA])) {
+      return await confirmarRecebimento(admin, phone, await semAsDecididas(admin, esperando), agora);
+    }
     if (String(sMap.whatsapp_aviso_resposta_cotacao ?? "true").toLowerCase() === "false") return 0;
     const recipients = destinatariosDoAviso(sMap.whatsapp_reminder_recipients, phone);
     if (recipients.length === 0) return 0;

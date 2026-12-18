@@ -105,6 +105,10 @@ ACRESCENTADAS.push("cobrar_juntas");
 ACRESCENTADAS.push("saida_da_equipe");
 // item cancelado, F5 (04/12/2026, PLANO D9-a): o cliente recusou o item → fica riscado (cancelar_item_do_orcamento, com o "sim").
 ACRESCENTADAS.push("cancelar_item_do_orcamento");
+// 17/12/2026: a chave Pix e os dados do banco saíram do prompt fixo; o modelo lê quando o dono pede.
+ACRESCENTADAS.push("consultar_dados_para_receber");
+// custo do anexo do fornecedor no e-mail (17/12/2026, item 8): ler, aprovar e recusar a proposta de custo.
+ACRESCENTADAS.push("listar_propostas_de_custo", "aprovar_proposta_de_custo", "recusar_proposta_de_custo");
 // 06/10/2026: levantamento e roteiro de execução — escondidos da tela em 05/10 (chave
 // roteiro_execucao_visivel); o prompt deixou de ensinar as duas seções.
 const REMOVIDAS = ["registrar_jornada", "fechar_jornada", "minhas_horas", "apurar_pagamento",
@@ -267,7 +271,7 @@ Deno.test("comportamento: com o perfil ligado, o modelo recebe exatamente o de a
       tools: allTools,
       sessionId: "s",
       // item cancelado ligado (F5): a ferramenta com interruptor (ToolDef.ligadaPor) só aparece assim
-      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: { item_cancelado: "on" } },
+      toolCtx: { sb: {}, admin, userId: "u", userRole: "admin", jwt: "", appOrigin: "", settings: { item_cancelado: "on", email_anexo_custo: "sombra" } },
     });
   } finally {
     globalThis.fetch = original;
