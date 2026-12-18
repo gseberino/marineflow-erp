@@ -24,6 +24,9 @@ export type IncomingMessageEvent = {
   mimetype?: string | null;                // o que o WhatsApp declarou
   fileName?: string | null;                // nome do documento (informativo)
   quotedId?: string | null;                // id da mensagem citada (data.contextInfo.stanzaId)
+  // (15/12/2026) A mensagem que a HBR mandou PELA API da Evolution (evento send.message), fora da fila do ERP: o PC, o
+  // conector, um script. Antes ela não entrava no histórico, e o retorno tratava a resposta do contato como de número novo.
+  enviadaPelaApi?: boolean;
 };
 
 // Conteúdo de um Status/Stories do WhatsApp.
